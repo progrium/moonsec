@@ -12,7 +12,7 @@ declare class AudioWorkletProcessor {
 
 const silence = new Float32Array(128);
 
-class MoonsecTap extends AudioWorkletProcessor {
+class TeleconsTap extends AudioWorkletProcessor {
   private worker: MessagePort | null = null;
 
   constructor() {
@@ -39,4 +39,4 @@ class MoonsecTap extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("moonsec-tap", MoonsecTap);
+registerProcessor("telecons-tap", TeleconsTap);

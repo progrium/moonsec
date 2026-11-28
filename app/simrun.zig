@@ -1,5 +1,5 @@
 //! The host and client apps with the synthetic backend over the in-process simulated
-//! network, in virtual time: the unit tests, `moonsec sim` and the soak.
+//! network, in virtual time: the unit tests, `telecons sim` and the soak.
 //!
 //! Each side's clock is its simulated local clock; nothing blocks, so an hour of
 //! streaming runs in a minute or two and every run with the same seed is identical.
@@ -262,7 +262,7 @@ pub const Result = struct {
         return @as(u64, r.seconds) * fps;
     }
 
-    /// What `moonsec sim`/`soak` and the tests hold a run to. Null when it passes.
+    /// What `telecons sim`/`soak` and the tests hold a run to. Null when it passes.
     pub fn failure(r: Result, o: Options) ?[]const u8 {
         var want = r.expectedFrames(o.fps);
         // A still screen sends a few repeats, not new frames.

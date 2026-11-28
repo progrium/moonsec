@@ -29,7 +29,7 @@ jobs:
         # H.264 encoder and an interactive desktop for SendInput. Desktop Duplication,
         # NVENC and loopback audio need hardware the runner lacks and skip.
         env:
-          MOONSEC_REQUIRE: mf,input
+          TELECONS_REQUIRE: mf,input
         run: zig build test-win --summary all
 
   cross:

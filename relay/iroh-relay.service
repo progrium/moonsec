@@ -5,8 +5,8 @@
 #   install -m 0644 relay/iroh-relay.service /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now iroh-relay
 [Unit]
-Description=iroh relay for moonsec
-Documentation=https://github.com/progrium/moonsec/blob/main/relay/README.md
+Description=iroh relay for telecons
+Documentation=https://github.com/progrium/telecons/blob/main/relay/README.md
 Wants=network-online.target
 After=network-online.target
 

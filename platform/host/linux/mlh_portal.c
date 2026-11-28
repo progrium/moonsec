@@ -175,7 +175,7 @@ typedef int (*results_fn)(mlh_portal *p, DBusMessageIter *results, void *ctx);
  * options) and waits for the Request's Response; `on_results` reads the results. */
 static int request(mlh_portal *p, const char *method, append_fn append, results_fn on_results, void *ctx, uint32_t timeout_ms) {
     char token[64], path[512], match[768];
-    snprintf(token, sizeof token, "moonsec%d_%u", (int)getpid(), ++p->token_seq);
+    snprintf(token, sizeof token, "telecons%d_%u", (int)getpid(), ++p->token_seq);
     snprintf(path, sizeof path, PORTAL_PATH "/request/%s/%s", p->sender, token);
     snprintf(match, sizeof match, "type='signal',interface='" REQUEST_IFACE "',member='Response',path='%s'", path);
     DBusError err;
@@ -266,7 +266,7 @@ static void append_create(mlh_portal *p, DBusMessageIter *args, const char *toke
     (void)p;
     (void)ctx;
     char stoken[64];
-    snprintf(stoken, sizeof stoken, "moonsec_session%d", (int)getpid());
+    snprintf(stoken, sizeof stoken, "telecons_session%d", (int)getpid());
     DBusMessageIter d;
     dict_open(args, &d);
     dict_add_str(&d, "handle_token", token);

@@ -69,7 +69,7 @@ int mlh_testsource_create(uint32_t width, uint32_t height, mlh_testsource **out,
     s->width = width;
     s->height = height;
     s->stride = width * 4;
-    s->loop = pw_thread_loop_new("moonsec-testsource", NULL);
+    s->loop = pw_thread_loop_new("telecons-testsource", NULL);
     s->context = pw_context_new(pw_thread_loop_get_loop(s->loop), NULL, 0);
     pw_thread_loop_start(s->loop);
     pw_thread_loop_lock(s->loop);
@@ -79,7 +79,7 @@ int mlh_testsource_create(uint32_t width, uint32_t height, mlh_testsource **out,
         mlh_testsource_destroy(s);
         return -2;
     }
-    s->stream = pw_stream_new(s->core, "moonsec-test-source", pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", NULL));
+    s->stream = pw_stream_new(s->core, "telecons-test-source", pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", NULL));
     pw_stream_add_listener(s->stream, &s->listener, &events, s);
     uint8_t buf[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);

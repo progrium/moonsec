@@ -379,7 +379,7 @@ int mlh_capture_start(const mlh_capture_config *cfg, mlh_capture **out) {
     for (uint32_t i = 0; i < c->n_modifiers; i++) c->modifiers[i] = cfg->modifiers[i];
 
     int rc = MLH_E_FAIL;
-    c->loop = pw_thread_loop_new("moonsec-capture", NULL);
+    c->loop = pw_thread_loop_new("telecons-capture", NULL);
     if (!c->loop) goto fail_fd;
     c->context = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0);
     if (!c->context) goto fail_fd;
@@ -392,7 +392,7 @@ int mlh_capture_start(const mlh_capture_config *cfg, mlh_capture **out) {
         goto fail;
     }
     pw_core_add_listener(c->core, &c->core_listener, &core_events, c);
-    c->stream = pw_stream_new(c->core, "moonsec-capture",
+    c->stream = pw_stream_new(c->core, "telecons-capture",
                               pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL));
     if (!c->stream) {
         pw_thread_loop_unlock(c->loop);

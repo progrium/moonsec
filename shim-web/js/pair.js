@@ -1,13 +1,13 @@
-// moonsec pairing in the browser (spec/pairing-v0.md): the client side of `moonsec pair
+// telecons pairing in the browser (spec/pairing-v0.md): the client side of `telecons pair
 // client` and session admission, over a shim-web connection. The protocol itself runs in
 // core/pair compiled to wasm (shim-web/pair/pair.zig, `zig build web-pair`); this file only
 // moves bytes between that module and an iroh stream.
 //
-//   const pair = await loadPair(new URL("moonsec-pair.wasm", import.meta.url));
-//   const host = await pair.pairWithTicket(endpoint, "MOONSEC1:...", { name: "Browser" });
+//   const pair = await loadPair(new URL("telecons-pair.wasm", import.meta.url));
+//   const host = await pair.pairWithTicket(endpoint, "TELECONS1:...", { name: "Browser" });
 //   // later: const conn = await endpoint.connect(host.addr, ALPN); await pair.admit(conn);
 
-export const ALPN = "moonsec/0";
+export const ALPN = "telecons/0";
 /** Application error code a host closes an unadmitted connection with. */
 export const CLOSE_NOT_PAIRED = 0x5050;
 
@@ -23,7 +23,7 @@ export const REASONS = {
   9: "this device is not paired with the host",
 };
 
-const TICKET_ERRORS = { [-1]: "not a moonsec ticket", [-2]: "bad encoding", [-3]: "checksum mismatch (typo?)", [-4]: "unsupported ticket version", [-5]: "malformed ticket" };
+const TICKET_ERRORS = { [-1]: "not a telecons ticket", [-2]: "bad encoding", [-3]: "checksum mismatch (typo?)", [-4]: "unsupported ticket version", [-5]: "malformed ticket" };
 
 export class PairError extends Error {
   constructor(reason, attemptsLeft) {
@@ -55,7 +55,7 @@ export class Pair {
     return new Uint8Array(this.x.memory.buffer, this.x.mp_out(), n).slice();
   }
 
-  /** Decodes a `MOONSEC1:` ticket: { hostId (hex), hasSecret, expires (unix s, 0 = none), addr }. */
+  /** Decodes a `TELECONS1:` ticket: { hostId (hex), hasSecret, expires (unix s, 0 = none), addr }. */
   decodeTicket(text) {
     const b = new TextEncoder().encode(text);
     if (b.length > this.ioLen) throw new Error("ticket too long");
@@ -106,7 +106,7 @@ export class Pair {
    * { hostId, hostName, addr }; keep it (and the endpoint's secret key) to start sessions.
    * Rejects with PairError (reason, attemptsLeft) when the host refuses.
    */
-  async pairWithTicket(endpoint, ticketText, { pin = "", name = "moonsec web", timeoutMs = 30000 } = {}) {
+  async pairWithTicket(endpoint, ticketText, { pin = "", name = "telecons web", timeoutMs = 30000 } = {}) {
     const t = this.decodeTicket(ticketText.trim());
     if (t.expires !== 0 && Date.now() / 1000 >= t.expires) throw new Error("this ticket has expired; start pairing on the host again");
     if (!t.hasSecret && !pin) throw new Error("this ticket has no secret; give the host's PIN");

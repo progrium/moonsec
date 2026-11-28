@@ -34,7 +34,7 @@ jobs:
           printf '%s\n' \
             'KERNEL=="uinput", MODE="0666"' \
             'SUBSYSTEM=="input", KERNEL=="event*", MODE="0666"' \
-            | sudo tee /etc/udev/rules.d/99-moonsec-gamepad-test.rules
+            | sudo tee /etc/udev/rules.d/99-telecons-gamepad-test.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --subsystem-match=misc --subsystem-match=input
           sudo udevadm settle

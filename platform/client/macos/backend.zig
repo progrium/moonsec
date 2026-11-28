@@ -35,7 +35,7 @@ pub const Options = struct {
     hardware_decode: bool = true,
     width: u32 = 1280,
     height: u32 = 720,
-    title: [:0]const u8 = "moonsec",
+    title: [:0]const u8 = "telecons",
     visible: bool = true,
     /// No window: present into an offscreen texture of width x height (tests, headless).
     offscreen: bool = false,

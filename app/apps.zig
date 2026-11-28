@@ -562,7 +562,7 @@ pub const ClientOptions = struct {
     /// The system clipboard to sync over the control channel (platform/clipboard).
     clipboard: ?clipboard.Clipboard = null,
     clipboard_poll_us: Micros = 250_000,
-    /// Scripted display selects, by time since streaming started (tests and `moonsec peer`).
+    /// Scripted display selects, by time since streaming started (tests and `telecons peer`).
     switches: []const Switch = &.{},
 };
 

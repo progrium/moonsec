@@ -25,7 +25,7 @@ const fakePads: (FakePad | null)[] = [];
 
 function installFakePads(): void {
   const make = (i: number, p: FakePad) => ({
-    id: "moonsec fake pad (STANDARD GAMEPAD)",
+    id: "telecons fake pad (STANDARD GAMEPAD)",
     index: i,
     connected: true,
     mapping: "standard",
@@ -44,7 +44,7 @@ if (params.has("fakepad")) installFakePads();
 
 // --- input path -----------------------------------------------------------
 
-const core = await InputCore.load(fetch("/wasm/moonsec-core.wasm"));
+const core = await InputCore.load(fetch("/wasm/telecons-core.wasm"));
 const wsUrl = `ws://${location.host}/ws?loss=${params.get("loss") ?? 0}&seed=${params.get("seed") ?? 1}`;
 const transport = await WebSocketTransport.connect(wsUrl);
 const seq = new EnvelopeSeq();

@@ -134,5 +134,5 @@ Hardware check for Jeff, on a Linux machine with Zig 0.16.0 that stays up (exits
 the week's share finishes clean):
 
 ```
-tools/fuzz/run.sh -t 75600 -j 8 -o ~/moonsec-fuzz
+tools/fuzz/run.sh -t 75600 -j 8 -o ~/telecons-fuzz
 ```

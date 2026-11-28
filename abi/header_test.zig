@@ -1,9 +1,9 @@
 //! Keeps the ABI checks complete: every struct, field, constant and function in
-//! include/moonsec.h must be listed in abi/abi_dump.c (so the frozen dump covers it), and
+//! include/telecons.h must be listed in abi/abi_dump.c (so the frozen dump covers it), and
 //! every function in abi/include_check.cpp (so its signature is frozen).
 const std = @import("std");
 
-const header = @embedFile("moonsec_h_text");
+const header = @embedFile("telecons_h_text");
 const dump = @embedFile("abi_dump_c");
 const cpp = @embedFile("include_check_cpp");
 
@@ -83,29 +83,29 @@ test "the ABI dump and the C++ signature check cover the whole header" {
         }
     }
 
-    // Constants: `#define MOONSEC_X value`.
+    // Constants: `#define TELECONS_X value`.
     var lines = std.mem.tokenizeScalar(u8, h, '\n');
     while (lines.next()) |line| {
-        if (!std.mem.startsWith(u8, line, "#define MOONSEC_")) continue;
+        if (!std.mem.startsWith(u8, line, "#define TELECONS_")) continue;
         const rest = line["#define ".len..];
         var e: usize = 0;
         while (e < rest.len and isIdent(rest[e])) e += 1;
         const name = rest[0..e];
         if (std.mem.trim(u8, rest[e..], " \t\r").len == 0) continue; // include guard
-        if (std.mem.eql(u8, name, "MOONSEC_API")) continue;
+        if (std.mem.eql(u8, name, "TELECONS_API")) continue;
         try expectListed(dump, "K({s})", .{name}, "abi/abi_dump.c");
         consts += 1;
     }
 
-    // Functions: `MOONSEC_API <type> moonsec_x(`.
+    // Functions: `TELECONS_API <type> telecons_x(`.
     pos = 0;
-    while (std.mem.indexOfPos(u8, h, pos, "MOONSEC_API ")) |at| {
+    while (std.mem.indexOfPos(u8, h, pos, "TELECONS_API ")) |at| {
         pos = at + 1;
         const paren = std.mem.indexOfScalarPos(u8, h, at, '(') orelse break;
         var s = paren;
         while (s > 0 and isIdent(h[s - 1])) s -= 1;
         const name = h[s..paren];
-        if (!std.mem.startsWith(u8, name, "moonsec_")) continue;
+        if (!std.mem.startsWith(u8, name, "telecons_")) continue;
         try expectListed(dump, "FN({s})", .{name}, "abi/abi_dump.c");
         try expectListed(cpp, "SIG({s},", .{name}, "abi/include_check.cpp");
         funcs += 1;

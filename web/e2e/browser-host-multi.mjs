@@ -37,7 +37,7 @@ const hostCtx = await hb.newContext({ ignoreHTTPSErrors: true, viewport: { width
 const host = await hostCtx.newPage();
 const pages = [["host", host]];
 const logs = collectLogs(pages);
-const hostReport = () => host.evaluate(() => window.moonsecHost.report);
+const hostReport = () => host.evaluate(() => window.teleconsHost.report);
 
 async function newClient(name) {
   const cb = await launch(clientBrowser, { headed: !!args.headed });
@@ -52,7 +52,7 @@ async function newClient(name) {
   page.on("pageerror", (e) => logs.push(`[${name}] pageerror ${e.message}`));
   return { ctx, page, name };
 }
-const stats = (c) => c.page.evaluate(() => window.moonsec?.stats ?? null);
+const stats = (c) => c.page.evaluate(() => window.telecons?.stats ?? null);
 const streaming = (c, minDrawn = 1) => waitFor(`${c.name} streaming`, async () => {
   const s = await stats(c);
   return s?.state === "streaming" && s.video.drawn >= minDrawn;
@@ -71,8 +71,8 @@ async function hold(c, key, ms) {
 
 try {
   await host.goto(`${base}/host.html?autostart&invite=2&relay=${encodeURIComponent("https://127.0.0.1:3443")}`);
-  const invite = await waitFor("host invite", () => host.evaluate(() => window.moonsecHost.inviteUrl), 30000);
-  const address = await host.evaluate(() => window.moonsecHost.clientUrl);
+  const invite = await waitFor("host invite", () => host.evaluate(() => window.teleconsHost.inviteUrl), 30000);
+  const address = await host.evaluate(() => window.teleconsHost.clientUrl);
   const inv0 = (await hostReport()).invite;
   check(inv0?.qr?.size >= 21 && inv0.pin?.length === 6, `invite has no QR code or PIN: ${JSON.stringify({ qr: inv0?.qr?.size, pin: inv0?.pin })}`);
 
@@ -106,7 +106,7 @@ try {
   check(g1.pads === 2, `the game sees ${g1.pads} pads, want 2`);
 
   // 3. A leaves and comes back with the address link
-  await A.page.evaluate(() => window.moonsec.client.close());
+  await A.page.evaluate(() => window.telecons.client.close());
   await waitFor("alice gone", async () => (await hostReport()).members.length === 1, 10000).catch(() => r.failures.push("alice still a member after leaving"));
   const bBefore = (await stats(B)).video.drawn;
   await sleep(1500);
@@ -125,14 +125,14 @@ try {
   await open(C, `${address}&pin=123456`);
   await sleep(4000);
   const sc = await stats(C);
-  const cErrors = await C.page.evaluate(() => window.moonsec.errors);
+  const cErrors = await C.page.evaluate(() => window.telecons.errors);
   hs = await hostReport();
   r.steps.stranger = { state: sc?.state ?? null, errors: cErrors, pairing: hs.pairing };
   check(!sc || sc.state !== "streaming", "a stranger streams without pairing");
   check(cErrors.some((e) => /not pairing/.test(e)), `the stranger was not told the host is not pairing: ${cErrors.join("; ")}`);
 
   // 5. a PIN-only window; the stranger pairs with the right PIN
-  await host.evaluate(() => window.moonsecHost.host.invite({ secret: false, pin: true }));
+  await host.evaluate(() => window.teleconsHost.host.invite({ secret: false, pin: true }));
   const pin = await waitFor("PIN", async () => (await hostReport()).invite?.pin, 5000);
   await C.page.goto("about:blank");
   await open(C, `${address}&pin=${pin}`);
@@ -143,13 +143,13 @@ try {
 
   // 6. the host forgets A
   const aId = hs.members.find((m) => m.name === "alice")?.endpointId;
-  await host.evaluate((id) => window.moonsecHost.host.forget(id), aId);
+  await host.evaluate((id) => window.teleconsHost.host.forget(id), aId);
   await waitFor("alice removed", async () => !(await hostReport()).members.some((m) => m.name === "alice"), 10000).catch(() => r.failures.push("alice still a member after being forgotten"));
   await A.page.goto("about:blank");
   await open(A, address);
   await sleep(4000);
   const sa2 = await stats(A);
-  const aErrors = await A.page.evaluate(() => window.moonsec.errors);
+  const aErrors = await A.page.evaluate(() => window.telecons.errors);
   hs = await hostReport();
   r.steps.forget = { aliceState: sa2?.state ?? null, errors: aErrors, pairing: hs.pairing };
   check(!sa2 || sa2.state !== "streaming", "a forgotten device streams");
@@ -159,7 +159,7 @@ try {
   r.failures.push(String(e?.stack ?? e));
 }
 r.logs = logs.slice(0, 40);
-const hostErrors = await host.evaluate(() => window.moonsecHost.errors).catch(() => []);
+const hostErrors = await host.evaluate(() => window.teleconsHost.errors).catch(() => []);
 if (hostErrors.length) r.hostErrors = hostErrors;
 await hb.close();
 for (const b of clientBrowsers) await b.close();

@@ -175,7 +175,7 @@ int mh_audio_start(mh_audio *a, uint32_t display_index, uint32_t channels) {
         MHAudioOut *o = [MHAudioOut new];
         o.audio = a;
         dispatch_queue_t q = dispatch_queue_create(
-            "moonsec.audio", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+            "telecons.audio", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:sc delegate:o];
         NSError *err = nil;
         if (![stream addStreamOutput:o type:SCStreamOutputTypeAudio sampleHandlerQueue:q error:&err]) {

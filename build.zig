@@ -80,7 +80,7 @@ pub fn build(b: *std.Build) void {
     // The core must build for the browser unchanged: compile it (and its tests) for wasm32.
     const wasm_step = b.step("check-wasm", "Compile the core for wasm32-freestanding and its tests for wasm32-wasi");
     const wasm_lib = b.addLibrary(.{
-        .name = "moonsec-core",
+        .name = "telecons-core",
         .linkage = .static,
         .root_module = b.createModule(.{
             .root_source_file = b.path("core/wasm.zig"),
@@ -101,7 +101,7 @@ pub fn build(b: *std.Build) void {
     const wasm_free = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const web_step = b.step("web-wasm", "Build the browser wasm modules into zig-out/web");
     const web_core = b.addExecutable(.{
-        .name = "moonsec-core",
+        .name = "telecons-core",
         .root_module = b.createModule(.{
             .root_source_file = b.path("core/wasm.zig"),
             .target = wasm_free,
@@ -112,7 +112,7 @@ pub fn build(b: *std.Build) void {
     web_core.rdynamic = true;
     web_step.dependOn(&b.addInstallArtifact(web_core, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
     const web_host_stub = b.addExecutable(.{
-        .name = "moonsec-host-stub",
+        .name = "telecons-host-stub",
         .root_module = b.createModule(.{
             .root_source_file = b.path("web/e2e/host_stub.zig"),
             .target = wasm_free,
@@ -126,9 +126,9 @@ pub fn build(b: *std.Build) void {
     wasm_step.dependOn(web_step);
 
     // Browser pairing (shim-web/pair/pair.zig): core/pair as a small wasm module that the
-    // browser transport (shim-web/) drives. `zig build web-pair` -> zig-out/web/moonsec-pair.wasm.
+    // browser transport (shim-web/) drives. `zig build web-pair` -> zig-out/web/telecons-pair.wasm.
     const web_pair = b.addExecutable(.{
-        .name = "moonsec-pair",
+        .name = "telecons-pair",
         .root_module = b.createModule(.{
             .root_source_file = b.path("shim-web/pair/pair.zig"),
             .target = wasm_free,
@@ -139,7 +139,7 @@ pub fn build(b: *std.Build) void {
     web_pair.entry = .disabled;
     web_pair.rdynamic = true;
     const install_web_pair = b.addInstallArtifact(web_pair, .{ .dest_dir = .{ .override = .{ .custom = "web" } } });
-    b.step("web-pair", "Build core/pair for the browser: zig-out/web/moonsec-pair.wasm").dependOn(&install_web_pair.step);
+    b.step("web-pair", "Build core/pair for the browser: zig-out/web/telecons-pair.wasm").dependOn(&install_web_pair.step);
     wasm_step.dependOn(&web_pair.step);
 
     // libopus from source (codec/opus/libopus.zig) and its Zig binding, for every target.
@@ -324,7 +324,7 @@ pub fn build(b: *std.Build) void {
     test_sim.dependOn(&audio_tests.step);
 
     // Phase 2 session spine (app/): host and client sessions, the apps over any
-    // platform backend, and the `moonsec` tool (sim runs, soak, iroh, test pattern).
+    // platform backend, and the `telecons` tool (sim runs, soak, iroh, test pattern).
     const app_imports = [_]std.Build.Module.Import{
         .{ .name = "core", .module = core_mod },
         .{ .name = "pipe", .module = pipe_mod },
@@ -351,14 +351,14 @@ pub fn build(b: *std.Build) void {
             m.addImport("iroh_pipe", iroh_pipe_mod);
         }
         if (target.result.os.tag == .windows) m.linkSystemLibrary("winmm", .{});
-        const exe = b.addExecutable(.{ .name = if (with_iroh) "moonsec" else "moonsec-sim", .root_module = m });
+        const exe = b.addExecutable(.{ .name = if (with_iroh) "telecons" else "telecons-sim", .root_module = m });
         const run = b.addRunArtifact(exe);
         if (b.args) |a| run.addArgs(a);
         if (with_iroh) {
             if (b.args == null) run.addArgs(&.{ "run", "all" });
-            b.step("moonsec", "Run the moonsec tool with the iroh shim (default: `run all`; args: see app/main.zig)").dependOn(&run.step);
+            b.step("telecons", "Run the telecons tool with the iroh shim (default: `run all`; args: see app/main.zig)").dependOn(&run.step);
             const install = b.addInstallArtifact(exe, .{});
-            b.step("install-moonsec", "Install zig-out/bin/moonsec (builds the shim)").dependOn(&install.step);
+            b.step("install-telecons", "Install zig-out/bin/telecons (builds the shim)").dependOn(&install.step);
             const run_all = b.addRunArtifact(exe);
             run_all.addArgs(&.{ "run", "all", "--seconds", "8" });
             b.top_level_steps.get("test-shim").?.step.dependOn(&run_all.step);
@@ -372,16 +372,16 @@ pub fn build(b: *std.Build) void {
             b.step("test-pair", "Pairing and admission end to end over iroh on loopback (builds the shim)").dependOn(&run_pair_only.step);
         } else {
             if (b.args == null) run.addArgs(&.{ "sim", "--seconds", "10" });
-            b.step("moonsec-sim", "Run the moonsec tool without the shim (sim, soak, run sim, pattern)").dependOn(&run.step);
+            b.step("telecons-sim", "Run the telecons tool without the shim (sim, soak, run sim, pattern)").dependOn(&run.step);
             b.installArtifact(exe);
-            b.step("web-host", "Install zig-out/bin/moonsec-sim, the host the web client's tests stream from (web/README.md)").dependOn(&b.addInstallArtifact(exe, .{}).step);
+            b.step("web-host", "Install zig-out/bin/telecons-sim, the host the web client's tests stream from (web/README.md)").dependOn(&b.addInstallArtifact(exe, .{}).step);
             const soak = b.addRunArtifact(exe);
             soak.addArgs(if (b.args) |a| a else &.{ "soak", "--seconds", "3600" });
             b.step("soak", "One hour of streaming over the simulated LAN in virtual time (args override)").dependOn(&soak.step);
         }
     }
 
-    // The public C ABI (include/moonsec.h, app/abi.zig, abi/build.zig).
+    // The public C ABI (include/telecons.h, app/abi.zig, abi/build.zig).
     @import("abi/build.zig").add(b, target, optimize, .{
         .app_imports = &app_imports,
         .iroh = iroh_mod,
@@ -392,7 +392,7 @@ pub fn build(b: *std.Build) void {
 
     // Web client media pipeline (web/README.md): the client session and the Opus stage for
     // the browser (app/web.zig on wasm32-wasi), installed by `web-wasm` as
-    // zig-out/web/moonsec-client.wasm. The host its tests stream from is `web-host` below.
+    // zig-out/web/telecons-client.wasm. The host its tests stream from is `web-host` below.
     {
         const web_opt = b.option(std.builtin.OptimizeMode, "web-optimize", "Optimize mode of the web client's wasm (default: ReleaseSafe)") orelse .ReleaseSafe;
         const w_core = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_wasi, .optimize = web_opt });
@@ -400,7 +400,7 @@ pub fn build(b: *std.Build) void {
         const w_pipe = b.createModule(.{ .root_source_file = b.path("transport/pipe.zig"), .target = wasm_wasi, .optimize = web_opt });
         const w_opus = addOpus(b, wasm_wasi, web_opt);
         const w_stage = b.createModule(.{ .root_source_file = b.path("codec/opus/stage.zig"), .target = wasm_wasi, .optimize = web_opt, .imports = &.{ .{ .name = "core", .module = w_core }, .{ .name = "opus", .module = w_opus.module } } });
-        const web_wasm = b.addExecutable(.{ .name = "moonsec-client", .root_module = b.createModule(.{
+        const web_wasm = b.addExecutable(.{ .name = "telecons-client", .root_module = b.createModule(.{
             .root_source_file = b.path("app/web.zig"),
             .target = wasm_wasi,
             .optimize = web_opt,
@@ -418,8 +418,8 @@ pub fn build(b: *std.Build) void {
         const install_wasm = b.addInstallArtifact(web_wasm, .{ .dest_dir = .{ .override = .{ .custom = "web" } } });
         web_step.dependOn(&install_wasm.step);
         // The browser host (web/host/README.md): the multi-user host, the host end of the
-        // audio stage and the host side of pairing, zig-out/web/moonsec-host.wasm.
-        const host_wasm = b.addExecutable(.{ .name = "moonsec-host", .root_module = b.createModule(.{
+        // audio stage and the host side of pairing, zig-out/web/telecons-host.wasm.
+        const host_wasm = b.addExecutable(.{ .name = "telecons-host", .root_module = b.createModule(.{
             .root_source_file = b.path("app/web_host.zig"),
             .target = wasm_wasi,
             .optimize = web_opt,
@@ -438,13 +438,13 @@ pub fn build(b: *std.Build) void {
         web_step.dependOn(&b.addInstallArtifact(host_wasm, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
     }
 
-    // `moonsec-linux`: moonsec-sim plus the Linux client backend (platform/client/linux),
+    // `telecons-linux`: telecons-sim plus the Linux client backend (platform/client/linux),
     // `--client linux` on the client peer, and the Linux host backend (platform/host/linux),
     // `--host linux` on the host peer. Needs the libraries in platform/client/build.zig.
     // -Dlinux-iroh adds the iroh shim (`peer iroh`, `run iroh`).
     {
-        const linux_iroh = b.option(bool, "linux-iroh", "moonsec-linux: include the iroh shim (default: false)") orelse false;
-        const step = b.step("moonsec-linux", "Install zig-out/bin/moonsec-linux: moonsec-sim with the Linux client and host backends (Linux host)");
+        const linux_iroh = b.option(bool, "linux-iroh", "telecons-linux: include the iroh shim (default: false)") orelse false;
+        const step = b.step("telecons-linux", "Install zig-out/bin/telecons-linux: telecons-sim with the Linux client and host backends (Linux host)");
         if (target.result.os.tag == .linux) {
             const opts = b.addOptions();
             opts.addOption(bool, "iroh", linux_iroh);
@@ -458,9 +458,9 @@ pub fn build(b: *std.Build) void {
             }
             m.addImport("client_linux", @import("platform/client/build.zig").linuxClientModule(b, target, optimize, .{ .core = core_mod, .platform = platform_mod, .synthetic = synthetic_mod, .linux_uinput = linux_uinput_mod }));
             m.addImport("host_linux", @import("platform/host/linux/build.zig").linuxHostModule(b, target, optimize, host_linux_mods));
-            const exe = b.addExecutable(.{ .name = "moonsec-linux", .root_module = m });
+            const exe = b.addExecutable(.{ .name = "telecons-linux", .root_module = m });
             step.dependOn(&b.addInstallArtifact(exe, .{}).step);
-        } else step.dependOn(&b.addFail("moonsec-linux needs a Linux host").step);
+        } else step.dependOn(&b.addFail("telecons-linux needs a Linux host").step);
     }
 
     // Fuzz harnesses for every parser (fuzz/, docs/fuzzing.md): `zig build fuzz --fuzz`.

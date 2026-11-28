@@ -15,12 +15,12 @@
 #
 # Usage: lab.sh up <oneway_ms> | down | delay <oneway_ms>
 # Env: DELAYLINE (default zig-out/bin/delayline), IROH_RELAY (default iroh-relay on PATH),
-#      LAB_DIR (default /tmp/moonsec-netlab). Linux, root, iproute2, iptables, openssl.
+#      LAB_DIR (default /tmp/telecons-netlab). Linux, root, iproute2, iptables, openssl.
 set -euo pipefail
 OW=${2:-0}
 DELAYLINE=${DELAYLINE:-zig-out/bin/delayline}
 IROH_RELAY=${IROH_RELAY:-$(command -v iroh-relay || echo iroh-relay)}
-LAB_DIR=${LAB_DIR:-/tmp/moonsec-netlab}
+LAB_DIR=${LAB_DIR:-/tmp/telecons-netlab}
 NS="x3h x3hn x3i x3d x3cn x3c"
 
 veth() { ip link add name "$2" type veth peer name "$4"; ip link set "$2" netns "$1"; ip link set "$4" netns "$3"; }
@@ -34,7 +34,7 @@ start_delay() {
 certs() {
   [ -f "$LAB_DIR/relay.crt" ] && return 0
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$LAB_DIR/ca.key" 2>/dev/null
-  openssl req -x509 -new -key "$LAB_DIR/ca.key" -days 30 -subj "/CN=moonsec netlab CA" \
+  openssl req -x509 -new -key "$LAB_DIR/ca.key" -days 30 -subj "/CN=telecons netlab CA" \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -out "$LAB_DIR/ca.pem" 2>/dev/null
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$LAB_DIR/relay.key" 2>/dev/null

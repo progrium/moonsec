@@ -26,7 +26,7 @@ const iroh = if (options.iroh) @import("iroh") else struct {};
 const iroh_pipe = if (options.iroh) @import("iroh_pipe") else struct {};
 
 const Io = std.Io;
-const alpn = "moonsec/gate/0";
+const alpn = "telecons/gate/0";
 
 const Transport = enum { sim, iroh };
 

@@ -1,4 +1,4 @@
-// moonsec macOS client: VideoToolbox decode (macc.h).
+// telecons macOS client: VideoToolbox decode (macc.h).
 //
 // Access units arrive as Annex B. Parameter sets (H.264 SPS/PPS, HEVC VPS/SPS/PPS)
 // are taken out and kept: they make the CMVideoFormatDescription, and the session is

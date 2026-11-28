@@ -1,4 +1,4 @@
-//! moonsec core: the pure, sans-I/O Zig core. It takes packets, frames and timestamps in
+//! telecons core: the pure, sans-I/O Zig core. It takes packets, frames and timestamps in
 //! and returns packets, encoder settings and present decisions out; it never touches
 //! sockets, clocks or threads, so it runs unchanged on every target, wasm32 included.
 //!

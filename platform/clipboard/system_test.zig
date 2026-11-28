@@ -41,7 +41,7 @@ test "write on one handle, read on another, change count moves" {
     const cb = b.clipboard();
 
     const c0 = cb.changeCount();
-    const t1 = "moonsec clipboard test: ünïcödé ✓ 😀\nsecond line";
+    const t1 = "telecons clipboard test: ünïcödé ✓ 😀\nsecond line";
     try ca.writeText(t1);
     try waitFor(cb, t1);
     try std.testing.expect(cb.changeCount() != c0);

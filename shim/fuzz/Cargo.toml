@@ -1,5 +1,5 @@
 [package]
-name = "moonsec-iroh-shim-fuzz"
+name = "telecons-iroh-shim-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-moonsec-iroh-shim = { path = ".." }
+telecons-iroh-shim = { path = ".." }
 
 [[bin]]
 name = "c_abi"

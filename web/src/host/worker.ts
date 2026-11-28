@@ -21,7 +21,7 @@ import type { FromHostWorker, HostReport, HostStartMsg, Invite, InviteOptions, P
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const ALPN = "moonsec/0";
+const ALPN = "telecons/0";
 const nowUs = () => performance.now() * 1000;
 /** Absolute µs (page and worker share it) to this worker's performance.now() µs. */
 const fromAbs = (t: number) => t - performance.timeOrigin * 1000;

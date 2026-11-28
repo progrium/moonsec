@@ -2,7 +2,7 @@
 //! core's input `Receiver`, so input from the web client is decoded by the same code a
 //! real host runs. Test-only; not shipped.
 //!
-//! Each decoded action is written as `action_words` i32s to `moonsec_host_actions_ptr()`:
+//! Each decoded action is written as `action_words` i32s to `telecons_host_actions_ptr()`:
 //! [kind, a, b, c, d, e, f, g, h, i] with kind 1 key (code, down), 2 button (code, down),
 //! 3 scroll (dx, dy), 4 motion (dx, dy), 5 abs (x, y), 6 pad (index, connected, buttons,
 //! lx, ly, rx, ry, lt, rt).
@@ -20,29 +20,29 @@ var out_buf: [proto.Envelope.size + input.ack_wire_len]u8 = undefined;
 var actions: [input.Receiver.max_actions]input.Action = undefined;
 var words: [input.Receiver.max_actions * action_words]i32 = undefined;
 
-export fn moonsec_host_reset() void {
+export fn telecons_host_reset() void {
     rx = .{};
 }
 
-export fn moonsec_host_in_ptr() [*]u8 {
+export fn telecons_host_in_ptr() [*]u8 {
     return &in_buf;
 }
 
-export fn moonsec_host_in_cap() u32 {
+export fn telecons_host_in_cap() u32 {
     return in_buf.len;
 }
 
-export fn moonsec_host_actions_ptr() [*]i32 {
+export fn telecons_host_actions_ptr() [*]i32 {
     return &words;
 }
 
-export fn moonsec_host_out_ptr() [*]u8 {
+export fn telecons_host_out_ptr() [*]u8 {
     return &out_buf;
 }
 
 /// Decode an input datagram (envelope included). Returns the number of actions written,
 /// -1 if malformed, -2 if it is not an input events message.
-export fn moonsec_host_on_datagram(len: u32) i32 {
+export fn telecons_host_on_datagram(len: u32) i32 {
     if (len > in_buf.len) return -1;
     var d = proto.wire.Decoder.init(in_buf[0..len]);
     const env = proto.Envelope.decode(&d) catch return -1;
@@ -65,7 +65,7 @@ export fn moonsec_host_on_datagram(len: u32) i32 {
 
 /// Build the ack for everything applied so far, with envelope sequence `seq`; returns
 /// its length (written to the out buffer).
-export fn moonsec_host_build_ack(seq: u32) u32 {
+export fn telecons_host_build_ack(seq: u32) u32 {
     var e = proto.wire.Encoder.init(&out_buf);
     (proto.Envelope{ .stream = .input, .kind = @intFromEnum(input.Kind.ack), .seq = seq }).encode(&e) catch unreachable;
     var ack: [input.ack_wire_len]u8 = undefined;
@@ -74,7 +74,7 @@ export fn moonsec_host_build_ack(seq: u32) u32 {
     return @intCast(e.written().len);
 }
 
-export fn moonsec_host_stat(which: u32) f64 {
+export fn telecons_host_stat(which: u32) f64 {
     const s = rx.stats;
     const v: u64 = switch (which) {
         0 => s.packets,

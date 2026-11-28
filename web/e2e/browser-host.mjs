@@ -57,24 +57,24 @@ async function runVariant(browser, name) {
     await host.goto(`${base}/host.html?${name === "media" ? "" : "autostart&"}relay=${encodeURIComponent(relayUrl)}${variantQuery[name] ?? ""}`);
     if (name === "media") await host.click("#start");
     // The invite link pairs the client (the window's secret), then it asks for a session.
-    const invite = await waitFor("host invite", () => host.evaluate(() => window.moonsecHost.inviteUrl), 30000);
+    const invite = await waitFor("host invite", () => host.evaluate(() => window.teleconsHost.inviteUrl), 30000);
     r.hostReadyMs = Date.now() - t0;
     await client.addInitScript(fakePad);
     const t1 = Date.now();
     await client.goto(`${invite}&autostart&probe&mouse=absolute`);
-    await waitFor("client streaming", () => client.evaluate(() => window.moonsec.stats?.state === "streaming" && window.moonsec.stats.video.drawn > 0), 30000);
+    await waitFor("client streaming", () => client.evaluate(() => window.telecons.stats?.state === "streaming" && window.telecons.stats.video.drawn > 0), 30000);
     r.connectToFirstFrameMs = Date.now() - t1;
 
     // --- stream ---
     await sleep(seconds * 1000);
-    const cs = await client.evaluate(() => window.moonsec.stats);
+    const cs = await client.evaluate(() => window.telecons.stats);
     if (process.env.DEBUG) console.error("CLIENT", JSON.stringify(cs.transport));
-    const hs = await host.evaluate(() => window.moonsecHost.report);
+    const hs = await host.evaluate(() => window.teleconsHost.report);
     if (process.env.DEBUG) console.error(JSON.stringify(hs).slice(0, 3000));
     r.codec = hs.codec;
     r.client = { video: { ...cs.video, decodeMs: undefined, drawMs: undefined }, audio: cs.audio, stages: cs.overlay.stages, rttMs: cs.overlay.rttUs / 1000, stats: cs.stats };
     const member = hs.members[0];
-    r.host = { transport: member?.transport, stats: member?.stats, multi: hs.multi, pairing: hs.pairing, encoder: hs.encoder, audio: hs.audio, captured: await host.evaluate(() => window.moonsecHost.host.captured), media: await host.evaluate(() => window.moonsecHost.host.media) };
+    r.host = { transport: member?.transport, stats: member?.stats, multi: hs.multi, pairing: hs.pairing, encoder: hs.encoder, audio: hs.audio, captured: await host.evaluate(() => window.teleconsHost.host.captured), media: await host.evaluate(() => window.teleconsHost.host.media) };
     check(hs.pairing.paired === 1 && hs.pairing.admitted === 1, `pairing: ${JSON.stringify(hs.pairing)}`);
     if (name === "media") check(r.host.media.routed === 1, `media elements routed: ${JSON.stringify(r.host.media)}`);
     check(cs.video.drawn > seconds * (name.startsWith("loss") ? 20 : 30), `client drew ${cs.video.drawn} frames in ${seconds}s`);
@@ -86,11 +86,11 @@ async function runVariant(browser, name) {
 
     if (name === "background") {
       const sample = async () => ({
-        drawn: await client.evaluate(() => window.moonsec.stats.video.drawn),
-        captured: await host.evaluate(() => window.moonsecHost.host.captured),
+        drawn: await client.evaluate(() => window.telecons.stats.video.drawn),
+        captured: await host.evaluate(() => window.teleconsHost.host.captured),
         gameFrames: await host.evaluate(() => window.game.frame),
-        timerFrames: await host.evaluate(() => window.__moonsecHost.timerFrames),
-        audio: await client.evaluate(() => window.moonsec.stats.stats.audio_decoded),
+        timerFrames: await host.evaluate(() => window.__teleconsHost.timerFrames),
+        audio: await client.evaluate(() => window.telecons.stats.stats.audio_decoded),
         vis: await host.evaluate(() => document.visibilityState),
       });
       const rates = async (ms) => {
@@ -132,16 +132,16 @@ async function runVariant(browser, name) {
     await client.evaluate(() => window.__pad.axis(1, 0));
     await sleep(300);
     const g1 = await host.evaluate(() => ({ x: window.game.x, y: window.game.y, r: window.game.r, mouse: window.game.mouse, wheel: window.game.wheel, pad: window.game.pad, keyCodesSeen: [...window.game.keyCodes] }));
-    r.input = { before: g0, after: g1, injector: await host.evaluate(() => window.moonsecHost.host.injector.stats) };
+    r.input = { before: g0, after: g1, injector: await host.evaluate(() => window.teleconsHost.host.injector.stats) };
     check(g1.x > g0.x + 20, `ArrowRight did not move the player (${g0.x} -> ${g1.x})`);
     check(g1.y < g0.y - 20, `left stick up did not move the player (${g0.y} -> ${g1.y})`);
     check(Math.abs(g1.mouse.x - 960 * 0.75) < 8 && Math.abs(g1.mouse.y - 540 * 0.25) < 8, `mouse landed at ${g1.mouse.x},${g1.mouse.y}, want 720,135`);
     check(g1.wheel !== 0 && g1.r !== g0.r, "wheel did not reach the game");
-    check(g1.pad.id.includes("moonsec"), `no virtual pad in getGamepads (id "${g1.pad.id}")`);
+    check(g1.pad.id.includes("telecons"), `no virtual pad in getGamepads (id "${g1.pad.id}")`);
 
     // --- input to photon ---
     const waitProbe = async (light, after) =>
-      waitFor(`probe ${light ? "light" : "dark"}`, () => client.evaluate(([l, a]) => window.moonsec.probe.find((e) => e.light === l && e.at > a)?.at, [light, after]), 3000);
+      waitFor(`probe ${light ? "light" : "dark"}`, () => client.evaluate(([l, a]) => window.telecons.probe.find((e) => e.light === l && e.at > a)?.at, [light, after]), 3000);
     const now = () => client.evaluate(() => (performance.timeOrigin + performance.now()) * 1000);
     const lat = { key: [], mouse: [], pad: [] };
     await waitProbe(false, 0).catch(() => {});
@@ -167,8 +167,8 @@ async function runVariant(browser, name) {
       }
     }
     r.inputToPhotonMs = { key: summary(lat.key), mouse: summary(lat.mouse), pad: summary(lat.pad) };
-    const hs2 = await host.evaluate(() => window.moonsecHost.report);
-    const cs2 = await client.evaluate(() => window.moonsec.stats);
+    const hs2 = await host.evaluate(() => window.teleconsHost.report);
+    const cs2 = await client.evaluate(() => window.telecons.stats);
     const st2 = hs2.members[0].stats;
     r.hostStages = st2.stages;
     r.clientStages = cs2.overlay.stages;
@@ -176,8 +176,8 @@ async function runVariant(browser, name) {
     r.hostFinal = { ltr: hs2.ltr, ltrMarks: hs2.encoder.ltrMarks, ltrRefreshes: hs2.encoder.ltrRefreshes, refreshes: hs2.multi.refreshes, frameAcks: st2.frame_acks, frames: hs2.multi.frames, keyframes: hs2.multi.keyframes, bytes: st2.bytes, nacks: st2.nacks, retransmits: st2.retransmits, recovery: st2.recovery_requests, busyDrops: hs2.encoder.busyDrops, timeouts: hs2.encoder.timeouts, encodeMs: summary(hs2.encoder.encodeMs) };
 
     // --- leave ---
-    await client.evaluate(() => window.moonsec.client.close());
-    await waitFor("host back to waiting", () => host.evaluate(() => window.moonsecHost.report.state === "waiting" && window.moonsecHost.report.sessions === 1), 10000).catch(() => r.failures.push("host did not return to waiting after the client left"));
+    await client.evaluate(() => window.telecons.client.close());
+    await waitFor("host back to waiting", () => host.evaluate(() => window.teleconsHost.report.state === "waiting" && window.teleconsHost.report.sessions === 1), 10000).catch(() => r.failures.push("host did not return to waiting after the client left"));
   } catch (e) {
     r.failures.push(String(e?.stack ?? e));
   }

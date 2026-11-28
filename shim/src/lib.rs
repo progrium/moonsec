@@ -1,4 +1,4 @@
-//! moonsec iroh shim: the C ABI the Zig core uses for networking (v0.2).
+//! telecons iroh shim: the C ABI the Zig core uses for networking (v0.2).
 //!
 //! Beyond wrapping iroh, the shim owns what spikes S2-S5 and S10 showed it must:
 //! - congestion control and pacing (`AppRate`, one factory per connection, rate set by the core

@@ -34,5 +34,5 @@ jobs:
         run: zig fmt --check platform/host build.zig platform/api.zig
       - name: Host capture and audio tests (portal and PipeWire required)
         env:
-          MOONSEC_REQUIRE: portal,pipewire
+          TELECONS_REQUIRE: portal,pipewire
         run: platform/host/linux/headless.sh zig build test-linux-host --summary all

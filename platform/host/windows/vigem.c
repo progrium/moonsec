@@ -1,7 +1,7 @@
 /* Virtual Xbox 360 pads through the ViGEmBus driver (https://github.com/nefarius/ViGEmBus).
  *
  * ViGEmBus is a signed kernel bus driver the user installs once; it is not shipped with
- * moonsec. This file speaks its IOCTL protocol directly (the XUSB subset) instead of
+ * telecons. This file speaks its IOCTL protocol directly (the XUSB subset) instead of
  * linking the C++ ViGEmClient library. The IOCTL codes and request layouts follow
  * ViGEmClient's include/ViGEm/km/BusShared.h and Common.h:
  *   MIT License, Copyright (c) 2016-2019 Nefarius Software Solutions e.U. and Contributors.

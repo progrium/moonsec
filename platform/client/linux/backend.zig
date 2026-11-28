@@ -5,7 +5,7 @@
 //!               opens and has the codec, software otherwise; low-delay flags and slice
 //!               threads only, so each access unit's picture comes out of its own call.
 //!               The passthrough codec (the synthetic host) goes to the synthetic
-//!               decoder, so this client plays against `moonsec peer ... host` too.
+//!               decoder, so this client plays against `telecons peer ... host` too.
 //!               Output: `Image.gpu` is the decoder's `*mlc_frame` (a VAAPI surface or
 //!               its own NV12/I420 planes); passthrough pictures are BGRA in `Image.cpu`.
 //!   Presenter   Wayland xdg_toplevel with an EGL/GLES 3 surface. VAAPI surfaces are
@@ -38,7 +38,7 @@ const pattern = api.pattern;
 pub const Options = struct {
     width: u32 = 1280,
     height: u32 = 720,
-    title: [:0]const u8 = "moonsec",
+    title: [:0]const u8 = "telecons",
     /// VAAPI decode when a device opens and has the codec.
     hardware_decode: bool = true,
     /// DRM render node for VAAPI (null: libavcodec picks the first).
@@ -376,7 +376,7 @@ pub const AudioSink = struct {
     pub fn start(s: *AudioSink, fmt: api.AudioFormat) api.Error!api.AudioFormat {
         s.stop();
         var h: ?*c.mlc_audio = null;
-        try ok("mlc_audio_open", c.mlc_audio_open(fmt.rate, fmt.channels, s.ring_ms, s.quantum, "moonsec", &h));
+        try ok("mlc_audio_open", c.mlc_audio_open(fmt.rate, fmt.channels, s.ring_ms, s.quantum, "telecons", &h));
         s.a = h;
         s.channels = fmt.channels;
         return fmt;

@@ -22,7 +22,7 @@ use arbitrary::Arbitrary;
 use iroh_shim::*;
 use libfuzzer_sys::fuzz_target;
 
-const ALPN: &[u8] = b"moonsec/fuzz/0";
+const ALPN: &[u8] = b"telecons/fuzz/0";
 /// Every status code a call may return.
 const CODES: [i32; 7] = [IROH_OK, IROH_ERR_AGAIN, IROH_ERR_CLOSED, IROH_ERR_INVALID, IROH_ERR_TIMEOUT, IROH_ERR_TOO_SMALL, IROH_ERR_INTERNAL];
 

@@ -1,4 +1,4 @@
-# moonsec multi-user sessions v0
+# telecons multi-user sessions v0
 
 Status: draft, Nov 2026. Reference implementation: [`core/multi`](../core/multi) (roster,
 input policy, messages, LTR ack intersection, shared rate) and

@@ -38,11 +38,11 @@ web client  ${base}/client.html
 
 Start a host on this relay (another terminal, from the repo root):
 
-  zig-out/bin/moonsec-example-host --system --pair --relay-url ${relayUrl} --seconds 3600 --web ${base}
+  zig-out/bin/telecons-example-host --system --pair --relay-url ${relayUrl} --seconds 3600 --web ${base}
 
 It prints links to open in the browser and click Connect: "pairs, then connects" the first
 time (within 120 s), "once paired" after that. Keep --system: the test pattern without it
-is in a codec only moonsec's native clients decode, so a browser gets no session.
+is in a codec only telecons's native clients decode, so a browser gets no session.
 
 Ctrl-C stops the relay and the server.`);
 process.on("SIGINT", () => process.exit(0));

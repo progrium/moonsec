@@ -61,7 +61,7 @@ pub fn loadOrCreateIdentity(ks: KeyStore, io: Io) (Error || Io.RandomSecureError
     return .{ .secret = secret, .id = pair.id.publicFromSecret(&secret), .created = true };
 }
 
-const file_header = "moonsec secret key v0\n";
+const file_header = "telecons secret key v0\n";
 
 /// One file per key, `<name>.key`, in `dir`: the header line, then 64 hex digits.
 pub const FileKeyStore = struct {
@@ -225,7 +225,7 @@ test "file store: round trip, private permissions, refuses a readable or corrupt
     }
     try testing.expect(try ks.load("identity", &k));
     try testing.expectEqual(a.secret, k);
-    try writeFileAtomic(testing.io, tmp.dir, "identity.key", "moonsec secret key v0\nnothex\n", true);
+    try writeFileAtomic(testing.io, tmp.dir, "identity.key", "telecons secret key v0\nnothex\n", true);
     try testing.expectError(error.Corrupt, ks.load("identity", &k));
     try writeFileAtomic(testing.io, tmp.dir, "identity.key", "garbage", true);
     try testing.expectError(error.Corrupt, ks.load("identity", &k));

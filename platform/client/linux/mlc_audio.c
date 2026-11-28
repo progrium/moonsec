@@ -118,15 +118,15 @@ int mlc_audio_open(uint32_t rate, uint32_t channels, uint32_t ring_ms, uint32_t 
         return MLC_E_NOMEM;
     }
     int rc = MLC_E_FAIL;
-    a->loop = pw_thread_loop_new("moonsec-audio", NULL);
+    a->loop = pw_thread_loop_new("telecons-audio", NULL);
     if (!a->loop) goto fail;
 
     char latency[32];
     snprintf(latency, sizeof latency, "%u/%u", quantum ? quantum : 256, rate);
     struct pw_properties *props = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Game",
-        PW_KEY_NODE_LATENCY, latency, PW_KEY_APP_NAME, "moonsec", NULL);
-    a->stream = pw_stream_new_simple(pw_thread_loop_get_loop(a->loop), name ? name : "moonsec", props, &stream_events, a);
+        PW_KEY_NODE_LATENCY, latency, PW_KEY_APP_NAME, "telecons", NULL);
+    a->stream = pw_stream_new_simple(pw_thread_loop_get_loop(a->loop), name ? name : "telecons", props, &stream_events, a);
     if (!a->stream) {
         rc = mlc_fail(MLC_E_FAIL, "pw_stream_new_simple failed");
         goto fail;

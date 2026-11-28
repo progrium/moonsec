@@ -18,7 +18,7 @@ bundled mingw-w64 headers, and Zig sees only [host_win.h](host_win.h).
 
 Client pads become virtual wired Xbox 360 pads (045E:028E) through the
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver, so XInput, DirectInput,
-Windows.Gaming.Input and SDL games all see them. Moonsec does not ship or
+Windows.Gaming.Input and SDL games all see them. Telecons does not ship or
 install the driver: users who want gamepads install its signed setup once from the
 [ViGEmBus releases](https://github.com/nefarius/ViGEmBus/releases) (Windows 10 and 11,
 x64 and ARM64). Sunshine and DS4Windows users usually have it already. The project is
@@ -76,7 +76,7 @@ is the Microsoft Basic Render Driver) and no audio endpoint. There, open with
 the encoder runs on textures the caller fills (`msw_texture_create` / `msw_texture_fill`).
 
 `zig build test-win` runs [test.zig](test.zig). Tests for missing hardware print `skip`;
-`MOONSEC_REQUIRE=mf,input` (set in CI) turns the named skips into failures. The names are
+`TELECONS_REQUIRE=mf,input` (set in CI) turns the named skips into failures. The names are
 `dup`, `mf`, `nvenc`, `audio`, `input` and `vigem`.
 
 ## Not done yet

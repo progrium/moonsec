@@ -305,7 +305,7 @@ test "Metal present through a CAMetalLayer outside any window" {
 
 fn createWindow(w: u32, h: u32) !?*c.macc_window {
     var win: ?*c.macc_window = null;
-    const st = c.macc_window_create(w, h, "moonsec test", c.MACC_WINDOW_VISIBLE, &win);
+    const st = c.macc_window_create(w, h, "telecons test", c.MACC_WINDOW_VISIBLE, &win);
     if (st == c.MACC_E_NO_WINDOW) {
         std.debug.print("no window server: skipping\n", .{});
         return error.SkipZigTest;
@@ -442,7 +442,7 @@ test "openClient: the bundle through the platform interface (offscreen)" {
 }
 
 test "openClient with a window" {
-    const be = client.openClient(testing.allocator, .{ .width = 256, .height = 192, .title = "moonsec bundle test" }) catch |e| switch (e) {
+    const be = client.openClient(testing.allocator, .{ .width = 256, .height = 192, .title = "telecons bundle test" }) catch |e| switch (e) {
         error.NoWindow, error.NoDevice => return error.SkipZigTest,
         else => return e,
     };

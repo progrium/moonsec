@@ -5,7 +5,7 @@
  * streams on and counts the reconnect. Dropped from either end, on a one-client host and
  * on a multi-user host. */
 #define _POSIX_C_SOURCE 200809L
-#include <moonsec.h>
+#include <telecons.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +16,7 @@
 #endif
 
 /* Not part of the ABI: drops the session's current iroh connection. */
-moonsec_status moonsec__test_drop_connection(moonsec_session *session);
+telecons_status telecons__test_drop_connection(telecons_session *session);
 
 static int failures = 0;
 
@@ -25,14 +25,14 @@ static int failures = 0;
         if (!(cond)) {                                                           \
             char err_[512];                                                      \
             size_t n_ = 0;                                                       \
-            moonsec_last_error(err_, sizeof err_, &n_);                          \
+            telecons_last_error(err_, sizeof err_, &n_);                          \
             fprintf(stderr, "%s:%d: CHECK(%s) failed (last error: %s)\n",        \
                     __FILE__, __LINE__, #cond, n_ < sizeof err_ ? err_ : "?");   \
             failures++;                                                          \
         }                                                                        \
     } while (0)
 
-#define OK(call) CHECK((call) == MOONSEC_OK)
+#define OK(call) CHECK((call) == TELECONS_OK)
 
 static void sleep_ms(int ms) {
 #ifdef _WIN32
@@ -46,13 +46,13 @@ static void sleep_ms(int ms) {
 /* Events of each kind seen while draining. */
 static int host_ended = 0, client_ended = 0;
 
-static int wait_host(moonsec_host *h, uint32_t type, uint32_t ms, moonsec_event *out) {
-    moonsec_event ev;
+static int wait_host(telecons_host *h, uint32_t type, uint32_t ms, telecons_event *out) {
+    telecons_event ev;
     memset(&ev, 0, sizeof ev);
     ev.struct_size = sizeof ev;
     for (uint32_t waited = 0; waited < ms; waited += 50) {
-        while (moonsec_host_poll_event(h, &ev, 50) == 1) {
-            if (ev.type == MOONSEC_EVENT_SESSION_ENDED) host_ended++;
+        while (telecons_host_poll_event(h, &ev, 50) == 1) {
+            if (ev.type == TELECONS_EVENT_SESSION_ENDED) host_ended++;
             if (ev.type == type) {
                 if (out) *out = ev;
                 return 1;
@@ -62,13 +62,13 @@ static int wait_host(moonsec_host *h, uint32_t type, uint32_t ms, moonsec_event 
     return 0;
 }
 
-static int wait_client(moonsec_client *c, uint32_t type, uint32_t ms, moonsec_event *out) {
-    moonsec_event ev;
+static int wait_client(telecons_client *c, uint32_t type, uint32_t ms, telecons_event *out) {
+    telecons_event ev;
     memset(&ev, 0, sizeof ev);
     ev.struct_size = sizeof ev;
     for (uint32_t waited = 0; waited < ms; waited += 50) {
-        while (moonsec_client_poll_event(c, &ev, 50) == 1) {
-            if (ev.type == MOONSEC_EVENT_SESSION_ENDED) client_ended++;
+        while (telecons_client_poll_event(c, &ev, 50) == 1) {
+            if (ev.type == TELECONS_EVENT_SESSION_ENDED) client_ended++;
             if (ev.type == type) {
                 if (out) *out = ev;
                 return 1;
@@ -78,20 +78,20 @@ static int wait_client(moonsec_client *c, uint32_t type, uint32_t ms, moonsec_ev
     return 0;
 }
 
-static moonsec_telemetry telemetry(moonsec_session *s) {
-    moonsec_telemetry t;
+static telecons_telemetry telemetry(telecons_session *s) {
+    telecons_telemetry t;
     memset(&t, 0, sizeof t);
     t.struct_size = sizeof t;
-    OK(moonsec_session_telemetry(s, &t));
+    OK(telecons_session_telemetry(s, &t));
     return t;
 }
 
 /* Drops `victim`'s connection and checks that the client's session `cs` reconnects and
  * streams on, and that neither side's session ended. */
-static void drop_and_recover(const char *what, moonsec_host *h, moonsec_client *c, moonsec_session *cs,
-                             moonsec_session *hs, moonsec_session *victim) {
-    moonsec_telemetry before = telemetry(cs), host_before = telemetry(hs);
-    OK(moonsec__test_drop_connection(victim));
+static void drop_and_recover(const char *what, telecons_host *h, telecons_client *c, telecons_session *cs,
+                             telecons_session *hs, telecons_session *victim) {
+    telecons_telemetry before = telemetry(cs), host_before = telemetry(hs);
+    OK(telecons__test_drop_connection(victim));
     uint64_t reconnects = 0;
     for (int i = 0; i < 100 && reconnects <= before.reconnects; i++) {
         wait_client(c, 0xffff, 50, NULL);
@@ -99,13 +99,13 @@ static void drop_and_recover(const char *what, moonsec_host *h, moonsec_client *
         reconnects = telemetry(cs).reconnects;
     }
     CHECK(reconnects > before.reconnects);
-    moonsec_telemetry mid = telemetry(cs);
+    telecons_telemetry mid = telemetry(cs);
     sleep_ms(1000);
     wait_client(c, 0xffff, 100, NULL);
     wait_host(h, 0xffff, 100, NULL);
-    moonsec_telemetry after = telemetry(cs);
-    CHECK(after.state == MOONSEC_STATE_STREAMING && after.frames > mid.frames + 20);
-    CHECK(moonsec_session_state(hs) == MOONSEC_STATE_STREAMING);
+    telecons_telemetry after = telemetry(cs);
+    CHECK(after.state == TELECONS_STATE_STREAMING && after.frames > mid.frames + 20);
+    CHECK(telecons_session_state(hs) == TELECONS_STATE_STREAMING);
     CHECK(telemetry(hs).reconnects > host_before.reconnects); /* the same host session */
     CHECK(host_ended == 0 && client_ended == 0);
     printf("reconnect (%s): client reconnects %llu -> %llu, %llu frames in the second after\n", what,
@@ -115,39 +115,39 @@ static void drop_and_recover(const char *what, moonsec_host *h, moonsec_client *
 
 static void run(uint32_t max_clients) {
     const char *kind = max_clients > 1 ? "multi-user host" : "one-client host";
-    moonsec_host_config hc;
+    telecons_host_config hc;
     memset(&hc, 0, sizeof hc);
     hc.struct_size = sizeof hc;
     hc.state_dir = "";
     hc.name = "abi reconnect host";
-    hc.flags = MOONSEC_HOST_APP_INPUT | MOONSEC_HOST_INSECURE_NO_PAIRING; /* no pairing in this test */
+    hc.flags = TELECONS_HOST_APP_INPUT | TELECONS_HOST_INSECURE_NO_PAIRING; /* no pairing in this test */
     hc.max_clients = max_clients;
     hc.width = 320;
     hc.height = 180;
-    hc.relay_mode = MOONSEC_RELAY_DISABLED;
-    moonsec_host *h = NULL;
-    OK(moonsec_host_create(&hc, &h));
-    moonsec_client_config cc;
+    hc.relay_mode = TELECONS_RELAY_DISABLED;
+    telecons_host *h = NULL;
+    OK(telecons_host_create(&hc, &h));
+    telecons_client_config cc;
     memset(&cc, 0, sizeof cc);
     cc.struct_size = sizeof cc;
     cc.state_dir = "";
     cc.name = "abi reconnect client";
-    cc.flags = MOONSEC_CLIENT_INSECURE_NO_PAIRING;
-    moonsec_client *c = NULL;
-    OK(moonsec_client_create(&cc, &c));
+    cc.flags = TELECONS_CLIENT_INSECURE_NO_PAIRING;
+    telecons_client *c = NULL;
+    OK(telecons_client_create(&cc, &c));
     if (!h || !c) exit(1);
-    OK(moonsec_host_listen(h));
+    OK(telecons_host_listen(h));
     char ticket[1024];
     size_t len = 0;
-    OK(moonsec_host_ticket(h, ticket, sizeof ticket, &len));
+    OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
 
-    moonsec_session *cs = NULL;
-    OK(moonsec_client_connect(c, ticket, 10000, &cs));
+    telecons_session *cs = NULL;
+    OK(telecons_client_connect(c, ticket, 10000, &cs));
     if (!cs) exit(1);
-    moonsec_event ev;
-    CHECK(wait_client(c, MOONSEC_EVENT_SESSION_STARTED, 10000, &ev));
-    CHECK(wait_host(h, MOONSEC_EVENT_SESSION_STARTED, 5000, &ev));
-    moonsec_session *hs = ev.session;
+    telecons_event ev;
+    CHECK(wait_client(c, TELECONS_EVENT_SESSION_STARTED, 10000, &ev));
+    CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 5000, &ev));
+    telecons_session *hs = ev.session;
     sleep_ms(500);
     host_ended = client_ended = 0;
 
@@ -158,27 +158,27 @@ static void run(uint32_t max_clients) {
     drop_and_recover(what, h, c, cs, hs, hs);
 
     /* Input still reaches the host over the new connection. */
-    moonsec_input in;
+    telecons_input in;
     memset(&in, 0, sizeof in);
-    in.kind = MOONSEC_INPUT_KEY;
+    in.kind = TELECONS_INPUT_KEY;
     in.code = 0x04;
     in.down = 1;
-    OK(moonsec_session_send_input(cs, &in));
-    CHECK(wait_host(h, MOONSEC_EVENT_INPUT, 5000, &ev));
+    OK(telecons_session_send_input(cs, &in));
+    CHECK(wait_host(h, TELECONS_EVENT_INPUT, 5000, &ev));
 
     /* A clean close still ends both sides at once. */
-    OK(moonsec_session_close(cs));
-    CHECK(wait_client(c, MOONSEC_EVENT_SESSION_ENDED, 5000, &ev));
-    CHECK(wait_host(h, MOONSEC_EVENT_SESSION_ENDED, 5000, &ev));
-    CHECK(ev.session == hs && ev.code == MOONSEC_END_PEER_CLOSED);
-    moonsec_session_release(cs);
-    moonsec_session_release(hs);
-    moonsec_client_destroy(c);
-    moonsec_host_destroy(h);
+    OK(telecons_session_close(cs));
+    CHECK(wait_client(c, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+    CHECK(wait_host(h, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+    CHECK(ev.session == hs && ev.code == TELECONS_END_PEER_CLOSED);
+    telecons_session_release(cs);
+    telecons_session_release(hs);
+    telecons_client_destroy(c);
+    telecons_host_destroy(h);
 }
 
 int main(void) {
-    if (!(moonsec_features() & MOONSEC_FEATURE_IROH)) {
+    if (!(telecons_features() & TELECONS_FEATURE_IROH)) {
         fprintf(stderr, "abi reconnect test: this library has no iroh\n");
         return 1;
     }

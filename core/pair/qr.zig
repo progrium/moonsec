@@ -548,7 +548,7 @@ test "automatic version and mask; tickets fit; too long fails" {
     try testing.expectEqual(@as(u8, 1), code.version);
     try testing.expectEqual(@as(u8, 21), code.size);
     // A ticket with a typical iroh address (~150 chars) lands well under version 20.
-    const t = "MOONSEC1:" ++ "A" ** 330;
+    const t = "TELECONS1:" ++ "A" ** 330;
     try code.encode(t, .{});
     try testing.expect(code.version <= 12);
     const huge = "x" ** 3000;

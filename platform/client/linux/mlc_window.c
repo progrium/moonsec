@@ -420,8 +420,8 @@ int mlc_window_create(uint32_t width, uint32_t height, const char *title, mlc_wi
     xdg_surface_add_listener(w->xdg_surface, &xdg_surface_listener, w);
     w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
     xdg_toplevel_add_listener(w->toplevel, &toplevel_listener, w);
-    xdg_toplevel_set_title(w->toplevel, title ? title : "moonsec");
-    xdg_toplevel_set_app_id(w->toplevel, "moonsec");
+    xdg_toplevel_set_title(w->toplevel, title ? title : "telecons");
+    xdg_toplevel_set_app_id(w->toplevel, "telecons");
     if (w->tearing_mgr) w->tearing = wp_tearing_control_manager_v1_get_tearing_control(w->tearing_mgr, w->surface);
     wl_surface_commit(w->surface);
     while (!w->configured && wl_display_dispatch(w->display) >= 0) {

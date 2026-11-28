@@ -2,7 +2,7 @@
 
 The browser twin of the native shim ([`shim/`](../shim)): a wasm-bindgen crate over the same
 iroh (`=1.4.1`), with the same Ed25519 endpoint keys, `EndpointTicket` text and ALPNs, so a
-browser endpoint dials a native moonsec host directly. Pairing and admission
+browser endpoint dials a native telecons host directly. Pairing and admission
 ([spec/pairing-v0.md](../spec/pairing-v0.md)) run in the browser through `core/pair` compiled
 to wasm, not a second implementation. Design context: docs/design.md, "Web client".
 
@@ -13,7 +13,7 @@ to wasm, not a second implementation. Design context: docs/design.md, "Web clien
 | [`js/pair.js`](js/pair.js) | Pairing (QR secret or PIN) and admission over a shim-web connection |
 | [`js/transport.js`](js/transport.js) | `IrohTransport`: shim-web as the web client's datagram `Transport` (`web/src/transport.ts`) |
 | [`build.sh`](build.sh) | Builds all of it into `pkg/` |
-| [`test/`](test) | Headless browsers through a local relay to native moonsec ([`run.mjs`](test/run.mjs)) |
+| [`test/`](test) | Headless browsers through a local relay to native telecons ([`run.mjs`](test/run.mjs)) |
 
 ## Browser vs native
 
@@ -50,8 +50,8 @@ await ep.online(15000);
 ep.id; ep.secretKey(); ep.ticket();
 
 // Pair once (QR ticket text, or an address ticket plus the PIN), keep the result and the key.
-const pair = await loadPair(new URL("./pkg/moonsec-pair.wasm", import.meta.url));
-const host = await pair.pairWithTicket(ep, "MOONSEC1:...", { name: "Browser", pin: "" });
+const pair = await loadPair(new URL("./pkg/telecons-pair.wasm", import.meta.url));
+const host = await pair.pairWithTicket(ep, "TELECONS1:...", { name: "Browser", pin: "" });
 
 // Start a session: dial, admit, then datagrams.
 const conn = await ep.connect(host.addr, ALPN, 30000);
@@ -81,8 +81,8 @@ no `wasm-opt` yet), plus 56 KB of JS bindings and the 35 KB pairing module.
 ```sh
 cargo install wasm-bindgen-cli@0.2.106 --locked      # must match Cargo.lock
 cargo install iroh-relay@1.4.1 --features server --locked
-shim-web/build.sh                                    # pkg/: wasm, bindings, moonsec-pair.wasm
-zig build install install-moonsec -Doptimize=ReleaseSafe   # native peers: shim-echo, moonsec
+shim-web/build.sh                                    # pkg/: wasm, bindings, telecons-pair.wasm
+zig build install install-telecons -Doptimize=ReleaseSafe   # native peers: shim-echo, telecons
 (cd shim-web/test && npm install && npx playwright install chromium firefox webkit)
 node shim-web/test/run.mjs --browsers chromium,firefox,webkit
 ```
@@ -99,11 +99,11 @@ iroh-relay 1.4.1 needs Rust 1.91 or newer (`rustup update stable`).
    `IrohTransport`, and 256 KiB through a bidirectional stream, all checked byte for byte;
    every browser path must be a relay path.
 2. **rate**: native to browser and browser to native at 2, 10, 25 and 50 Mbit/s offered.
-3. **pairing**: `moonsec pair host --qr-only` and the browser pairs with the QR ticket's
+3. **pairing**: `telecons pair host --qr-only` and the browser pairs with the QR ticket's
    secret; then `--pin-only`, where a wrong PIN is refused (4 attempts left) and the right one
-   pairs. `moonsec paired` must list both browser keys, and core/pair must derive the same ID
+   pairs. `telecons paired` must list both browser keys, and core/pair must derive the same ID
    from the key as iroh does.
-4. **admission**: `moonsec peer iroh host` refuses an unpaired browser key
+4. **admission**: `telecons peer iroh host` refuses an unpaired browser key
    (`not_paired`) and admits the paired one.
 
 CI: [`.github/workflows/shim-web.yml`](../.github/workflows/shim-web.yml), run from the Actions
@@ -134,7 +134,7 @@ over TCP under loss) is the Phase 6 gate's question and needs the deployed relay
 
 - **Real Safari** (not Playwright's WebKit) is 6C's harness.
 - **A public relay** with a real certificate, and real networks between browser and relay.
-- **A full session**: admission passes, then `moonsec peer iroh host` waits for the client's
+- **A full session**: admission passes, then `telecons peer iroh host` waits for the client's
   session setup, which the web client (6B) sends. The admission test counts 0 media datagrams
   in its second of listening for that reason.
 - AppRate and burst credit in the browser; send-side eviction accounting; `wasm-opt`.

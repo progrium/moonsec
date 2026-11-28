@@ -1,10 +1,10 @@
-# moonsec pairing v0
+# telecons pairing v0
 
 Status: draft, Nov 2026. Reference implementation: [`core/pair`](../core/pair) (sans-I/O:
 tickets, PINs, the paired-device list, the exchange, a QR encoder),
 [`app/pairing.zig`](../app/pairing.zig) and [`app/keystore.zig`](../app/keystore.zig)
 (state directory, key storage, the exchange over a byte stream) and
-[`app/pair_cmd.zig`](../app/pair_cmd.zig) (the `moonsec pair` commands over iroh). Design
+[`app/pair_cmd.zig`](../app/pair_cmd.zig) (the `telecons pair` commands over iroh). Design
 context: [docs/design.md](../docs/design.md), "Transport".
 
 There is no account server. A device's identity is its iroh endpoint key, and pairing adds
@@ -30,7 +30,7 @@ A ticket tells a client how to reach a host and which host to expect.
 | QR ticket | host ID, address, one-time 128-bit secret, expiry | scan (or paste) to pair, no PIN |
 | address ticket | host ID, address | pair by typing the PIN |
 
-Binary form, then the text form `MOONSEC1:` + RFC 4648 base32 (upper case, no padding) of
+Binary form, then the text form `TELECONS1:` + RFC 4648 base32 (upper case, no padding) of
 it. The text uses only QR alphanumeric characters. Decoders ignore case and whitespace.
 
 | Size | Field | Meaning |
@@ -68,7 +68,7 @@ with 5 attempts, a PIN guesser wins with probability 5 × 10⁻⁶ per window. R
 
 ## Exchange
 
-On the first bidirectional stream the client opens (ALPN `moonsec/0`). Messages are framed
+On the first bidirectional stream the client opens (ALPN `telecons/0`). Messages are framed
 `len: u16 LE | kind: u8 | body`, `1 ≤ len ≤ 98`. Integers are little-endian.
 
 ```
@@ -95,7 +95,7 @@ Methods: `1` QR ticket secret, `2` PIN. Nonces are fresh random bytes per connec
 Version 0 used a PIN-keyed HMAC for the PIN method too (no shares); a version 1 host refuses a
 version 0 `hello` with `unsupported_version`. `admit` keeps its own version byte (0).
 
-Keys and MACs (HMAC-SHA256, `label` = ASCII `moonsec-pair-v0`):
+Keys and MACs (HMAC-SHA256, `label` = ASCII `telecons-pair-v0`):
 
 ```
 transcript = label || method || host_id || client_id || client_nonce || host_nonce || name_len || name
@@ -116,11 +116,11 @@ simplified) over ristretto255, so that neither side can test PIN guesses offline
 one length byte then `x`; `H` is SHA-512.
 
 ```
-g           = ristretto255.from_uniform(H(lv("moonsec-pair-v1-cpace") || lv(PIN digits as ASCII) ||
+g           = ristretto255.from_uniform(H(lv("telecons-pair-v1-cpace") || lv(PIN digits as ASCII) ||
                 lv(host_id) || lv(client_id) || lv(name) || lv(client_nonce) || lv(host_nonce)))
 y           = reduce64(H(seed))                    seed = 32 fresh secret random bytes per connection
 host_share  = g * y_host                           client_share = g * y_client
-K           = H(lv("moonsec-pair-v1-cpace-isk") || lv(client_nonce) || lv(host_nonce) ||
+K           = H(lv("telecons-pair-v1-cpace-isk") || lv(client_nonce) || lv(host_nonce) ||
                 lv(peer_share * y_own) || lv(client_share) || lv(host_share))[0..32]
 ```
 
@@ -162,7 +162,7 @@ paired hosts and refuses to connect otherwise.
 Text, one device per line; `#` lines and blank lines are ignored:
 
 ```
-# moonsec paired devices v0: id, paired (unix s), name, address, perms=
+# telecons paired devices v0: id, paired (unix s), name, address, perms=
 <64 hex id> TAB <paired unix s> TAB <name> [TAB <address>] [TAB perms=<list>]
 ```
 
@@ -173,9 +173,9 @@ lists from before permissions keep working; the host writes the field only when 
 both. The host reads the list at every admission and applies the permissions of the device
 behind the session's current connection: input it lacks is acknowledged and dropped, and
 without the clipboard permission the control channel runs without the clipboard feature (a
-revocation during a channel also drops clipboard messages at once). `moonsec pair host
---allow PERMS` sets them for devices paired in that window, `moonsec allow ID-PREFIX PERMS`
-changes them, `moonsec paired` shows them; the C ABI has `moonsec_host_set_permissions`.
+revocation during a channel also drops clipboard messages at once). `telecons pair host
+--allow PERMS` sets them for devices paired in that window, `telecons allow ID-PREFIX PERMS`
+changes them, `telecons paired` shows them; the C ABI has `telecons_host_set_permissions`.
 
 Names are sanitized on the way in: control characters and tabs become `?`, invalid UTF-8
 bytes become `?`, and names are cut to 64 bytes at a character boundary. Addresses contain
@@ -187,21 +187,21 @@ through a temporary file and a rename.
 
 `KeyStore` loads, stores and removes named 32-byte keys. The device key is `identity`.
 
-- `FileKeyStore`: `<state dir>/<name>.key`, holding the line `moonsec secret key v0`, then 64
+- `FileKeyStore`: `<state dir>/<name>.key`, holding the line `telecons secret key v0`, then 64
   hex digits. On POSIX it is created 0600 in a 0700 directory, loading refuses a key file
   that group or others can read, and opening refuses a state directory that group or others
   can write (whoever can write it can replace the allowlist). Writes go through a temporary file and a rename.
 - On Windows the file inherits the state directory's ACL (under `%APPDATA%`, the user's).
   A DPAPI store (Windows) and a Keychain store (macOS) come later behind the same interface.
 
-The state directory is `--state-dir`, else `$MOONSEC_STATE_DIR`, else
-`$XDG_CONFIG_HOME/moonsec` or `~/.config/moonsec` (Linux), `~/Library/Application
-Support/moonsec` (macOS), `%APPDATA%\moonsec` (Windows).
+The state directory is `--state-dir`, else `$TELECONS_STATE_DIR`, else
+`$XDG_CONFIG_HOME/telecons` or `~/.config/telecons` (Linux), `~/Library/Application
+Support/telecons` (macOS), `%APPDATA%\telecons` (Windows).
 
 ## Not yet
 
 - LAN discovery (mDNS), so a PIN alone finds the host without an address ticket.
-- Revocation beyond `moonsec unpair` (which applies from the device's next connection).
+- Revocation beyond `telecons unpair` (which applies from the device's next connection).
 - Permissions for multi-user members over `peer iroh` (the C ABI's multi-user host already
   takes "may control" from the `input` permission and syncs a member's clipboard only with
   `clipboard`).

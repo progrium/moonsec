@@ -115,7 +115,7 @@ int mlh_testwin_create(const char *title, uint32_t *width, uint32_t *height, mlh
     w->stride = w->width * 4;
     size_t one = (size_t)w->stride * w->height;
     w->map_size = one * 2;
-    int fd = memfd_create("moonsec-testwin", MFD_CLOEXEC);
+    int fd = memfd_create("telecons-testwin", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, (off_t)w->map_size) < 0) {
         if (fd >= 0) close(fd);
         mlh_testwin_destroy(w);

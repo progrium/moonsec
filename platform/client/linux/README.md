@@ -24,8 +24,8 @@ pipewire wireplumber dbus-daemon`.
 ```sh
 zig build test-linux                                   # skips what this machine lacks
 platform/client/linux/headless.sh zig build test-linux # in a headless Weston + PipeWire
-zig build moonsec-linux                                # moonsec-sim with --client linux
-platform/client/linux/headless.sh zig-out/bin/moonsec-linux run sim --client linux --uinput-script
+zig build telecons-linux                                # telecons-sim with --client linux
+platform/client/linux/headless.sh zig-out/bin/telecons-linux run sim --client linux --uinput-script
 ```
 
 `--client linux` runs the client on this backend against the synthetic host. Every presented
@@ -47,6 +47,6 @@ untested until there is a machine with a GPU.
 - `uinput.zig`: a virtual keyboard and mouse for the tests and `--uinput-script`, on the
   uinput plumbing shared with the Linux host ([../../linux/uinput.zig](../../linux/uinput.zig)).
 - `headless.sh`: runs a command in headless Weston with PipeWire and a null sink.
-- `test.zig`: `zig build test-linux`; `MOONSEC_REQUIRE=wayland,pipewire,uinput` turns
+- `test.zig`: `zig build test-linux`; `TELECONS_REQUIRE=wayland,pipewire,uinput` turns
   those skips into failures (CI sets it).
 - `testdata/`: the Windows client's 128x96 H.264/HEVC test streams.

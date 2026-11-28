@@ -1,10 +1,10 @@
-// Test host for the web client's media pipeline: a real moonsec host (the native
-// `moonsec-sim` binary, `zig build web-host`) replaying an H.264 fixture through the
+// Test host for the web client's media pipeline: a real telecons host (the native
+// `telecons-sim` binary, `zig build web-host`) replaying an H.264 fixture through the
 // whole host session (packetizer, NACK retransmits, recovery, rate controller, Opus
 // audio), bridged to the browser over WebSocket until shim-web's iroh transport (6A)
 // replaces the bridge.
 //
-//   browser (web/src/media) --WebSocket /ws-- this server --UDP-- moonsec-sim peer sim host
+//   browser (web/src/media) --WebSocket /ws-- this server --UDP-- telecons-sim peer sim host
 //
 // The host runs `peer sim host --hub PORT`: it speaks transport/simlink.zig's hub
 // protocol over loopback UDP, and this server is the hub. Every WebSocket gets its own
@@ -41,7 +41,7 @@ const port = Number(arg("--port", process.env.MEDIA_PORT ?? 8788));
 const fixture = path.resolve(arg("--fixture", path.join(webRoot, "testdata/testsrc_640x360_60.h264")));
 const fps = arg("--fps", "60");
 const size = arg("--size", "640x360");
-const hostBin = path.join(repoRoot, "zig-out/bin", process.platform === "win32" ? "moonsec-sim.exe" : "moonsec-sim");
+const hostBin = path.join(repoRoot, "zig-out/bin", process.platform === "win32" ? "telecons-sim.exe" : "telecons-sim");
 
 /** Host reports, newest last. */
 const reports = [];

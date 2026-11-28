@@ -30,13 +30,13 @@ export interface PairedHost {
 }
 
 /**
- * Dialing a host over iroh: pair with the `MOONSEC1:` ticket if this device has not paired
+ * Dialing a host over iroh: pair with the `TELECONS1:` ticket if this device has not paired
  * with that host yet (the ticket's secret, or a PIN), then ask for a session (admission).
  */
 export interface IrohDial {
   ticket: string;
   relayUrls: string[];
-  /** shim-web's pkg/ (iroh_web.js, iroh_web_bg.wasm, moonsec-pair.wasm). */
+  /** shim-web's pkg/ (iroh_web.js, iroh_web_bg.wasm, telecons-pair.wasm). */
   pkgUrl: string;
   /** This device's 32-byte endpoint key: its identity, which hosts know it by once paired. */
   secretKey: Uint8Array | null;

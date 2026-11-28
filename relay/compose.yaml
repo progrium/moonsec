@@ -4,7 +4,7 @@
 services:
   relay:
     build: .
-    image: moonsec-relay
+    image: telecons-relay
     restart: unless-stopped
     ports:
       - "80:80/tcp"

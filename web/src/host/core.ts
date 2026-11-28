@@ -1,4 +1,4 @@
-// The browser host's core in WebAssembly (app/web_host.zig, moonsec-host.wasm): the
+// The browser host's core in WebAssembly (app/web_host.zig, telecons-host.wasm): the
 // multi-user host (one encode to every member), the host end of the Opus audio stage, and
 // the host side of pairing and admission. Struct layouts below must match the extern
 // structs in app/web_host.zig (ABI version 2).
@@ -190,7 +190,7 @@ export class HostCore {
     const x = instance.exports as unknown as Exports;
     memory = x.memory;
     x._initialize();
-    if (x.mh_abi_version() !== HOST_ABI_VERSION) throw new Error(`moonsec host ABI ${x.mh_abi_version()}, want ${HOST_ABI_VERSION}`);
+    if (x.mh_abi_version() !== HOST_ABI_VERSION) throw new Error(`telecons host ABI ${x.mh_abi_version()}, want ${HOST_ABI_VERSION}`);
     const w = x.mh_host_new(o.codec, o.width, o.height, o.fps, o.bitrateBps, o.channels, o.ltr ? 1 : 0, o.rateControl ? 1 : 0, inputPolicies[o.policy ?? "everyone"], o.maxMembers ?? 8);
     if (w === 0) throw new Error("mh_host_new failed");
     return new HostCore(x, w, o.channels);
@@ -337,7 +337,7 @@ export class HostCore {
     return this.x.mh_window_paired(this.w);
   }
 
-  /** A `MOONSEC1:` ticket for this host at `addr` (its endpoint ticket): with the window's secret (QR ticket) or without (address ticket, pair by PIN). */
+  /** A `TELECONS1:` ticket for this host at `addr` (its endpoint ticket): with the window's secret (QR ticket) or without (address ticket, pair by PIN). */
   ticket(addr: string, withSecret: boolean, expiresUnixS = 0): string {
     const a = enc.encode(addr);
     if (a.length > 1024) throw new Error("endpoint address too long for a ticket");

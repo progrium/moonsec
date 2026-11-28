@@ -1,12 +1,12 @@
-/* MOONSEC_BACKEND_SYSTEM through the C ABI over iroh on loopback: a host on the OS's
+/* TELECONS_BACKEND_SYSTEM through the C ABI over iroh on loopback: a host on the OS's
  * screen capture and encoder streams to a client on the OS's decoder and presenter.
- * Input goes to the host app (MOONSEC_HOST_APP_INPUT), so no input device is needed.
+ * Input goes to the host app (TELECONS_HOST_APP_INPUT), so no input device is needed.
  *
  * On Linux it runs under platform/host/linux/headless.sh (Weston on PipeWire, the
- * test's ScreenCast portal backend, which this program serves when MOONSEC_TEST_PORTAL
+ * test's ScreenCast portal backend, which this program serves when TELECONS_TEST_PORTAL
  * is set); on a desktop it uses the desktop's portal, which may ask first. */
 #define _POSIX_C_SOURCE 200809L
-#include <moonsec.h>
+#include <telecons.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +16,7 @@
 #include <windows.h>
 #endif
 
-#ifdef MOONSEC_TEST_PORTAL_BACKEND
+#ifdef TELECONS_TEST_PORTAL_BACKEND
 #include "testportal.h"
 #endif
 
@@ -27,14 +27,14 @@ static int failures = 0;
         if (!(cond)) {                                                           \
             char err_[512];                                                      \
             size_t n_ = 0;                                                       \
-            moonsec_last_error(err_, sizeof err_, &n_);                          \
+            telecons_last_error(err_, sizeof err_, &n_);                          \
             fprintf(stderr, "%s:%d: CHECK(%s) failed (last error: %s)\n",        \
                     __FILE__, __LINE__, #cond, n_ < sizeof err_ ? err_ : "?");   \
             failures++;                                                          \
         }                                                                        \
     } while (0)
 
-#define OK(call) CHECK((call) == MOONSEC_OK)
+#define OK(call) CHECK((call) == TELECONS_OK)
 
 static void sleep_ms(int ms) {
 #ifdef _WIN32
@@ -47,13 +47,13 @@ static void sleep_ms(int ms) {
 
 static int host_inputs = 0;
 
-static int wait_host(moonsec_host *h, uint32_t type, uint32_t ms, moonsec_event *out) {
-    moonsec_event ev;
+static int wait_host(telecons_host *h, uint32_t type, uint32_t ms, telecons_event *out) {
+    telecons_event ev;
     memset(&ev, 0, sizeof ev);
     ev.struct_size = sizeof ev;
     for (uint32_t waited = 0; waited < ms; waited += 50) {
-        while (moonsec_host_poll_event(h, &ev, 50) == 1) {
-            if (ev.type == MOONSEC_EVENT_INPUT) host_inputs++;
+        while (telecons_host_poll_event(h, &ev, 50) == 1) {
+            if (ev.type == TELECONS_EVENT_INPUT) host_inputs++;
             if (ev.type == type) {
                 if (out) *out = ev;
                 return 1;
@@ -63,12 +63,12 @@ static int wait_host(moonsec_host *h, uint32_t type, uint32_t ms, moonsec_event 
     return 0;
 }
 
-static int wait_client(moonsec_client *c, uint32_t type, uint32_t ms, moonsec_event *out) {
-    moonsec_event ev;
+static int wait_client(telecons_client *c, uint32_t type, uint32_t ms, telecons_event *out) {
+    telecons_event ev;
     memset(&ev, 0, sizeof ev);
     ev.struct_size = sizeof ev;
     for (uint32_t waited = 0; waited < ms; waited += 50) {
-        while (moonsec_client_poll_event(c, &ev, 50) == 1) {
+        while (telecons_client_poll_event(c, &ev, 50) == 1) {
             if (ev.type == type) {
                 if (out) *out = ev;
                 return 1;
@@ -82,7 +82,7 @@ static int wait_client(moonsec_client *c, uint32_t type, uint32_t ms, moonsec_ev
 static volatile int frames_seen = 0, frames_with_image = 0;
 static volatile uint32_t frame_w = 0, frame_h = 0;
 
-static void on_frame(void *ctx, const moonsec_frame *f) {
+static void on_frame(void *ctx, const telecons_frame *f) {
     (void)ctx;
     frames_seen++;
     if (f->pixels || f->gpu_texture) frames_with_image++;
@@ -102,19 +102,19 @@ int main(int argc, char **argv) {
     int multi = argc > 1 && strcmp(argv[1], "multi") == 0;
     /* "window": share one window instead of the display (Linux: the portal's dialog
      * offers windows, which the test portal answers with its node as a window; macOS: the
-     * first window in moonsec_host_windows). */
+     * first window in telecons_host_windows). */
     int window = argc > 1 && strcmp(argv[1], "window") == 0;
     const char *mode = multi ? " (multi-user host)" : window ? " (one window)" : "";
-    uint32_t f = moonsec_features();
-    if (!(f & MOONSEC_FEATURE_SYSTEM_BACKEND) || !(f & MOONSEC_FEATURE_IROH)) {
+    uint32_t f = telecons_features();
+    if (!(f & TELECONS_FEATURE_SYSTEM_BACKEND) || !(f & TELECONS_FEATURE_IROH)) {
         fprintf(stderr, "abi system test: this library has no system backend or no iroh (build with -Dabi-system=true)\n");
         return 1;
     }
-#ifdef MOONSEC_TEST_PORTAL_BACKEND
-    if (getenv("MOONSEC_TEST_PORTAL")) {
+#ifdef TELECONS_TEST_PORTAL_BACKEND
+    if (getenv("TELECONS_TEST_PORTAL")) {
         uint32_t w = 0, h = 0;
-        const char *size = getenv("MOONSEC_HEADLESS_SIZE");
-        if (!size || sscanf(size, "%ux%u", &w, &h) != 2 || mlh_testportal_start(env_u32("MOONSEC_HEADLESS_NODE"), w, h, 7) != 0) {
+        const char *size = getenv("TELECONS_HEADLESS_SIZE");
+        if (!size || sscanf(size, "%ux%u", &w, &h) != 2 || mlh_testportal_start(env_u32("TELECONS_HEADLESS_NODE"), w, h, 7) != 0) {
             fprintf(stderr, "abi system test: cannot serve the test portal (run under platform/host/linux/headless.sh)\n");
             return 1;
         }
@@ -122,30 +122,30 @@ int main(int argc, char **argv) {
 #endif
     (void)env_u32;
 
-    moonsec_host_config hc;
+    telecons_host_config hc;
     memset(&hc, 0, sizeof hc);
     hc.struct_size = sizeof hc;
-    hc.backend = MOONSEC_BACKEND_SYSTEM;
+    hc.backend = TELECONS_BACKEND_SYSTEM;
     hc.state_dir = ""; /* key in memory */
     hc.name = "abi system host";
-    hc.flags = MOONSEC_HOST_APP_INPUT | MOONSEC_HOST_INSECURE_NO_PAIRING; /* no pairing in this test */
-    hc.relay_mode = MOONSEC_RELAY_DISABLED;
+    hc.flags = TELECONS_HOST_APP_INPUT | TELECONS_HOST_INSECURE_NO_PAIRING; /* no pairing in this test */
+    hc.relay_mode = TELECONS_RELAY_DISABLED;
     hc.fps = 30;
     hc.bitrate_bps = 4000000;
     hc.max_clients = multi ? 2 : 0;
-    moonsec_host *h = NULL;
+    telecons_host *h = NULL;
     if (window) {
-        if (!(f & MOONSEC_FEATURE_WINDOWS)) {
-            hc.window = MOONSEC_WINDOW_PICK;
-            CHECK(moonsec_host_create(&hc, &h) == MOONSEC_ERR_UNSUPPORTED);
+        if (!(f & TELECONS_FEATURE_WINDOWS)) {
+            hc.window = TELECONS_WINDOW_PICK;
+            CHECK(telecons_host_create(&hc, &h) == TELECONS_ERR_UNSUPPORTED);
             printf("abi system test (one window): this OS shares displays only\n");
             return failures ? 1 : 0;
         }
-        hc.flags |= MOONSEC_HOST_FOCUS_WINDOW; /* macOS raises it; Linux logs that it cannot */
-        OK(moonsec_host_create(&hc, &h));
-        moonsec_window_info wi[16];
+        hc.flags |= TELECONS_HOST_FOCUS_WINDOW; /* macOS raises it; Linux logs that it cannot */
+        OK(telecons_host_create(&hc, &h));
+        telecons_window_info wi[16];
         size_t nw = 0;
-        moonsec_status st = moonsec_host_windows(h, wi, 16, &nw);
+        telecons_status st = telecons_host_windows(h, wi, 16, &nw);
 #ifdef __APPLE__
         OK(st);
         if (nw == 0) {
@@ -157,83 +157,83 @@ int main(int argc, char **argv) {
         CHECK(wi[0].id != 0 && wi[0].width > 0);
 #else
         /* No list: the user picks in the portal's dialog. */
-        CHECK(st == MOONSEC_ERR_UNSUPPORTED && nw == 0);
-        hc.window = MOONSEC_WINDOW_PICK;
+        CHECK(st == TELECONS_ERR_UNSUPPORTED && nw == 0);
+        hc.window = TELECONS_WINDOW_PICK;
 #endif
-        moonsec_host_destroy(h);
+        telecons_host_destroy(h);
         h = NULL;
     }
-    OK(moonsec_host_create(&hc, &h));
+    OK(telecons_host_create(&hc, &h));
 
-    moonsec_client_config cc;
+    telecons_client_config cc;
     memset(&cc, 0, sizeof cc);
     cc.struct_size = sizeof cc;
-    cc.backend = MOONSEC_BACKEND_SYSTEM;
+    cc.backend = TELECONS_BACKEND_SYSTEM;
     cc.state_dir = "";
     cc.name = "abi system client";
-    cc.flags = MOONSEC_CLIENT_NO_OS_INPUT | MOONSEC_CLIENT_INSECURE_NO_PAIRING;
+    cc.flags = TELECONS_CLIENT_NO_OS_INPUT | TELECONS_CLIENT_INSECURE_NO_PAIRING;
     cc.on_frame = on_frame;
-    moonsec_client *c = NULL;
-    OK(moonsec_client_create(&cc, &c));
+    telecons_client *c = NULL;
+    OK(telecons_client_create(&cc, &c));
     if (!h || !c) return 1;
 
     /* System backends run in real time: not on the loopback. */
-    moonsec_loopback_config lc;
+    telecons_loopback_config lc;
     memset(&lc, 0, sizeof lc);
     lc.struct_size = sizeof lc;
-    moonsec_loopback *lb = NULL;
-    OK(moonsec_loopback_create(&lc, &lb));
-    moonsec_session *ls = NULL;
-    CHECK(moonsec_host_listen_loopback(h, lb, &ls) == MOONSEC_ERR_UNSUPPORTED);
-    moonsec_loopback_destroy(lb);
+    telecons_loopback *lb = NULL;
+    OK(telecons_loopback_create(&lc, &lb));
+    telecons_session *ls = NULL;
+    CHECK(telecons_host_listen_loopback(h, lb, &ls) == TELECONS_ERR_UNSUPPORTED);
+    telecons_loopback_destroy(lb);
 
-    OK(moonsec_host_listen(h));
+    OK(telecons_host_listen(h));
     char ticket[1024];
     size_t len = 0;
-    OK(moonsec_host_ticket(h, ticket, sizeof ticket, &len));
+    OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
 
-    moonsec_session *cs = NULL;
-    OK(moonsec_client_connect(c, ticket, 20000, &cs));
+    telecons_session *cs = NULL;
+    OK(telecons_client_connect(c, ticket, 20000, &cs));
     if (!cs) return 1;
-    moonsec_event ev;
-    CHECK(wait_client(c, MOONSEC_EVENT_SESSION_STARTED, 30000, &ev));
-    CHECK(ev.format.codec == MOONSEC_CODEC_H264 || ev.format.codec == MOONSEC_CODEC_HEVC || ev.format.codec == MOONSEC_CODEC_AV1);
+    telecons_event ev;
+    CHECK(wait_client(c, TELECONS_EVENT_SESSION_STARTED, 30000, &ev));
+    CHECK(ev.format.codec == TELECONS_CODEC_H264 || ev.format.codec == TELECONS_CODEC_HEVC || ev.format.codec == TELECONS_CODEC_AV1);
     uint32_t w = ev.width, hgt = ev.height, codec = ev.format.codec;
     CHECK(w > 0 && hgt > 0);
-    CHECK(wait_host(h, MOONSEC_EVENT_SESSION_STARTED, 10000, &ev));
+    CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 10000, &ev));
 
-    moonsec_input key;
+    telecons_input key;
     memset(&key, 0, sizeof key);
-    key.kind = MOONSEC_INPUT_KEY;
+    key.kind = TELECONS_INPUT_KEY;
     key.code = 0x04; /* A */
     key.down = 1;
-    OK(moonsec_session_send_input(cs, &key));
+    OK(telecons_session_send_input(cs, &key));
     key.down = 0;
-    OK(moonsec_session_send_input(cs, &key));
+    OK(telecons_session_send_input(cs, &key));
     sleep_ms(3000);
     wait_host(h, 0xffff, 500, NULL); /* drain */
     CHECK(host_inputs >= 2);
 
-    moonsec_telemetry t;
+    telecons_telemetry t;
     memset(&t, 0, sizeof t);
     t.struct_size = sizeof t;
-    OK(moonsec_session_telemetry(cs, &t));
-    CHECK(t.state == MOONSEC_STATE_STREAMING);
+    OK(telecons_session_telemetry(cs, &t));
+    CHECK(t.state == TELECONS_STATE_STREAMING);
     CHECK(t.frames > 20);
-    CHECK(t.stages[MOONSEC_STAGE_DECODE].count > 0);
+    CHECK(t.stages[TELECONS_STAGE_DECODE].count > 0);
     CHECK(frames_seen > 20 && frames_with_image == frames_seen);
     CHECK(frame_w == w && frame_h == hgt);
     printf("system%s: %ux%u codec %u, client presented %llu frames (lost %llu, freezes %llu), decode p50 %.2f ms, glass-to-glass p50 %.2f ms p99 %.2f ms\n",
            mode, w, hgt, codec, (unsigned long long)t.frames, (unsigned long long)t.frames_lost, (unsigned long long)t.freezes,
-           t.stages[MOONSEC_STAGE_DECODE].p50_us / 1000.0, t.stages[MOONSEC_STAGE_TOTAL].p50_us / 1000.0,
-           t.stages[MOONSEC_STAGE_TOTAL].p99_us / 1000.0);
+           t.stages[TELECONS_STAGE_DECODE].p50_us / 1000.0, t.stages[TELECONS_STAGE_TOTAL].p50_us / 1000.0,
+           t.stages[TELECONS_STAGE_TOTAL].p99_us / 1000.0);
 
-    OK(moonsec_session_close(cs));
-    CHECK(wait_client(c, MOONSEC_EVENT_SESSION_ENDED, 5000, &ev));
-    CHECK(wait_host(h, MOONSEC_EVENT_SESSION_ENDED, 5000, &ev));
-    moonsec_session_release(cs);
-    moonsec_client_destroy(c);
-    moonsec_host_destroy(h);
+    OK(telecons_session_close(cs));
+    CHECK(wait_client(c, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+    CHECK(wait_host(h, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+    telecons_session_release(cs);
+    telecons_client_destroy(c);
+    telecons_host_destroy(h);
 
     if (failures) {
         fprintf(stderr, "abi system test: %d failures\n", failures);

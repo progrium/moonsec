@@ -16,7 +16,7 @@ permissions:
 env:
   ZIG_VERSION: 0.16.0
   CARGO_TERM_COLOR: always
-  LAB: /tmp/moonsec-relay-lab
+  LAB: /tmp/telecons-relay-lab
   RELAY_URL: https://10.91.3.1:3443
 
 jobs:
@@ -68,7 +68,7 @@ jobs:
           sudo systemd-analyze security iroh-relay | tail -1
 
       - name: netns tests through the systemd relay
-        run: sudo SHIM_ECHO=zig-out/bin/shim-echo MOONSEC_RELAY_URL="$RELAY_URL" MOONSEC_RELAY_CA="$LAB/ca.crt" zig-out/bin/iroh-netns-test
+        run: sudo SHIM_ECHO=zig-out/bin/shim-echo TELECONS_RELAY_URL="$RELAY_URL" TELECONS_RELAY_CA="$LAB/ca.crt" zig-out/bin/iroh-netns-test
 
       - name: Stop the systemd relay
         if: always()
@@ -79,15 +79,15 @@ jobs:
       - name: Container image (relay/Dockerfile)
         run: |
           set -euo pipefail
-          docker build -t moonsec-relay relay/
-          docker image ls moonsec-relay
+          docker build -t telecons-relay relay/
+          docker image ls telecons-relay
           docker run -d --name relay-lab --network host \
-            -v "$PWD/relay/lab.toml:/etc/iroh-relay/iroh-relay.toml:ro" -v "$LAB:/var/lib/iroh-relay:ro" moonsec-relay
+            -v "$PWD/relay/lab.toml:/etc/iroh-relay/iroh-relay.toml:ro" -v "$LAB:/var/lib/iroh-relay:ro" telecons-relay
           for i in $(seq 1 50); do curl -sf --cacert "$LAB/ca.crt" https://127.0.0.1:3443/ping >/dev/null && break; sleep 0.2; done
           docker exec relay-lab /usr/local/bin/iroh-relay --version
 
       - name: netns tests through the container relay
-        run: sudo SHIM_ECHO=zig-out/bin/shim-echo MOONSEC_RELAY_URL="$RELAY_URL" MOONSEC_RELAY_CA="$LAB/ca.crt" zig-out/bin/iroh-netns-test
+        run: sudo SHIM_ECHO=zig-out/bin/shim-echo TELECONS_RELAY_URL="$RELAY_URL" TELECONS_RELAY_CA="$LAB/ca.crt" zig-out/bin/iroh-netns-test
 
       - name: shim-echo selftest through the container relay
         run: zig-out/bin/shim-echo selftest --relay-url https://127.0.0.1:3443 --relay-ca "$LAB/ca.crt" -n 100
@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run -d --name relay-prod -e IROH_RELAY_ACME_URL=https://127.0.0.1:1/directory \
-            -p 18080:80 -p 18443:443 -p 17842:7842/udp moonsec-relay
+            -p 18080:80 -p 18443:443 -p 17842:7842/udp telecons-relay
           for i in $(seq 1 50); do curl -sf -o /dev/null http://127.0.0.1:18080/generate_204 && break; sleep 0.2; done
           curl -sf -o /dev/null -w "captive portal: %{http_code}\n" http://127.0.0.1:18080/generate_204
           docker logs relay-prod 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee prod.log | tail -20

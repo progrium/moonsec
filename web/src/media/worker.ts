@@ -334,7 +334,7 @@ async function dialIroh(o: IrohDial): Promise<Transport> {
   type IrohModule = typeof import("../../../shim-web/pkg/iroh_web.js");
   const iroh: IrohModule = await import(/* @vite-ignore */ new URL("iroh_web.js", o.pkgUrl).href);
   await iroh.default({ module_or_path: new URL("iroh_web_bg.wasm", o.pkgUrl) });
-  const pair = await loadPair(new URL("moonsec-pair.wasm", o.pkgUrl));
+  const pair = await loadPair(new URL("telecons-pair.wasm", o.pkgUrl));
   const t = pair.decodeTicket(o.ticket.trim());
   const ep = await iroh.Endpoint.bind({ relayUrls: o.relayUrls, ...(o.secretKey ? { secretKey: o.secretKey } : {}) });
   await ep.online(15000);
@@ -362,7 +362,7 @@ async function dialIroh(o: IrohDial): Promise<Transport> {
   for (let attempt = 0; ; attempt++) {
     status("connecting");
     // The ticket's address is the freshest; a paired host's stored one is the fallback.
-    const conn = await ep.connect(t.addr || known.addr, "moonsec/0", 30000);
+    const conn = await ep.connect(t.addr || known.addr, "telecons/0", 30000);
     if (conn.remoteId !== t.hostId) {
       conn.close(0);
       throw new Error("the host at that address is not the one in the ticket");

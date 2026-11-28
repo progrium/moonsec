@@ -41,16 +41,16 @@ skips when no clipboard is reachable.
 ## Hardware check (Jeff)
 
 Copy and paste both ways between the Mac and the Windows box, over iroh with the synthetic
-video stream. Pair the two once (`moonsec pair host --relay` on the Mac, then the
-`moonsec pair client ...` line it prints on Windows). On the Mac (host):
+video stream. Pair the two once (`telecons pair host --relay` on the Mac, then the
+`telecons pair client ...` line it prints on Windows). On the Mac (host):
 
-    zig build install-moonsec
-    zig-out/bin/moonsec peer iroh host --ticket-file ticket.txt --relay --clipboard --seconds 300
+    zig build install-telecons
+    zig-out/bin/telecons peer iroh host --ticket-file ticket.txt --relay --clipboard --seconds 300
 
 Copy `ticket.txt` to the Windows box, then there (client):
 
-    zig build install-moonsec
-    zig-out\bin\moonsec.exe peer iroh client --ticket-file ticket.txt --relay --clipboard --seconds 120
+    zig build install-telecons
+    zig-out\bin\telecons.exe peer iroh client --ticket-file ticket.txt --relay --clipboard --seconds 120
 
 Within the two minutes: copy text on the Mac and paste on Windows, then the other way, and
 try a multi-line text and some emoji. Both ends print a `control:` line at the end with the

@@ -10,7 +10,7 @@ next to it.
 
 ```
 src/transport.ts        Transport interface (datagrams), WebSocket test transport
-src/core.ts             the client session in wasm (app/web.zig, moonsec-client.wasm)
+src/core.ts             the client session in wasm (app/web.zig, telecons-client.wasm)
 src/media/              media pipeline: worker (core, transport, WebCodecs, OffscreenCanvas),
                         AudioWorklet sink, codec strings, overlay, client.html's page
 src/input/core.ts       the core's input sender (core/input/wasm.zig) from JS
@@ -27,8 +27,8 @@ testdata/               the H.264 fixture the media host replays (gen.sh)
 ## Build and test
 
 ```sh
-zig build web-wasm          # zig-out/web: moonsec-core.wasm, moonsec-client.wasm, the stub host's wasm
-zig build web-host          # zig-out/bin/moonsec-sim, the host media.spec.ts streams from
+zig build web-wasm          # zig-out/web: telecons-core.wasm, telecons-client.wasm, the stub host's wasm
+zig build web-host          # zig-out/bin/telecons-sim, the host media.spec.ts streams from
 cd web && npm ci
 npx tsc --noEmit
 npx playwright install chromium firefox webkit
@@ -87,7 +87,7 @@ replaced by the client's own pipeline with the same checks.
 The client session the native clients run (`app/client_session.zig`: reassembly, NACKs,
 transport feedback, frame acks and recovery, clock sync, input) and the Opus audio stage
 (`codec/opus/stage.zig`, with the 20 ms jitter buffer of spec/audio-v0.md) are compiled to
-wasm32-wasi as `moonsec-client.wasm` (`app/web.zig`, ~540 KB, ReleaseSafe). Its ABI keeps
+wasm32-wasi as `telecons-client.wasm` (`app/web.zig`, ~540 KB, ReleaseSafe). Its ABI keeps
 buffers on the Zig side: arriving datagrams are written straight into the session's receive
 ring, frames and PCM are read in place, outgoing datagrams come out through one imported
 `ms_send`. Times are `performance.now()` microseconds as f64. `src/core.ts` wraps it.
@@ -110,7 +110,7 @@ Everything runs in one Worker (`src/media/worker.ts`) except audio output:
   (encode, network, decode, present, total), the same numbers the native overlay draws.
 
 `client.html` runs it against `e2e/media-host.mjs`, which bridges a WebSocket to a real
-moonsec host process (`moonsec-sim peer sim host --fixture web/testdata/...`): the full
+telecons host process (`telecons-sim peer sim host --fixture web/testdata/...`): the full
 host session (packetizer, NACK retransmits, recovery, rate controller, Opus) with an encoder
 that replays the committed H.264 fixture and answers recovery requests with its next IDR
 (`platform/synthetic/fixture.zig`). `/ws?loss=0.03&outage=2500:400` drops host datagrams in
@@ -143,7 +143,7 @@ compositor shows the frame (about one to two frames more, per the design).
 
 ## A native host in the browser
 
-A native host (`moonsec-example-host`, on the C ABI) and this client on one machine, through
+A native host (`telecons-example-host`, on the C ABI) and this client on one machine, through
 a relay on loopback. `npm run local` starts `iroh-relay` with [relay/local.toml](../relay/local.toml)
 (plain HTTP on 127.0.0.1:3340: no certificate for the browser or the host to trust, and only
 for this machine) and serves the client on http://127.0.0.1:8790. The host's `--relay-url`
@@ -154,7 +154,7 @@ zig build web-wasm examples        # Linux: add -Dabi-system=true for --system
 shim-web/build.sh                  # macOS: needs a clang with wasm32, see shim-web/README.md
 cd web && npm ci && npm run build && npm run local     # leave it running
 # in another terminal, from the repo root:
-zig-out/bin/moonsec-example-host --system --pair --relay-url http://127.0.0.1:3340 --seconds 3600
+zig-out/bin/telecons-example-host --system --pair --relay-url http://127.0.0.1:3340 --seconds 3600
 ```
 
 Open the host's "pairs, then connects" link within 120 s and click **Connect**: the browser

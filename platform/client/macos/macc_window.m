@@ -1,4 +1,4 @@
-// moonsec macOS client: window, CAMetalLayer-backed view and NSEvent input (macc.h).
+// telecons macOS client: window, CAMetalLayer-backed view and NSEvent input (macc.h).
 //
 // AppKit is main-thread only. Calls from other threads hop to the main queue with
 // dispatch_sync, so an app that calls in from its present or input thread must keep
@@ -252,7 +252,7 @@ macc_status macc_window_create(uint32_t w, uint32_t h, const char *title_utf8, u
         w = 1280;
         h = 720;
     }
-    NSString *title = title_utf8 ? [NSString stringWithUTF8String:title_utf8] : @"moonsec";
+    NSString *title = title_utf8 ? [NSString stringWithUTF8String:title_utf8] : @"telecons";
     __block MaccWindowObj *o = nil;
     macc_on_main(^{
       o = [MaccWindowObj new];

@@ -1,8 +1,8 @@
 {
-  "name": "moonsec-shim-web-test",
+  "name": "telecons-shim-web-test",
   "private": true,
   "type": "module",
-  "description": "shim-web end-to-end test: headless browsers through a local iroh-relay to native moonsec",
+  "description": "shim-web end-to-end test: headless browsers through a local iroh-relay to native telecons",
   "scripts": {
     "test": "node run.mjs"
   },

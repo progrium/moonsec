@@ -3,7 +3,7 @@
 //! /dev/uinput; there is no GPU, so VAAPI falls back to software and is compile-only.
 //!
 //! Without a Wayland display, PipeWire or uinput a test skips and says so, unless
-//! MOONSEC_REQUIRE=wayland,pipewire,uinput (CI) names it: then it fails.
+//! TELECONS_REQUIRE=wayland,pipewire,uinput (CI) names it: then it fails.
 
 const std = @import("std");
 const api = @import("platform");
@@ -23,7 +23,7 @@ const solid_yuv = [3]u8{ 96, 177, 100 };
 const solid_rgb = [3]u8{ 0x30, 0x60, 0xC0 };
 
 fn required(what: []const u8) bool {
-    const v = std.c.getenv("MOONSEC_REQUIRE") orelse return false;
+    const v = std.c.getenv("TELECONS_REQUIRE") orelse return false;
     var it = std.mem.tokenizeScalar(u8, std.mem.span(v), ',');
     while (it.next()) |w| if (std.mem.eql(u8, w, what)) return true;
     return false;
@@ -162,7 +162,7 @@ test "libavcodec has H.264, HEVC and AV1" {
 
 fn window(w: u32, h: u32) !*c.mlc_window {
     var win: ?*c.mlc_window = null;
-    const rc = c.mlc_window_create(w, h, "moonsec test", &win);
+    const rc = c.mlc_window_create(w, h, "telecons test", &win);
     if (rc == c.MLC_E_NODEVICE) return skip("wayland", std.mem.span(c.mlc_last_error()));
     try testing.expectEqual(@as(c_int, 0), rc);
     return win.?;
@@ -337,7 +337,7 @@ test "presenter: the test pattern survives the GL path bit for bit enough to rea
 }
 
 test "openClient: H.264 through the platform interface" {
-    const be = client.openClient(testing.allocator, .{ .width = 256, .height = 192, .title = "moonsec bundle test", .evdev = false }) catch |e| {
+    const be = client.openClient(testing.allocator, .{ .width = 256, .height = 192, .title = "telecons bundle test", .evdev = false }) catch |e| {
         if (e == error.DeviceLost) return skip("wayland", std.mem.span(c.mlc_last_error()));
         return e;
     };
@@ -577,7 +577,7 @@ test "presenter: HDR10 is tone-mapped to SDR (a 100 cd/m² grey lands near 184)"
 
 test "PipeWire output: open, write, the graph drains it" {
     var a: ?*c.mlc_audio = null;
-    const rc = c.mlc_audio_open(48_000, 2, 200, 256, "moonsec test", &a);
+    const rc = c.mlc_audio_open(48_000, 2, 200, 256, "telecons test", &a);
     if (rc == c.MLC_E_NODEVICE) return skip("pipewire", std.mem.span(c.mlc_last_error()));
     try testing.expectEqual(@as(c_int, 0), rc);
     defer c.mlc_audio_close(a);
@@ -614,7 +614,7 @@ test "PipeWire output: open, write, the graph drains it" {
 // evdev through uinput
 
 test "evdev: a uinput keyboard's keys and motion arrive as HID events" {
-    const dev = uinput.Device.create("moonsec test keyboard") catch |e| return skip("uinput", @errorName(e));
+    const dev = uinput.Device.create("telecons test keyboard") catch |e| return skip("uinput", @errorName(e));
     defer dev.destroy();
     var devs: evdev.Devices = .{};
     defer devs.deinit();
@@ -654,7 +654,7 @@ test "evdev: a uinput keyboard's keys and motion arrive as HID events" {
 
 test "gamepads: a uinput pad goes to the gamepad source, not the keyboard/mouse side" {
     var name_buf: [48]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "moonsec test pad {d}", .{std.os.linux.getpid()}) catch unreachable;
+    const name = std.fmt.bufPrint(&name_buf, "telecons test pad {d}", .{std.os.linux.getpid()}) catch unreachable;
     const pad = uinput.Device.createPad(name) catch |e| return skip("uinput", @errorName(e));
     defer pad.destroy();
     // The keyboard/mouse side leaves the pad's node alone.

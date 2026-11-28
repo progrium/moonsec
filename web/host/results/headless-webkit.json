@@ -252,7 +252,7 @@
           "wheel": -1,
           "pad": {
             "connected": true,
-            "id": "moonsec remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
+            "id": "telecons remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
             "a": false,
             "lx": 0,
             "ly": 0,
@@ -641,7 +641,7 @@
           "wheel": -1,
           "pad": {
             "connected": true,
-            "id": "moonsec remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
+            "id": "telecons remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
             "a": false,
             "lx": 0,
             "ly": 0,
@@ -782,6 +782,6 @@
   ],
   "crashed_run_of_default": [
     "key release 11 never showed",
-    "page.evaluate: Target crashed \n    at now (/home/user/moonsec/web/e2e/browser-host.mjs:145:30)\n    at runVariant (/home/user/moonsec/web/e2e/browser-host.mjs:150:30)\n    at async file:///home/user/moonsec/web/e2e/browser-host.mjs:195:13"
+    "page.evaluate: Target crashed \n    at now (/home/user/telecons/web/e2e/browser-host.mjs:145:30)\n    at runVariant (/home/user/telecons/web/e2e/browser-host.mjs:150:30)\n    at async file:///home/user/telecons/web/e2e/browser-host.mjs:195:13"
   ]
 }

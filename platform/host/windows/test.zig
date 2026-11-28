@@ -1,6 +1,6 @@
 //! Windows host backend tests (zig build test-win). They run on the GPU-less windows-2022
 //! runner: WARP for the device, Media Foundation's software encoder, and skips for
-//! hardware that is not there. Set MOONSEC_REQUIRE to a comma list (dup, mf, nvenc, audio,
+//! hardware that is not there. Set TELECONS_REQUIRE to a comma list (dup, mf, nvenc, audio,
 //! input, vigem) to turn those skips into failures; CI requires what its runner has.
 const std = @import("std");
 const api = @import("platform");
@@ -11,13 +11,13 @@ const c = host.c;
 const testing = std.testing;
 
 fn required(feature: []const u8) bool {
-    const v = std.c.getenv("MOONSEC_REQUIRE") orelse return false;
+    const v = std.c.getenv("TELECONS_REQUIRE") orelse return false;
     var it = std.mem.tokenizeScalar(u8, std.mem.span(v), ',');
     while (it.next()) |f| if (std.mem.eql(u8, std.mem.trim(u8, f, " "), feature)) return true;
     return false;
 }
 
-/// Prints why a test is skipped; fails instead when MOONSEC_REQUIRE names the feature.
+/// Prints why a test is skipped; fails instead when TELECONS_REQUIRE names the feature.
 fn skip(feature: []const u8, why: []const u8, hr: i32) !void {
     std.debug.print("skip {s}: {s} {f}\n", .{ feature, why, win.fmtHr(hr) });
     if (required(feature)) return error.RequiredFeatureMissing;

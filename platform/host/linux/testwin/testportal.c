@@ -1,6 +1,6 @@
 /* A ScreenCast portal backend for the host tests (see testportal.h): what
  * xdg-desktop-portal-wlr or -gnome would be, minus the dialog. It runs on its own thread
- * with its own bus connection, owns org.freedesktop.impl.portal.desktop.moonsectest, and
+ * with its own bus connection, owns org.freedesktop.impl.portal.desktop.teleconstest, and
  * answers the real portal frontend's calls:
  *
  *   CreateSession, SelectSources   remember the session's persist mode and whether the
@@ -24,10 +24,10 @@
 
 #include "testportal.h"
 
-#define IMPL_NAME "org.freedesktop.impl.portal.desktop.moonsectest"
+#define IMPL_NAME "org.freedesktop.impl.portal.desktop.teleconstest"
 #define IMPL_PATH "/org/freedesktop/portal/desktop"
 #define SC_IFACE "org.freedesktop.impl.portal.ScreenCast"
-#define RESTORE_KEY "moonsec-test"
+#define RESTORE_KEY "telecons-test"
 
 struct session {
     char path[256];

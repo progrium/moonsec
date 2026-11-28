@@ -2,7 +2,7 @@
 //! the root build.zig. The root calls `add`.
 //!
 //!   test-linux-enc     the encoder tests (Linux; see enc_test.zig for what they need)
-//!   linux-enc-check    zig-out/bin/moonsec-enc-check, the hardware check (enc_check.zig)
+//!   linux-enc-check    zig-out/bin/telecons-enc-check, the hardware check (enc_check.zig)
 const std = @import("std");
 const client_build = @import("../../client/build.zig");
 
@@ -53,7 +53,7 @@ pub fn encoderModuleShared(b: *std.Build, target: std.Build.ResolvedTarget, opti
 
 pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) void {
     const test_step = b.step("test-linux-enc", "Run the Linux host encoder tests (Linux host; VAAPI tests skip without a GPU)");
-    const check_step = b.step("linux-enc-check", "Build and run zig-out/bin/moonsec-enc-check, the Linux encoder hardware check (`-- --help`)");
+    const check_step = b.step("linux-enc-check", "Build and run zig-out/bin/telecons-enc-check, the Linux encoder hardware check (`-- --help`)");
     if (target.result.os.tag != .linux) {
         test_step.dependOn(&b.addFail("test-linux-enc needs a Linux host").step);
         check_step.dependOn(&b.addFail("linux-enc-check needs a Linux host").step);
@@ -88,7 +88,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
         .link_libc = true,
         .imports = imports,
     });
-    const exe = b.addExecutable(.{ .name = "moonsec-enc-check", .root_module = cm });
+    const exe = b.addExecutable(.{ .name = "telecons-enc-check", .root_module = cm });
     const install = b.addInstallArtifact(exe, .{});
     const run_check = b.addRunArtifact(exe);
     run_check.step.dependOn(&install.step);

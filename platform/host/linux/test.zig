@@ -5,7 +5,7 @@
 //! time; the capture test reads the stamps back out of the captured frames.
 //!
 //! Without a portal, a compositor or PipeWire a test skips and says so, unless
-//! MOONSEC_REQUIRE=portal,pipewire names it: then it fails. The dma-buf path needs a GPU
+//! TELECONS_REQUIRE=portal,pipewire names it: then it fails. The dma-buf path needs a GPU
 //! (llvmpipe and the pixman renderer have no modifiers), so it is compile-only here.
 
 const std = @import("std");
@@ -19,7 +19,7 @@ const pattern = api.pattern;
 const testing = std.testing;
 
 fn required(what: []const u8) bool {
-    const v = std.c.getenv("MOONSEC_REQUIRE") orelse return false;
+    const v = std.c.getenv("TELECONS_REQUIRE") orelse return false;
     var it = std.mem.tokenizeScalar(u8, std.mem.span(v), ',');
     while (it.next()) |w| if (std.mem.eql(u8, w, what)) return true;
     return false;
@@ -39,9 +39,9 @@ fn sleepUs(us: i64) void {
     _ = std.c.nanosleep(&ts, null);
 }
 
-/// The headless desktop's size, from headless.sh (MOONSEC_HEADLESS_SIZE=WxH).
+/// The headless desktop's size, from headless.sh (TELECONS_HEADLESS_SIZE=WxH).
 fn headlessSize() ?api.Size {
-    const v = std.mem.span(std.c.getenv("MOONSEC_HEADLESS_SIZE") orelse return null);
+    const v = std.mem.span(std.c.getenv("TELECONS_HEADLESS_SIZE") orelse return null);
     const x = std.mem.indexOfScalar(u8, v, 'x') orelse return null;
     return .{
         .width = std.fmt.parseInt(u32, v[0..x], 10) catch return null,
@@ -64,7 +64,7 @@ const PatternWindow = struct {
         var w: u32 = 0;
         var h: u32 = 0;
         var win: ?*tw.mlh_testwin = null;
-        const rc = tw.mlh_testwin_create("moonsec-test", &w, &h, &win);
+        const rc = tw.mlh_testwin_create("telecons-test", &w, &h, &win);
         if (rc != 0) return error.NoWindow;
         const self = try testing.allocator.create(PatternWindow);
         self.* = .{ .win = win.?, .width = w, .height = h };
@@ -116,14 +116,14 @@ fn envU32(name: [*:0]const u8) ?u32 {
 /// Under headless.sh, serves the portal's ScreenCast backend (testwin/testportal.c) with
 /// Weston's output node; elsewhere the desktop's own portal answers (and may ask).
 fn usingTestPortal() bool {
-    return std.c.getenv("MOONSEC_TEST_PORTAL") != null;
+    return std.c.getenv("TELECONS_TEST_PORTAL") != null;
 }
 
 /// Starts capture, or skips the test when there is no portal.
 fn startCapture(cap: *host.Capture, cfg: api.CaptureConfig) !api.Size {
     if (std.c.getenv("DBUS_SESSION_BUS_ADDRESS") == null) return skip("portal", "no session bus");
     if (usingTestPortal()) {
-        const node = envU32("MOONSEC_HEADLESS_NODE") orelse return error.NoHeadlessNode;
+        const node = envU32("TELECONS_HEADLESS_NODE") orelse return error.NoHeadlessNode;
         const sz = headlessSize() orelse return error.NoHeadlessSize;
         const all = c.MLH_CURSOR_HIDDEN | c.MLH_CURSOR_EMBEDDED | c.MLH_CURSOR_METADATA;
         if (tw.mlh_testportal_start(node, sz.width, sz.height, all) != 0) return error.TestPortal;
@@ -137,7 +137,7 @@ fn startCapture(cap: *host.Capture, cfg: api.CaptureConfig) !api.Size {
 fn tokenFile(buf: []u8) ![:0]const u8 {
     const dir = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse "/tmp");
     // Fixed, so a second run on a real desktop restores the first run's choice.
-    return std.fmt.bufPrintSentinel(buf, "{s}/moonsec-host-test/screencast.token", .{dir}, 0);
+    return std.fmt.bufPrintSentinel(buf, "{s}/telecons-host-test/screencast.token", .{dir}, 0);
 }
 
 fn loadToken(path: [:0]const u8, buf: []u8) ?[]const u8 {
@@ -389,10 +389,10 @@ test "capture: cursor metadata, cursor-only updates and RGB swizzle (PipeWire te
     try testing.expect(st.cursor_only >= 1);
 }
 
-test "capture: dma-buf on a GPU desktop (MOONSEC_HW=1)" {
+test "capture: dma-buf on a GPU desktop (TELECONS_HW=1)" {
     // The hardware check (README): on GNOME or KDE with a GPU. The first run shows the
     // portal's dialog; the second must not (the restore token from the first).
-    if (std.c.getenv("MOONSEC_HW") == null) return error.SkipZigTest;
+    if (std.c.getenv("TELECONS_HW") == null) return error.SkipZigTest;
     var path_buf: [512]u8 = undefined;
     const token_path = try tokenFile(&path_buf);
     var tok_buf: [512]u8 = undefined;
@@ -422,13 +422,13 @@ test "capture: dma-buf on a GPU desktop (MOONSEC_HW=1)" {
         \\
     , .{ cap.portalVersion(), size.width, size.height, start_ms, if (had_token) "had a" else "no", cap.cursorMode(), frames, dmabuf, st.modifier, cursors, st.dropped });
     try testing.expect(frames > 0);
-    if (std.c.getenv("MOONSEC_HW_DMABUF") != null) try testing.expect(dmabuf == frames);
+    if (std.c.getenv("TELECONS_HW_DMABUF") != null) try testing.expect(dmabuf == frames);
 }
 
 test "token path" {
-    const p = try host.tokenPath(testing.allocator, "/home/u/.config/moonsec");
+    const p = try host.tokenPath(testing.allocator, "/home/u/.config/telecons");
     defer testing.allocator.free(p);
-    try testing.expectEqualStrings("/home/u/.config/moonsec/screencast.token", p);
+    try testing.expectEqualStrings("/home/u/.config/telecons/screencast.token", p);
 }
 
 // ---------------------------------------------------------------------------
@@ -451,7 +451,7 @@ test "damage: C frame rectangles to platform rectangles" {
 // Input injection (uinput): the injector on real devices, read back from their
 // /dev/input/event* nodes the way a compositor reads them. Needs write access to
 // /dev/uinput and read access to the event nodes (linux.yml sets both up); without them
-// these skip, unless MOONSEC_REQUIRE names `uinput`. The cloud containers have none.
+// these skip, unless TELECONS_REQUIRE names `uinput`. The cloud containers have none.
 
 const ui = host.uinput;
 const input = host.input;

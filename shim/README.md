@@ -88,7 +88,7 @@ The netns tests need root, iproute2 (tc with tbf), iptables, openssl, curl, and 
 for the relay tests (`cargo install iroh-relay@1.4.1 --features server --locked`); without it
 those tests skip. They run the relay with the packaged lab config ([relay/lab.toml](../relay/lab.toml):
 HTTPS with a lab CA, QUIC address discovery), and endpoints trust the CA through
-`relay_ca_pem`. With `MOONSEC_RELAY_URL` (and `MOONSEC_RELAY_CA`) they use a running relay
+`relay_ca_pem`. With `TELECONS_RELAY_URL` (and `TELECONS_RELAY_CA`) they use a running relay
 instead, which is how CI runs them through the container and the systemd unit
 ([relay/README.md](../relay/README.md)). The shim workflow runs them on linux-x86_64.
 

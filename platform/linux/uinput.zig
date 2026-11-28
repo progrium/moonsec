@@ -202,19 +202,19 @@ pub const Axis = struct {
     resolution: i32 = 0,
 };
 
-/// Vendor id of every moonsec device (the bytes "ms").
-pub const vendor_moonsec = 0x6d73;
+/// Vendor id of every telecons device (the bytes "ms").
+pub const vendor_telecons = 0x6d73;
 /// Products 0x0100..0x01ff are the host's injection devices (platform/host/linux).
 /// A client on the same machine must not read them back, or its input would echo.
 pub fn isHostDevice(vendor: u16, product: u16) bool {
-    return vendor == vendor_moonsec and product & 0xff00 == 0x0100;
+    return vendor == vendor_telecons and product & 0xff00 == 0x0100;
 }
 
 /// What a device reports. Codes not listed here are dropped by the kernel when written.
 pub const Spec = struct {
     name: []const u8,
     bustype: u16 = BUS_VIRTUAL,
-    vendor: u16 = vendor_moonsec,
+    vendor: u16 = vendor_telecons,
     product: u16 = 0x0001,
     version: u16 = 1,
     /// KEY_* codes 1..`key_range` (a keyboard), then `keys`.
@@ -389,9 +389,9 @@ test "keyCode inverts hidUsage" {
     try std.testing.expectEqual(@as(u16, 0), keyCode(0x300));
 }
 
-test "the host's devices are told apart from other moonsec devices" {
-    try std.testing.expect(isHostDevice(vendor_moonsec, 0x0101));
-    try std.testing.expect(isHostDevice(vendor_moonsec, 0x01ff));
-    try std.testing.expect(!isHostDevice(vendor_moonsec, 0x0001)); // the client's test typist
+test "the host's devices are told apart from other telecons devices" {
+    try std.testing.expect(isHostDevice(vendor_telecons, 0x0101));
+    try std.testing.expect(isHostDevice(vendor_telecons, 0x01ff));
+    try std.testing.expect(!isHostDevice(vendor_telecons, 0x0001)); // the client's test typist
     try std.testing.expect(!isHostDevice(0x045e, 0x0101));
 }

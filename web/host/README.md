@@ -1,11 +1,11 @@
 # Browser host
 
-A browser tab as a moonsec host: an HTML5 canvas game (or a video) streams its picture and
+A browser tab as a telecons host: an HTML5 canvas game (or a video) streams its picture and
 sound to remote clients, and their keyboard, mouse and gamepad input comes back into the
 page. The same core runs as on native hosts: the multi-user host (`app/multi_host.zig`, one
 encode fanned out to every member), the Opus stage and the pairing exchange (`core/pair`),
 all in wasm. The transport is iroh in the browser (shim-web), and the clients are web
-clients (or any moonsec client) dialing over iroh.
+clients (or any telecons client) dialing over iroh.
 
 Status: works end to end through a local relay with Chromium, Firefox and WebKit as host
 and as clients (Playwright builds on Linux; real Safari not tried). Only paired devices get
@@ -31,7 +31,7 @@ host tab                                                  client tabs
 
 | Path | What it is |
 | --- | --- |
-| [`app/web_host.zig`](../../app/web_host.zig) | The multi-user host, the host Opus stage and the host side of pairing and admission behind a C ABI (`mh_*`), `zig-out/web/moonsec-host.wasm` |
+| [`app/web_host.zig`](../../app/web_host.zig) | The multi-user host, the host Opus stage and the host side of pairing and admission behind a C ABI (`mh_*`), `zig-out/web/telecons-host.wasm` |
 | [`app/web_pipe.zig`](../../app/web_pipe.zig) | The JS-backed `PacketPipe`, shared with the client's `app/web.zig` (one per member on the host) |
 | [`src/host/patch.ts`](../src/host/patch.ts) | Page patches loaded before the game: AudioContext tap, media element hook, `navigator.getGamepads`, rAF hook |
 | [`src/host/host.ts`](../src/host/host.ts) | `BrowserHost.start({canvas, relayUrls})`: capture, identity and allowlist, invites, media elements, injection |
@@ -39,7 +39,7 @@ host tab                                                  client tabs
 | [`src/host/inject.ts`](../src/host/inject.ts) | Actions to synthetic key, pointer, mouse and wheel events, and virtual gamepads, per member |
 | [`src/host/tap-worklet.ts`](../src/host/tap-worklet.ts) | AudioWorklet that copies the page's mix to the worker |
 | [`host.html`](../host.html), [`demo/orb-drift.js`](../demo/orb-drift.js) | The demo: a small original canvas game with Web Audio, keys, mouse, wheel and gamepad; the invite (link, QR code, PIN) and paired devices |
-| [`src/media/worker.ts`](../src/media/worker.ts) (`dialIroh`) | The web client's side: pair with a `MOONSEC1:` ticket if needed, then ask for a session |
+| [`src/media/worker.ts`](../src/media/worker.ts) (`dialIroh`) | The web client's side: pair with a `TELECONS1:` ticket if needed, then ask for a session |
 | [`e2e/browser-host.mjs`](../e2e/browser-host.mjs) | End-to-end run per browser: relay, host tab, client tab, checks and latency |
 | [`e2e/browser-host-multi.mjs`](../e2e/browser-host-multi.mjs) | Pairing and several viewers: invite link, two players at once, leave and rejoin, a stranger refused, PIN pairing, forgetting a device |
 | [`e2e/host-lab.mjs`](../e2e/host-lab.mjs) | What both share: the relay, the static server, browser launch options |
@@ -49,8 +49,8 @@ host tab                                                  client tabs
 ## Run it
 
 ```sh
-zig build web-wasm                    # zig-out/web/moonsec-host.wasm, moonsec-client.wasm
-shim-web/build.sh                     # shim-web/pkg (iroh in the browser, moonsec-pair.wasm)
+zig build web-wasm                    # zig-out/web/telecons-host.wasm, telecons-client.wasm
+shim-web/build.sh                     # shim-web/pkg (iroh in the browser, telecons-pair.wasm)
 cd web && npm ci && npm run build && npx playwright install chromium firefox webkit && cd ..
 node web/e2e/browser-host.mjs --variants default,webcodecs-audio,stream,av1,loss,loss-av1,loss-ltr-av1,media
 node web/e2e/browser-host.mjs --browser firefox --variants default,media     # or webkit
@@ -67,7 +67,7 @@ The scripts start `iroh-relay` with `relay/lab.toml`, serve `web/` (plus the was
 
 By hand, with a relay the browsers trust, serve `web/` the same way and open
 `host.html?relay=https://your-relay`, then click **Start hosting**. The panel shows an
-invite: a `client.html?ticket=MOONSEC1:…` link and its QR code (open it on the device to
+invite: a `client.html?ticket=TELECONS1:…` link and its QR code (open it on the device to
 pair), and a PIN for the address link. **Invite a device** opens another window. Host query
 options are `invite=N` (devices the first window pairs, 0 for none), `input=everyone|owner|view`,
 `max`, `media=1` (also play a looping tone in an `<audio>` element), `audioenc=wasm|webcodecs`,
@@ -81,11 +81,11 @@ To host another game, put `<script src="dist/host-patch.js"></script>` first in 
 ## Pairing and admission
 
 The browser host follows spec/pairing-v0.md like a native host, with the same code: the
-exchange, tickets, PINs (CPace) and admission run in `core/pair` inside moonsec-host.wasm,
-and the web client runs the client side in moonsec-pair.wasm (shim-web/js/pair.js).
+exchange, tickets, PINs (CPace) and admission run in `core/pair` inside telecons-host.wasm,
+and the web client runs the client side in telecons-pair.wasm (shim-web/js/pair.js).
 
 - **Identity.** The host's endpoint key is its identity. `BrowserHost` keeps it in
-  `localStorage` (`moonsec.host.key`), so the host's ID, and with it every pairing,
+  `localStorage` (`telecons.host.key`), so the host's ID, and with it every pairing,
   survives reloads. `secretKey` and `storage` override that.
 - **Invites.** `host.invite({ seconds, pairings, attempts, secret, pin })` opens a pairing
   window (120 s, 1 device, 5 wrong guesses by default). The report's `invite` has a QR
@@ -93,14 +93,14 @@ and the web client runs the client side in moonsec-pair.wasm (shim-web/js/pair.j
   `core/pair/qr.zig`) and a six-digit PIN for the address ticket. Every connection's first
   stream is either a pairing exchange or `admit`; outside a window, a pairing attempt hears
   "not pairing right now".
-- **Allowlist.** Paired devices go to `localStorage` (`moonsec.host.clients`), with a name
+- **Allowlist.** Paired devices go to `localStorage` (`telecons.host.clients`), with a name
   and whether their input applies. Each `admit` checks it. `host.forget(id)` removes a device
   and ends its session at once; `host.setInput(id, false)` makes it view only from its next
   session; `host.kick(id)` ends a session but leaves the device paired.
-- **Client.** `client.html?ticket=MOONSEC1:…` pairs with the ticket's secret (or asks for the
+- **Client.** `client.html?ticket=TELECONS1:…` pairs with the ticket's secret (or asks for the
   PIN, or takes `?pin=`) unless this browser already paired with that host, then connects,
   checks the host's ID against the ticket and asks for a session. Its key and paired hosts
-  are in `localStorage` (`moonsec.client.key`, `moonsec.client.hosts`). Two tabs of one
+  are in `localStorage` (`telecons.client.key`, `telecons.client.hosts`). Two tabs of one
   browser profile share that key, so the host sees them as one device.
 - The host's storage is the hosted page's storage: the game can read the host's key and
   allowlist. Host only games you trust with that.
@@ -213,7 +213,7 @@ right PIN, and a forgotten device loses its session at once and is refused after
 ## Findings and limits
 
 **Transport.** Browser to browser over iroh works as is: both sides are browser endpoints on
-the same relay, and the host binds with the `moonsec/0` ALPN and accepts. One gotcha cost
+the same relay, and the host binds with the `telecons/0` ALPN and accepts. One gotcha cost
 time. If the JS `Endpoint` wrapper is garbage collected, wasm-bindgen's finalizer drops the
 Rust endpoint and the connection closes under the session. The symptom was "14 frames, then
 nothing": the host's datagrams piled up unsent with no error. The client worker now keeps a

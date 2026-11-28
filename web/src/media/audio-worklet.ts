@@ -17,7 +17,7 @@ declare class AudioWorkletProcessor {
 const lowWater = 480 + 384;
 const cap = 48000;
 
-class MoonsecAudio extends AudioWorkletProcessor {
+class TeleconsAudio extends AudioWorkletProcessor {
   private ring = new Float32Array(cap * 2);
   private pos = 0;
   private frac = 0;
@@ -88,4 +88,4 @@ class MoonsecAudio extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("moonsec-audio", MoonsecAudio);
+registerProcessor("telecons-audio", TeleconsAudio);

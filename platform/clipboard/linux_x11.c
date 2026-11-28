@@ -267,7 +267,7 @@ msc_clip *msc_clip_open_x11(void) {
     x->text = XInternAtom(x->dpy, "TEXT", False);
     x->incr = XInternAtom(x->dpy, "INCR", False);
     x->timestamp = XInternAtom(x->dpy, "TIMESTAMP", False);
-    x->prop = XInternAtom(x->dpy, "MOONSEC_CLIP", False);
+    x->prop = XInternAtom(x->dpy, "TELECONS_CLIP", False);
     XFixesSelectSelectionInput(x->dpy, x->win, x->clipboard, XFixesSetSelectionOwnerNotifyMask | XFixesSelectionWindowDestroyNotifyMask | XFixesSelectionClientCloseNotifyMask);
     // The content at start.
     fetch(x);

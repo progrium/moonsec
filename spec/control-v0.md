@@ -1,4 +1,4 @@
-# moonsec control channel v0
+# telecons control channel v0
 
 Status: draft, Nov 2026. Reference implementation: [`core/control`](../core/control)
 (framing, hello and clipboard state, with round-trip, malformed-input and chunking tests).

@@ -64,6 +64,6 @@ Hardware checks (none of this has run on a GPU yet):
   the driver has the profile, else the software fallback logs why).
 - Windows client: `zig build test-win` prints `D3D11VA formats:` for the GPU.
 - NVENC (RTX 40 for AV1): apply `0001-nvenc-av1-444-10bit-hdr10.patch` on #15, then
-  `zig build test-win`; `moonsec` with `--yuv444` against the Linux client should
+  `zig build test-win`; `telecons` with `--yuv444` against the Linux client should
   negotiate HEVC or H.264 4:4:4 and play.
 - HDR10 needs an HDR display on both ends and the capture and presenter work above.

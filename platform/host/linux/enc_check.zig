@@ -1,4 +1,4 @@
-//! moonsec-enc-check: the Linux encoder check (`zig build linux-enc-check -- [options]`).
+//! telecons-enc-check: the Linux encoder check (`zig build linux-enc-check -- [options]`).
 //!
 //! Drives a Linux host encoder through losses and long-term-reference recovery and
 //! decodes what a client would have received with libavcodec (platform/client/linux):
@@ -381,7 +381,7 @@ pub fn run(gpa: std.mem.Allocator, enc: *enc_mod.Encoder, o: Options) !Report {
 
 fn usage() noreturn {
     std.debug.print(
-        \\usage: moonsec-enc-check [options]
+        \\usage: telecons-enc-check [options]
         \\  --kind auto|vaapi|nvenc|software   encoder (default auto)
         \\  --device /dev/dri/renderD128       VAAPI render node (default: first that encodes)
         \\  --codec h264|hevc                  (default h264)

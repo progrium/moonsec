@@ -10,7 +10,7 @@
 set -euo pipefail
 
 TARGETS=(${SHIM_TARGETS:-linux-x86_64 linux-aarch64 macos-universal windows-x86_64 windows-aarch64})
-REPO_URL="${REPO_URL:-https://github.com/progrium/moonsec}"
+REPO_URL="${REPO_URL:-https://github.com/progrium/telecons}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 zon="$root/build.zig.zon"
 

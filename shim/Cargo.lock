@@ -1571,7 +1571,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moonsec-iroh-shim"
+name = "telecons-iroh-shim"
 version = "0.1.0"
 dependencies = [
  "bytes",

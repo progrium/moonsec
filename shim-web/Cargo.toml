@@ -1,10 +1,10 @@
 [package]
-name = "moonsec-iroh-web"
+name = "telecons-iroh-web"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
-description = "iroh for the moonsec web client: wasm-bindgen API over iroh 1.4.1, relay-only"
+description = "iroh for the telecons web client: wasm-bindgen API over iroh 1.4.1, relay-only"
 publish = false
 
 [lib]

@@ -1,6 +1,6 @@
 //! Pairing on a device: the state directory (identity key, paired-device lists), and the
 //! pairing exchange and session admission run over any reliable byte stream
-//! (spec/pairing-v0.md). The `moonsec pair` commands run these over iroh streams.
+//! (spec/pairing-v0.md). The `telecons pair` commands run these over iroh streams.
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
@@ -151,7 +151,7 @@ pub fn requestAdmission(s: Stream) !?ex.Reason {
 
 pub fn reasonText(r: ex.Reason) []const u8 {
     return switch (r) {
-        .no_window => "the host is not pairing right now; start `moonsec pair host` there",
+        .no_window => "the host is not pairing right now; start `telecons pair host` there",
         .method_not_offered => "the host is not offering this pairing method",
         .bad_proof => "wrong PIN or ticket",
         .locked => "too many wrong attempts; start pairing again on the host",
@@ -159,7 +159,7 @@ pub fn reasonText(r: ex.Reason) []const u8 {
         .unsupported_version => "the host runs an incompatible pairing version",
         .protocol => "the pairing exchange broke off",
         .host_proof => "the host could not prove it holds the secret",
-        .not_paired => "this device is not paired with the host; run `moonsec pair client`",
+        .not_paired => "this device is not paired with the host; run `telecons pair client`",
         _ => "unknown reason",
     };
 }
@@ -224,7 +224,7 @@ pub const State = struct {
         defer self.gpa.free(text);
         var line: usize = 0;
         return pair.Allowlist.parse(self.gpa, text, &line) catch |e| {
-            std.debug.print("moonsec: {s} line {d} is malformed\n", .{ which.fileName(), line });
+            std.debug.print("telecons: {s} line {d} is malformed\n", .{ which.fileName(), line });
             return e;
         };
     }
@@ -238,17 +238,17 @@ pub const State = struct {
     }
 };
 
-/// The default state directory: `$MOONSEC_STATE_DIR`, else the per-user config directory
-/// (`$XDG_CONFIG_HOME/moonsec` or `~/.config/moonsec` on Linux, `~/Library/Application
-/// Support/moonsec` on macOS, `%APPDATA%\moonsec` on Windows).
+/// The default state directory: `$TELECONS_STATE_DIR`, else the per-user config directory
+/// (`$XDG_CONFIG_HOME/telecons` or `~/.config/telecons` on Linux, `~/Library/Application
+/// Support/telecons` on macOS, `%APPDATA%\telecons` on Windows).
 pub fn defaultStateDir(gpa: std.mem.Allocator, env: *const std.process.Environ.Map) ![]u8 {
-    if (env.get("MOONSEC_STATE_DIR")) |d| return gpa.dupe(u8, d);
+    if (env.get("TELECONS_STATE_DIR")) |d| return gpa.dupe(u8, d);
     switch (builtin.os.tag) {
-        .windows => if (env.get("APPDATA")) |d| return std.fs.path.join(gpa, &.{ d, "moonsec" }),
-        .macos => if (env.get("HOME")) |h| return std.fs.path.join(gpa, &.{ h, "Library", "Application Support", "moonsec" }),
+        .windows => if (env.get("APPDATA")) |d| return std.fs.path.join(gpa, &.{ d, "telecons" }),
+        .macos => if (env.get("HOME")) |h| return std.fs.path.join(gpa, &.{ h, "Library", "Application Support", "telecons" }),
         else => {
-            if (env.get("XDG_CONFIG_HOME")) |d| if (d.len > 0) return std.fs.path.join(gpa, &.{ d, "moonsec" });
-            if (env.get("HOME")) |h| return std.fs.path.join(gpa, &.{ h, ".config", "moonsec" });
+            if (env.get("XDG_CONFIG_HOME")) |d| if (d.len > 0) return std.fs.path.join(gpa, &.{ d, "telecons" });
+            if (env.get("HOME")) |h| return std.fs.path.join(gpa, &.{ h, ".config", "telecons" });
         },
     }
     return error.NoStateDir;
@@ -423,7 +423,7 @@ test "state directory: lists are private, a group-writable directory is refused"
 test "default state directory" {
     var env: std.process.Environ.Map = .init(testing.allocator);
     defer env.deinit();
-    try env.put("MOONSEC_STATE_DIR", "/x/y");
+    try env.put("TELECONS_STATE_DIR", "/x/y");
     const d = try defaultStateDir(testing.allocator, &env);
     defer testing.allocator.free(d);
     try testing.expectEqualStrings("/x/y", d);
