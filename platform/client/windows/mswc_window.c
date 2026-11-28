@@ -34,7 +34,7 @@ struct mswc_window {
     uint64_t dropped;
 };
 
-static const WCHAR kClass[] = L"moonsec-client";
+static const WCHAR kClass[] = L"telecons-client";
 
 static void push(mswc_window *win, const mswc_raw *r) {
     AcquireSRWLockExclusive(&win->lock);

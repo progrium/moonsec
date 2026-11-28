@@ -1,4 +1,4 @@
-//! A browser page as a moonsec host (web/host/README.md): the multi-user host
+//! A browser page as a telecons host (web/host/README.md): the multi-user host
 //! (app/multi_host.zig: one encode fanned out to every member, each member a host session
 //! with its own packetizer, NACK retransmits, rate estimate, input receiver and acks, clock
 //! pongs), the host end of the Opus audio stage, and the host side of pairing and admission
@@ -634,7 +634,7 @@ export fn mh_window_paired(w: *WebHost) u32 {
     return w.window_paired;
 }
 
-/// Writes a `MOONSEC1:` ticket to `mh_io` and returns its length (-1 on error). The host's
+/// Writes a `TELECONS1:` ticket to `mh_io` and returns its length (-1 on error). The host's
 /// address (the shim's endpoint ticket text, `addr_len` bytes) is at `mh_io`. `with_secret`:
 /// a QR ticket with the open window's secret, else an address ticket (pair by PIN).
 export fn mh_ticket(w: *WebHost, addr_len: u32, with_secret: u32, expires_unix_s: f64) i32 {

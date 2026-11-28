@@ -1,4 +1,4 @@
-# moonsec wire protocol v0
+# telecons wire protocol v0
 
 Status: draft, Nov 2026. Reference implementation: [`core/proto`](../core/proto) (round-trip
 and malformed-input tests live next to each message). Design context: [docs/design.md](../docs/design.md),

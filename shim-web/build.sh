@@ -16,6 +16,6 @@ fi
 cargo build --release --locked --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/iroh_web.wasm
 (cd .. && zig build web-pair)
-cp ../zig-out/web/moonsec-pair.wasm pkg/
+cp ../zig-out/web/telecons-pair.wasm pkg/
 ls -l pkg/*.wasm
 printf 'gzip: '; gzip -9c pkg/iroh_web_bg.wasm | wc -c

@@ -10,7 +10,7 @@ comptime {
 }
 
 /// Parses one datagram; returns its stream ID, or 0 if it does not parse.
-export fn moonsec_proto_stream(ptr: [*]const u8, len: usize) u8 {
+export fn telecons_proto_stream(ptr: [*]const u8, len: usize) u8 {
     const m = proto.decode(ptr[0..len]) catch return 0;
     switch (m) {
         .feedback => |f| {
@@ -27,19 +27,19 @@ export fn moonsec_proto_stream(ptr: [*]const u8, len: usize) u8 {
 }
 
 /// Encodes a frame ack with no entries; returns the length written, or 0 on error.
-export fn moonsec_proto_encode_empty_ack(ptr: [*]u8, cap: usize, seq: u32) usize {
+export fn telecons_proto_encode_empty_ack(ptr: [*]u8, cap: usize, seq: u32) usize {
     const out = proto.encodeFrameAck(ptr[0..cap], seq, .{ .entries = &.{} }) catch return 0;
     return out.len;
 }
 
 /// Encodes a video shard; returns the length written, or 0 on error.
-export fn moonsec_proto_encode_shard(ptr: [*]u8, cap: usize, seq: u32, header: *const proto.ShardHeader, payload: [*]const u8, payload_len: usize) usize {
+export fn telecons_proto_encode_shard(ptr: [*]u8, cap: usize, seq: u32, header: *const proto.ShardHeader, payload: [*]const u8, payload_len: usize) usize {
     const out = proto.encodeVideoShard(ptr[0..cap], seq, header.*, payload[0..payload_len]) catch return 0;
     return out.len;
 }
 
 /// Encodes transport feedback for `n` arrivals (0 = lost); returns length or 0.
-export fn moonsec_proto_encode_feedback(ptr: [*]u8, cap: usize, seq: u32, base_seq: u32, ref_us: u64, arrivals: [*]const u64, n: usize) usize {
+export fn telecons_proto_encode_feedback(ptr: [*]u8, cap: usize, seq: u32, base_seq: u32, ref_us: u64, arrivals: [*]const u64, n: usize) usize {
     var tmp: [256]?u64 = undefined;
     if (n > tmp.len) return 0;
     for (arrivals[0..n], tmp[0..n]) |a, *t| t.* = if (a == 0) null else a;
@@ -49,7 +49,7 @@ export fn moonsec_proto_encode_feedback(ptr: [*]u8, cap: usize, seq: u32, base_s
 
 /// Feeds stream bytes to a fresh client control channel and returns the number of events
 /// they produce (analyzes the control channel for wasm32; the real ABI comes with 6B).
-export fn moonsec_control_events(ptr: [*]const u8, len: usize) u32 {
+export fn telecons_control_events(ptr: [*]const u8, len: usize) u32 {
     var mem: [1 << 16]u8 = undefined;
     var fba = @import("std").heap.FixedBufferAllocator.init(&mem);
     const gpa = fba.allocator();
@@ -62,14 +62,14 @@ export fn moonsec_control_events(ptr: [*]const u8, len: usize) u32 {
 }
 
 /// Parses a display list into `out` (up to `cap` entries); returns the count, or -1.
-export fn moonsec_display_list_decode(ptr: [*]const u8, len: usize, out: [*]core.display.DisplayInfo, cap: usize) i32 {
+export fn telecons_display_list_decode(ptr: [*]const u8, len: usize, out: [*]core.display.DisplayInfo, cap: usize) i32 {
     const d = core.display.DisplayList.decode(ptr[0..len], out[0..cap]) orelse return -1;
     return @intCast(d.n);
 }
 
 /// Parses a multi-user roster message body; returns 1 if it gives this client input, 0 if
 /// not, -1 if it does not parse.
-export fn moonsec_multi_roster_have_input(ptr: [*]const u8, len: usize) i32 {
+export fn telecons_multi_roster_have_input(ptr: [*]const u8, len: usize) i32 {
     var v: core.multi.View = .{};
     v.onRoster(ptr[0..len]);
     if (!v.have) return -1;

@@ -1,7 +1,7 @@
 // Lossless tiles in the web client, without a host that sends them (the hosts the media
 // tests stream from replay an encoded fixture: no captured pixels to make tiles of):
 //
-//   - the core in wasm (zig-out/web/moonsec-client.wasm, `zig build web-wasm`) asks for
+//   - the core in wasm (zig-out/web/telecons-client.wasm, `zig build web-wasm`) asks for
 //     tiles in its hello only when told to, and `tilePresent` reads back its update;
 //   - the worker's tile layer (src/media/tiles.ts), in the browser, composites ops over a
 //     drawn frame pixel exact at 1:1, clears them, hides with the update and starts over
@@ -18,7 +18,7 @@ import path from "node:path";
 import { CoreSession } from "../src/core";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const wasm = path.resolve(web, "../zig-out/web/moonsec-client.wasm");
+const wasm = path.resolve(web, "../zig-out/web/telecons-client.wasm");
 
 /** The hello's tile caps (control_fast kind 32: envelope 8 bytes, caps at body 24). */
 async function helloTiles(tiles: boolean): Promise<{ caps: number; update: unknown }> {

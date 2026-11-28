@@ -1,8 +1,8 @@
-// Stub host for the browser test harness. Stands in for a moonsec host behind a relay
+// Stub host for the browser test harness. Stands in for a telecons host behind a relay
 // until shim-web (6A) and the media pipeline (6B) land:
 //
 // - /ws: datagrams over WebSocket (web/src/transport.ts). Input datagrams are decoded
-//   by the core's own input Receiver (zig-out/web/moonsec-host-stub.wasm) and acked, so
+//   by the core's own input Receiver (zig-out/web/telecons-host-stub.wasm) and acked, so
 //   input is checked against the same code a real host runs. `?loss=0.3` drops that
 //   share of input datagrams and acks (seeded, deterministic) to exercise redundancy.
 // - /media: replays the committed video fixtures and a 440 Hz tone for the decode and
@@ -26,7 +26,7 @@ const args = process.argv.slice(2);
 const portArg = args.indexOf("--port");
 const port = portArg >= 0 ? Number(args[portArg + 1]) : Number(process.env.PORT ?? 8787);
 
-const wasmBytes = await readFile(path.join(repoRoot, "zig-out/web/moonsec-host-stub.wasm"));
+const wasmBytes = await readFile(path.join(repoRoot, "zig-out/web/telecons-host-stub.wasm"));
 const wasmModule = await WebAssembly.compile(wasmBytes);
 
 // --- fixtures -------------------------------------------------------------
@@ -86,7 +86,7 @@ class InputHost {
     this.rng = seed >>> 0 || 1;
     this.inst = new WebAssembly.Instance(wasmModule, {});
     this.x = this.inst.exports;
-    this.x.moonsec_host_reset();
+    this.x.telecons_host_reset();
     this.seq = 0;
     this.state = {
       keysDown: [],
@@ -124,19 +124,19 @@ class InputHost {
       s.dropped++;
       return;
     }
-    if (buf.length > this.x.moonsec_host_in_cap()) return void s.bad++;
-    new Uint8Array(this.x.memory.buffer, this.x.moonsec_host_in_ptr(), buf.length).set(buf);
-    const n = this.x.moonsec_host_on_datagram(buf.length);
+    if (buf.length > this.x.telecons_host_in_cap()) return void s.bad++;
+    new Uint8Array(this.x.memory.buffer, this.x.telecons_host_in_ptr(), buf.length).set(buf);
+    const n = this.x.telecons_host_on_datagram(buf.length);
     if (n === -2) return; // not input
     if (n < 0) return void s.bad++;
-    const w = new Int32Array(this.x.memory.buffer, this.x.moonsec_host_actions_ptr(), n * actionWords);
+    const w = new Int32Array(this.x.memory.buffer, this.x.telecons_host_actions_ptr(), n * actionWords);
     for (let i = 0; i < n; i++) this.apply(w.subarray(i * actionWords, (i + 1) * actionWords));
     if (this.loss > 0 && this.random() < this.loss) {
       s.acksDropped++;
       return;
     }
-    const len = this.x.moonsec_host_build_ack(this.seq++ >>> 0);
-    this.ws.send(new Uint8Array(this.x.memory.buffer, this.x.moonsec_host_out_ptr(), len).slice());
+    const len = this.x.telecons_host_build_ack(this.seq++ >>> 0);
+    this.ws.send(new Uint8Array(this.x.memory.buffer, this.x.telecons_host_out_ptr(), len).slice());
   }
 
   apply(w) {
@@ -176,7 +176,7 @@ class InputHost {
 
   snapshot() {
     const stats = {};
-    statNames.forEach((name, i) => (stats[name] = this.x.moonsec_host_stat(i)));
+    statNames.forEach((name, i) => (stats[name] = this.x.telecons_host_stat(i)));
     return { ...this.state, receiver: stats, loss: this.loss };
   }
 }

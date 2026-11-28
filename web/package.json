@@ -1,8 +1,8 @@
 {
-  "name": "moonsec-web",
+  "name": "telecons-web",
   "private": true,
   "type": "module",
-  "description": "moonsec browser client (TypeScript glue around the Zig core in wasm) and its browser test harness",
+  "description": "telecons browser client (TypeScript glue around the Zig core in wasm) and its browser test harness",
   "scripts": {
     "wasm": "cd .. && zig build web-wasm",
     "build": "node e2e/build.mjs",

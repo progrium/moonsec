@@ -1,4 +1,4 @@
-// The web client's media pipeline (src/media) against a real moonsec host replaying the
+// The web client's media pipeline (src/media) against a real telecons host replaying the
 // H.264 fixture (e2e/media-host.mjs): the Zig core in wasm reassembles, NACKs, acks and
 // syncs clocks; WebCodecs decodes in a Worker onto an OffscreenCanvas; Opus plays
 // through the AudioWorklet. Writes what it measured to test-results/web/media-<browser>.json.
@@ -16,12 +16,12 @@ async function run(page: Page, query: string, seconds: number): Promise<Stats> {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${base}/client.html?autostart&seconds=${seconds}&${query}`);
   await expect
-    .poll(async () => page.evaluate(() => window.moonsec.stats?.state ?? (window.moonsec.errors.length ? "error" : "none")), {
+    .poll(async () => page.evaluate(() => window.telecons.stats?.state ?? (window.telecons.errors.length ? "error" : "none")), {
       timeout: (seconds + 15) * 1000,
       intervals: [500],
     })
     .toMatch(/ended|error/);
-  const m = await page.evaluate(() => ({ stats: window.moonsec.stats, errors: window.moonsec.errors, overlay: document.getElementById("overlay")!.textContent }));
+  const m = await page.evaluate(() => ({ stats: window.telecons.stats, errors: window.telecons.errors, overlay: document.getElementById("overlay")!.textContent }));
   expect(m.errors.concat(errors)).toEqual([]);
   return m;
 }
@@ -159,7 +159,7 @@ test("input from the page reaches the host through the session", async ({ page }
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${base}/client.html?autostart&seconds=${seconds}`);
-  await expect.poll(() => page.evaluate(() => window.moonsec.stats?.state ?? "none"), { timeout: 15_000 }).toBe("streaming");
+  await expect.poll(() => page.evaluate(() => window.telecons.stats?.state ?? "none"), { timeout: 15_000 }).toBe("streaming");
 
   const box = (await page.locator("#video").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -167,8 +167,8 @@ test("input from the page reaches the host through the session", async ({ page }
   for (const k of ["KeyA", "KeyB", "KeyC", "Enter"]) await page.keyboard.press(k);
   await page.mouse.wheel(0, 100);
 
-  await expect.poll(() => page.evaluate(() => window.moonsec.stats?.state ?? "none"), { timeout: (seconds + 15) * 1000 }).toBe("ended");
-  const st = await page.evaluate(() => window.moonsec.stats!);
+  await expect.poll(() => page.evaluate(() => window.telecons.stats?.state ?? "none"), { timeout: (seconds + 15) * 1000 }).toBe("ended");
+  const st = await page.evaluate(() => window.telecons.stats!);
   const host = await hostReport(page);
   await save(info.project.name, "input", { stats: st, overlay: "" }, host);
   expect(errors).toEqual([]);

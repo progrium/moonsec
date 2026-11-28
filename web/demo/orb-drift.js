@@ -1,7 +1,7 @@
 // Orb Drift: a tiny HTML5 canvas game for the browser host spike (web/host/README.md).
 // Plain canvas 2D, Web Audio, keyboard, mouse, wheel and the Gamepad API, written the
 // way small HTML5 games are (rAF loop, window key listeners with legacy keyCode,
-// navigator.getGamepads() polled every frame), with nothing moonsec-specific in it.
+// navigator.getGamepads() polled every frame), with nothing telecons-specific in it.
 //
 // Controls: arrows/WASD or left stick/d-pad to move, mouse to aim, click (or pad A) to
 // pulse, wheel to change size. Collect orbs. Holding L, the left button or pad A turns the

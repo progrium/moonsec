@@ -40,10 +40,10 @@ jobs:
         run: zig build gate-sim -Doptimize=ReleaseSafe
       - name: Phase 2 apps over the sim (two processes, wall clock, pipeline threads)
         timeout-minutes: 5
-        run: zig build moonsec-sim -Doptimize=ReleaseSafe -- run sim --seconds 8
+        run: zig build telecons-sim -Doptimize=ReleaseSafe -- run sim --seconds 8
       - name: Soak, 10 minutes of simulated LAN (virtual time)
         timeout-minutes: 10
         run: zig build soak -Doptimize=ReleaseSafe -- soak --seconds 600
       - name: 2 minutes over the lossy WAN profile
         timeout-minutes: 5
-        run: zig build moonsec-sim -Doptimize=ReleaseSafe -- sim --profile wan --seconds 120
+        run: zig build telecons-sim -Doptimize=ReleaseSafe -- sim --profile wan --seconds 120

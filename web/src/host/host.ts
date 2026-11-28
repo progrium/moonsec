@@ -28,7 +28,7 @@ export interface BrowserHostOptions {
   /** What is streamed: a canvas (the game's) or a video element. */
   canvas: HTMLCanvasElement | HTMLVideoElement;
   relayUrls: string[];
-  /** Where host-worker.js, host-tap.js and moonsec-host.wasm are served (default: this module's directory). */
+  /** Where host-worker.js, host-tap.js and telecons-host.wasm are served (default: this module's directory). */
   base?: string;
   /** shim-web's pkg/ (default: ../pkg/ next to base). */
   pkgUrl?: string;
@@ -107,12 +107,12 @@ export class BrowserHost {
     this.injector = new Injector(o.canvas);
     this.interval = 1000 / (o.fps ?? 60);
     this.storage = o.storage === undefined ? defaultStorage() : o.storage;
-    this.key = o.storageKey ?? "moonsec.host";
+    this.key = o.storageKey ?? "telecons.host";
     this.allow = this.loadAllowlist();
   }
 
   static async start(o: BrowserHostOptions): Promise<BrowserHost> {
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     if (!hooks) throw new Error("host-patch.js must load before the game (first script in <head>)");
     const base = o.base ?? new URL(".", import.meta.url).href;
     const worker = new Worker(new URL("host-worker.js", base), { type: "module" });
@@ -146,11 +146,11 @@ export class BrowserHost {
     const isVideo = c instanceof HTMLVideoElement;
     const start: HostStartMsg = {
       type: "start",
-      wasmUrl: new URL("moonsec-host.wasm", base).href,
+      wasmUrl: new URL("telecons-host.wasm", base).href,
       pkgUrl: o.pkgUrl ?? new URL("../pkg/", base).href,
       relayUrls: o.relayUrls,
       secretKey: o.secretKey ?? h.identityKey(),
-      name: o.name ?? (document.title || "moonsec browser host"),
+      name: o.name ?? (document.title || "telecons browser host"),
       allowlist: h.allow,
       policy: o.input ?? "everyone",
       maxMembers: Math.min(32, o.maxMembers ?? 8),
@@ -241,7 +241,7 @@ export class BrowserHost {
   // --- audio ---------------------------------------------------------------------------
 
   private async attachTap(ctx: AudioContext, base: string) {
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     const bus = hooks.busOf(ctx);
     if (!bus || !this.tapPort) return;
     this.tapContext = ctx;
@@ -254,7 +254,7 @@ export class BrowserHost {
     setInterval(revive, 500);
     for (const t of ["pointerdown", "keydown"]) addEventListener(t, revive, { capture: true });
     await ctx.audioWorklet.addModule(new URL("host-tap.js", base));
-    const node = new AudioWorkletNode(ctx, "moonsec-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit" });
+    const node = new AudioWorkletNode(ctx, "telecons-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit" });
     hooks.nativeConnect(bus, node);
     // The tap outputs silence; connecting it keeps it pulled by the graph.
     hooks.nativeConnect(node, ctx.destination);
@@ -283,7 +283,7 @@ export class BrowserHost {
       this.routed.add(el);
       return;
     }
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     let ctx = this.tapContext ?? hooks.contexts[0];
     if (!ctx) {
       // The patched constructor taps it (hooks.onContext).
@@ -305,7 +305,7 @@ export class BrowserHost {
   // --- video -----------------------------------------------------------------------------
 
   private captureOnFrames() {
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     hooks.onFrame = () => this.capture();
     // Games that draw from timers, a video, or a page whose rAF is throttled: capture on a
     // timer when no animation frame has come for a while.

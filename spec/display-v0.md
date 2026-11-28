@@ -1,4 +1,4 @@
-# moonsec displays and mid-stream configs v0
+# telecons displays and mid-stream configs v0
 
 Status: draft, Nov 2026. Reference implementation: [`core/display`](../core/display)
 (message codecs, size fitting and the client's config schedule, with round-trip,
@@ -150,7 +150,7 @@ or after it, so a frame is never decoded with the wrong size.
 `CaptureConfig.display` takes a `DisplayInfo.id`. A captured frame whose size differs from
 what `start` returned means the display changed mode: the app configures the encoder for
 it and the session sends a new config. The synthetic backend has N fake displays,
-`setMode` and `addDisplay`, so all of this runs in `zig build test-app` and `moonsec sim
+`setMode` and `addDisplay`, so all of this runs in `zig build test-app` and `telecons sim
 --displays 320x180,256x192 --switch 1000:1`.
 
 ## Changes

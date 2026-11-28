@@ -1,6 +1,6 @@
-//! moonsec pairing for the browser: `core/pair` (tickets, PINs, the client side of the
+//! telecons pairing for the browser: `core/pair` (tickets, PINs, the client side of the
 //! exchange, admission) compiled to a small wasm32-freestanding module, so the browser runs
-//! the same code as `moonsec pair client` rather than a second implementation.
+//! the same code as `telecons pair client` rather than a second implementation.
 //! `zig build web-pair` builds it; `shim-web/js/pair.js` drives it over a shim-web stream.
 //!
 //! One pairing at a time per module instance. JS writes inputs into `mp_in` and reads results
@@ -37,7 +37,7 @@ export fn mp_io_len() usize {
 
 // --- tickets ------------------------------------------------------------------------------
 
-/// Decodes the `MOONSEC1:` ticket text in `mp_in[0..len]`. 0 = ok; -1 bad prefix,
+/// Decodes the `TELECONS1:` ticket text in `mp_in[0..len]`. 0 = ok; -1 bad prefix,
 /// -2 bad encoding, -3 bad checksum, -4 unsupported version, -5 malformed.
 export fn mp_ticket_decode(len: usize) i32 {
     ticket = null;

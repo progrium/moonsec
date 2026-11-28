@@ -3,7 +3,7 @@
 Spike S5c's network-namespace lab ([`spikes/s5c-idle-timeout`](../../spikes/s5c-idle-timeout/README.md)),
 made reusable: two Linux NATs that forward no port, a local iroh-relay with QUIC address
 discovery, and a userspace delay line, so the direct and the relay path both see the RTT.
-[`run.sh`](run.sh) streams the synthetic test pattern between a `moonsec` host and client
+[`run.sh`](run.sh) streams the synthetic test pattern between a `telecons` host and client
 through it and breaks the path while they run.
 
 ```
@@ -12,7 +12,7 @@ x3c client 192.168.9.2 -- x3cn NAT -- x3d delay line -- x3i
 ```
 
 ```sh
-zig build install-moonsec delayline -Doptimize=ReleaseSafe
+zig build install-telecons delayline -Doptimize=ReleaseSafe
 sudo IROH_RELAY=$(which iroh-relay) tools/netlab/run.sh all      # ~2 minutes; CI runs it on linux-x86_64
 sudo tools/netlab/run.sh switch                                    # one scenario
 sudo ONEWAY_MS=125 tools/netlab/run.sh blackouts                   # 250 ms RTT
@@ -22,7 +22,7 @@ sudo PEER_ARGS=--no-stall-pause tools/netlab/run.sh flaps          # without hol
 Needs Linux, root, iproute2, iptables, ethtool, openssl, and `iroh-relay` 1.4.1
 (`cargo install iroh-relay@1.4.1 --features server --locked`). `lab.sh up|down` brings the
 lab up and down on its own; the relay's TLS comes from a throwaway CA in `$LAB_DIR`
-(default `/tmp/moonsec-netlab`), which the peers trust with `--relay-ca`.
+(default `/tmp/telecons-netlab`), which the peers trust with `--relay-ca`.
 
 [`delayline.zig`](delayline.zig) is `s5c delayline` in Zig: AF_PACKET sockets on two
 interfaces, every frame forwarded `oneway_ms` later. The cloud VMs (and S5c's) have no

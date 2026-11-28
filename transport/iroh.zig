@@ -1,4 +1,4 @@
-//! Zig binding for the moonsec iroh shim (shim/include/iroh_shim.h, ABI v0.2.1).
+//! Zig binding for the telecons iroh shim (shim/include/iroh_shim.h, ABI v0.2.1).
 //! Thin, allocation-free wrapper: Zig owns every buffer passed to the shim.
 //! Tests: transport/iroh_test.zig (loopback) and transport/iroh_netns_test.zig (Linux netns).
 const std = @import("std");

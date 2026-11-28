@@ -129,7 +129,7 @@ drops injected events.
 
 - `zig build test-mac` (macOS): compiles the `.m` files and runs [test.zig](test.zig).
   The VideoToolbox tests run anywhere; capture, audio and input skip without permission.
-  `MOONSEC_REQUIRE=capture,audio,input,hardware,ltr` turns those skips into failures.
+  `TELECONS_REQUIRE=capture,audio,input,hardware,ltr` turns those skips into failures.
 - `zig build check-mac` (any host): type-checks the Zig side for aarch64 and x86_64 macOS.
 - `zig build build-test-mac`: installs the test binary to `zig-out/mac-test/` (CI runs it
   directly to keep every test's report in the log).

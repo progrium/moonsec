@@ -1,10 +1,10 @@
 // In-page tests for shim-web, driven by run.mjs through Playwright. Each export takes the
 // iroh-web module, the pairing module and an options object, and returns plain JSON.
-// The native peer is `shim-echo serve` (tools/shim-echo/main.zig) or `moonsec`.
+// The native peer is `shim-echo serve` (tools/shim-echo/main.zig) or `telecons`.
 
 import { IrohTransport } from "../js/transport.js";
 
-const ECHO_ALPN = "moonsec/s1-echo/0";
+const ECHO_ALPN = "telecons/s1-echo/0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
 
@@ -208,7 +208,7 @@ export async function rate(iroh, _pair, o) {
   }
 }
 
-/** Pairs a fresh browser key with `moonsec pair host` through its QR ticket (or PIN). */
+/** Pairs a fresh browser key with `telecons pair host` through its QR ticket (or PIN). */
 export async function pairWithHost(iroh, pair, o) {
   const { ep } = await bind(iroh, o.relayUrl);
   try {
@@ -223,12 +223,12 @@ export async function pairWithHost(iroh, pair, o) {
   }
 }
 
-/** Dials `moonsec peer iroh host --state-dir` and asks for a session with the given key. */
+/** Dials `telecons peer iroh host --state-dir` and asks for a session with the given key. */
 export async function admit(iroh, pair, o) {
   const opts = o.secretKey ? { secretKey: new Uint8Array(o.secretKey) } : {};
   const { ep } = await bind(iroh, o.relayUrl, opts);
   try {
-    const conn = await ep.connect(o.ticket, "moonsec/0", 30000);
+    const conn = await ep.connect(o.ticket, "telecons/0", 30000);
     const res = { id: ep.id, remoteId: conn.remoteId };
     try {
       await pair.admit(conn);

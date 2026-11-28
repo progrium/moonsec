@@ -1,6 +1,6 @@
-//! The public C ABI (include/moonsec.h, app/abi.zig): libraries, tests and examples.
+//! The public C ABI (include/telecons.h, app/abi.zig): libraries, tests and examples.
 //!
-//!   zig build abi             zig-out/include/moonsec.h, zig-out/lib/libmoonsec.{a,so}
+//!   zig build abi             zig-out/include/telecons.h, zig-out/lib/libtelecons.{a,so}
 //!                             (with iroh; builds the shim) and the shim archive next to it
 //!   zig build abi-sim         the same without iroh (loopback only; no Rust needed)
 //!   zig build test-abi        C test over the in-process sim, C++ include and signature
@@ -8,12 +8,12 @@
 //!                             part of `zig build test`)
 //!   zig build test-abi-iroh   pairing, admission and a session through the ABI over iroh
 //!                             on loopback (builds the shim; part of test-shim)
-//!   zig build examples        examples/host.c and examples/client.c against libmoonsec
+//!   zig build examples        examples/host.c and examples/client.c against libtelecons
 //!   zig build abi-dump -- --write abi/abi-v1.txt     regenerate the ABI dump
-//!   zig build test-abi-system  a host and a client on MOONSEC_BACKEND_SYSTEM over iroh
+//!   zig build test-abi-system  a host and a client on TELECONS_BACKEND_SYSTEM over iroh
 //!                             (Linux: run under platform/host/linux/headless.sh)
 //!
-//! `-Dabi-system=true|false` puts the OS backends (MOONSEC_BACKEND_SYSTEM) into the
+//! `-Dabi-system=true|false` puts the OS backends (TELECONS_BACKEND_SYSTEM) into the
 //! libraries: the screen capture, encoders, audio and input injection of the host, and the
 //! decoder, window, audio and input of the client. On by default for Windows targets and
 //! on macOS hosts; off by default on Linux, where it needs the libraries listed in
@@ -28,7 +28,7 @@ pub const Deps = struct {
     app_imports: []const std.Build.Module.Import,
     iroh: *std.Build.Module,
     iroh_pipe: *std.Build.Module,
-    /// The shim's static library, installed next to libmoonsec.a (static consumers link both).
+    /// The shim's static library, installed next to libtelecons.a (static consumers link both).
     shim_archive: ?std.Build.LazyPath,
     /// platform/linux/uinput.zig (the Linux backends share it).
     linux_uinput: *std.Build.Module,
@@ -75,19 +75,19 @@ fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
 }
 
 pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, test_step: *std.Build.Step) void {
-    const header = b.addTranslateC(.{ .root_source_file = b.path("include/moonsec.h"), .target = target, .optimize = optimize });
+    const header = b.addTranslateC(.{ .root_source_file = b.path("include/telecons.h"), .target = target, .optimize = optimize });
     const header_mod = header.createModule();
 
-    const system = b.option(bool, "abi-system", "Put the OS backends (MOONSEC_BACKEND_SYSTEM) into libmoonsec (default: on for Windows and macOS)") orelse systemDefault(b, target);
+    const system = b.option(bool, "abi-system", "Put the OS backends (TELECONS_BACKEND_SYSTEM) into libtelecons (default: on for Windows and macOS)") orelse systemDefault(b, target);
     const sim = libraries(b, target, optimize, deps, header_mod, false, system);
     const full = libraries(b, target, optimize, deps, header_mod, true, system);
 
-    const install_header = b.addInstallHeaderFile(b.path("include/moonsec.h"), "moonsec.h");
-    const abi_sim = b.step("abi-sim", "Install the C ABI without iroh: zig-out/lib/libmoonsec-sim.{a,so} and zig-out/include/moonsec.h");
+    const install_header = b.addInstallHeaderFile(b.path("include/telecons.h"), "telecons.h");
+    const abi_sim = b.step("abi-sim", "Install the C ABI without iroh: zig-out/lib/libtelecons-sim.{a,so} and zig-out/include/telecons.h");
     abi_sim.dependOn(&install_header.step);
     abi_sim.dependOn(&b.addInstallArtifact(sim.static, .{}).step);
     abi_sim.dependOn(&b.addInstallArtifact(sim.shared, .{}).step);
-    const abi = b.step("abi", "Install the C ABI: zig-out/lib/libmoonsec.{a,so}, the shim archive, zig-out/include/moonsec.h (builds the shim)");
+    const abi = b.step("abi", "Install the C ABI: zig-out/lib/libtelecons.{a,so}, the shim archive, zig-out/include/telecons.h (builds the shim)");
     abi.dependOn(&install_header.step);
     abi.dependOn(&b.addInstallArtifact(full.static, .{}).step);
     abi.dependOn(&b.addInstallArtifact(full.shared, .{}).step);
@@ -111,7 +111,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     check_shared.addFileArg(b.path("abi/abi-v1.txt"));
     test_abi.dependOn(&check_shared.step);
     const coverage = b.createModule(.{ .root_source_file = b.path("abi/header_test.zig"), .target = target, .optimize = optimize });
-    coverage.addAnonymousImport("moonsec_h_text", .{ .root_source_file = b.path("include/moonsec.h") });
+    coverage.addAnonymousImport("telecons_h_text", .{ .root_source_file = b.path("include/telecons.h") });
     coverage.addAnonymousImport("abi_dump_c", .{ .root_source_file = b.path("abi/abi_dump.c") });
     coverage.addAnonymousImport("include_check_cpp", .{ .root_source_file = b.path("abi/include_check.cpp") });
     test_abi.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "abi-header-test", .root_module = coverage })).step);
@@ -140,14 +140,14 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     if (b.top_level_steps.get("test-shim")) |ts| ts.step.dependOn(iroh_step);
 
     // --- the OS backends over iroh ---
-    const test_system = b.step("test-abi-system", "C ABI: a host and a client on MOONSEC_BACKEND_SYSTEM over iroh (-Dabi-system; Linux: under platform/host/linux/headless.sh)");
+    const test_system = b.step("test-abi-system", "C ABI: a host and a client on TELECONS_BACKEND_SYSTEM over iroh (-Dabi-system; Linux: under platform/host/linux/headless.sh)");
     if (system) {
         const sys_test = cProgram(b, target, optimize, "abi-test-system", "abi/test_system.c", full.static, false);
         linkShimInto(sys_test, deps);
         if (target.result.os.tag == .linux) {
-            // The host tests' ScreenCast portal backend, served when MOONSEC_TEST_PORTAL is set.
+            // The host tests' ScreenCast portal backend, served when TELECONS_TEST_PORTAL is set.
             const m = sys_test.root_module;
-            m.addCMacro("MOONSEC_TEST_PORTAL_BACKEND", "1");
+            m.addCMacro("TELECONS_TEST_PORTAL_BACKEND", "1");
             m.addIncludePath(b.path("platform/host/linux/testwin"));
             m.addCSourceFile(.{ .file = b.path("platform/host/linux/testwin/testportal.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-sanitize=undefined" } });
             m.linkSystemLibrary("dbus-1", .{});
@@ -161,9 +161,9 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     } else test_system.dependOn(&b.addFail("test-abi-system needs -Dabi-system=true").step);
 
     // --- examples ---
-    const examples = b.step("examples", "Build examples/host.c and examples/client.c against libmoonsec (builds the shim)");
+    const examples = b.step("examples", "Build examples/host.c and examples/client.c against libtelecons (builds the shim)");
     inline for (.{ "host", "client" }) |name| {
-        const exe = cProgram(b, target, optimize, "moonsec-example-" ++ name, "examples/" ++ name ++ ".c", full.shared, false);
+        const exe = cProgram(b, target, optimize, "telecons-example-" ++ name, "examples/" ++ name ++ ".c", full.shared, false);
         examples.dependOn(&b.addInstallArtifact(exe, .{}).step);
     }
     examples.dependOn(&b.addInstallArtifact(full.shared, .{}).step);
@@ -172,7 +172,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
 const Libs = struct { static: *std.Build.Step.Compile, shared: *std.Build.Step.Compile };
 
 fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, header_mod: *std.Build.Module, with_iroh: bool, system: bool) Libs {
-    const name = if (with_iroh) "moonsec" else "moonsec-sim";
+    const name = if (with_iroh) "telecons" else "telecons-sim";
     var out: Libs = undefined;
     inline for (.{ .static, .dynamic }) |linkage| {
         const opts = b.addOptions();
@@ -189,7 +189,7 @@ fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
             // Shared library: position-independent; static: the caller may link it into one.
             .pic = true,
         });
-        m.addImport("moonsec_h", header_mod);
+        m.addImport("telecons_h", header_mod);
         m.addOptions("app_options", opts);
         if (with_iroh) {
             // The static library leaves the shim out: its consumers link libiroh_shim.a
@@ -228,7 +228,7 @@ fn withoutLinks(b: *std.Build, src: *std.Build.Module, replace: []const std.Buil
     return m;
 }
 
-/// A C program on the static libmoonsec links the shim archive too, as a static consumer
+/// A C program on the static libtelecons links the shim archive too, as a static consumer
 /// does: the iroh module's archive and the Rust staticlib's system libraries.
 fn linkShimInto(exe: *std.Build.Step.Compile, deps: Deps) void {
     const b = exe.step.owner;

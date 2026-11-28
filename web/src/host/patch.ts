@@ -14,7 +14,7 @@
 //    game has drawn a frame (a microtask after its callback), not on a separate clock; when
 //    the tab is hidden and rAF stops, a timer runs the game's frames instead.
 //
-// Everything is reachable from the host module through window.__moonsecHost.
+// Everything is reachable from the host module through window.__teleconsHost.
 
 export interface VirtualPad {
   id: string;
@@ -51,13 +51,13 @@ export interface PatchHooks {
 
 declare global {
   interface Window {
-    __moonsecHost: PatchHooks;
+    __teleconsHost: PatchHooks;
     webkitAudioContext?: typeof AudioContext;
   }
 }
 
 (() => {
-  if (window.__moonsecHost) return;
+  if (window.__teleconsHost) return;
   const buses = new WeakMap<BaseAudioContext, GainNode>();
   const hooks: PatchHooks = {
     contexts: [],
@@ -83,7 +83,7 @@ declare global {
     media: new Set(),
     onMediaPlay: null,
   };
-  window.__moonsecHost = hooks;
+  window.__teleconsHost = hooks;
 
   // --- audio ---------------------------------------------------------------------------
   const Native = window.AudioContext ?? window.webkitAudioContext;

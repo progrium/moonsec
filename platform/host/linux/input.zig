@@ -93,15 +93,15 @@ pub const Scratch = struct {
 /// range; `index` the pad's.
 pub fn spec(kind: Kind, size: api.Size, index: u8, scratch: *Scratch) ui.Spec {
     return switch (kind) {
-        .keyboard => .{ .name = "moonsec keyboard", .product = 0x0101, .key_range = ui.max_keyboard_key },
+        .keyboard => .{ .name = "telecons keyboard", .product = 0x0101, .key_range = ui.max_keyboard_key },
         .mouse => .{
-            .name = "moonsec mouse",
+            .name = "telecons mouse",
             .product = 0x0102,
             .keys = &mouse_buttons,
             .rels = &.{ ui.REL_X, ui.REL_Y, ui.REL_WHEEL, ui.REL_HWHEEL, ui.REL_WHEEL_HI_RES, ui.REL_HWHEEL_HI_RES },
         },
         .tablet => .{
-            .name = "moonsec absolute pointer",
+            .name = "telecons absolute pointer",
             .product = 0x0103,
             .keys = mouse_buttons[0..3],
             .abs = blk: {
@@ -112,7 +112,7 @@ pub fn spec(kind: Kind, size: api.Size, index: u8, scratch: *Scratch) ui.Spec {
         },
         .pad => .{
             // The client skips pads with this prefix (platform/client/gamepad/evdev.zig, isHostPad).
-            .name = std.fmt.bufPrint(&scratch.name, "moonsec pad {d} (Xbox 360 layout)", .{index + 1}) catch unreachable,
+            .name = std.fmt.bufPrint(&scratch.name, "telecons pad {d} (Xbox 360 layout)", .{index + 1}) catch unreachable,
             .bustype = ui.BUS_USB,
             .vendor = 0x045e,
             .product = 0x028e,

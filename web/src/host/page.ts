@@ -6,7 +6,7 @@
 // ?audioenc=wasm|webcodecs, ?capture=raf|stream, ?codec=h264,av1, ?bitrate=bps, ?fps=N,
 // ?ltr=0 (no long-term references even where WebCodecs has them), ?loss=0.02 (test: drop
 // that share of the host's datagrams), ?outage=400 (test: and everything for 400 ms every 3 s).
-// The latest report is on window.moonsecHost for the tests.
+// The latest report is on window.teleconsHost for the tests.
 
 import { BrowserHost } from "./host";
 import type { HostReport, Invite } from "./protocol";
@@ -14,14 +14,14 @@ import type { InputPolicy } from "./core";
 
 declare global {
   interface Window {
-    moonsecHost: { report: HostReport | null; errors: string[]; host: BrowserHost | null; clientUrl: string; inviteUrl: string };
+    teleconsHost: { report: HostReport | null; errors: string[]; host: BrowserHost | null; clientUrl: string; inviteUrl: string };
   }
 }
 
 const q = new URLSearchParams(location.search);
 const relays = q.getAll("relay");
 const relayUrls = relays.length > 0 ? relays : [`https://${location.hostname}:3443`];
-window.moonsecHost = { report: null, errors: [], host: null, clientUrl: "", inviteUrl: "" };
+window.teleconsHost = { report: null, errors: [], host: null, clientUrl: "", inviteUrl: "" };
 const panel = document.getElementById("panel")!;
 const invitePanel = document.getElementById("invite")!;
 const devicesPanel = document.getElementById("devices")!;
@@ -57,7 +57,7 @@ function showInvite(inv: Invite | null) {
   }
   shownInvite = key;
   invitePanel.replaceChildren();
-  window.moonsecHost.inviteUrl = inv?.ticket ? clientLink(inv.ticket) : "";
+  window.teleconsHost.inviteUrl = inv?.ticket ? clientLink(inv.ticket) : "";
   if (!inv) return;
   invitePanel.append("Invite a device: open this link on it, or scan the code.\n");
   if (inv.ticket) {
@@ -94,13 +94,13 @@ function showDevices(host: BrowserHost, r: HostReport) {
 }
 
 function show(r: HostReport) {
-  const host = window.moonsecHost.host;
-  window.moonsecHost.clientUrl = r.ticket ? clientLink(r.ticket) : "";
+  const host = window.teleconsHost.host;
+  window.teleconsHost.clientUrl = r.ticket ? clientLink(r.ticket) : "";
   const ms = (us: number) => (us < 0 ? "-" : (us / 1000).toFixed(1));
   const mu = r.multi;
   const lines = [
     `state ${r.state}  members ${r.members.length}  sessions ${r.sessions}  codec ${r.codec}  audio ${r.audio.encoder}${host ? `  media elements ${host.media.routed}` : ""}`,
-    r.ticket ? `address (for paired devices, or with the PIN): ${window.moonsecHost.clientUrl}` : "(waiting for the relay)",
+    r.ticket ? `address (for paired devices, or with the PIN): ${window.teleconsHost.clientUrl}` : "(waiting for the relay)",
     `pairing: ${r.pairing.paired} paired, ${r.pairing.failed} failed, ${r.pairing.admitted} admitted, ${r.pairing.refused} refused${r.pairing.lastFailure ? ` (last: ${r.pairing.lastFailure})` : ""}`,
   ];
   if (mu) lines.push(`frames ${mu.frames} (keyframes ${mu.keyframes})  inputs ${mu.inputs_applied} applied, ${mu.inputs_dropped} dropped  audio frames ${mu.audio_frames}`);
@@ -119,7 +119,7 @@ async function start() {
   // Still inside the click: WebKit lets media play only from a gesture.
   if (q.get("media") === "1") playTone();
   // This click is the user gesture the game's audio needs: remote clicks are synthetic.
-  for (const ctx of window.__moonsecHost.contexts) void ctx.resume();
+  for (const ctx of window.__teleconsHost.contexts) void ctx.resume();
   const host = await BrowserHost.start({
     canvas: document.getElementById("game") as HTMLCanvasElement,
     relayUrls,
@@ -137,15 +137,15 @@ async function start() {
     loss: Number(q.get("loss") ?? 0),
     outageMs: Number(q.get("outage") ?? 0),
     onReport: (r) => {
-      window.moonsecHost.report = r;
+      window.teleconsHost.report = r;
       show(r);
     },
     onError: (e) => {
-      window.moonsecHost.errors.push(e);
+      window.teleconsHost.errors.push(e);
       console.error(e);
     },
   });
-  window.moonsecHost.host = host;
+  window.teleconsHost.host = host;
   const n = Number(q.get("invite") ?? 1);
   if (n > 0) host.invite({ pairings: n });
   const btn = document.getElementById("invite-btn") as HTMLButtonElement;
@@ -178,7 +178,7 @@ function playTone() {
   el.loop = true;
   el.src = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
   document.body.append(el);
-  void el.play().catch((e) => window.moonsecHost.errors.push(`tone: ${e}`));
+  void el.play().catch((e) => window.teleconsHost.errors.push(`tone: ${e}`));
 }
 
 document.getElementById("start")!.addEventListener("click", () => void start());

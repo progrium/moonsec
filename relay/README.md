@@ -1,6 +1,6 @@
 # Self-hosted relay
 
-moonsec endpoints fall back to an iroh relay when they can't hole-punch, and use it for QUIC
+telecons endpoints fall back to an iroh relay when they can't hole-punch, and use it for QUIC
 address discovery (QAD), which is how each side learns its public address. The n0 public relays
 carried about 8 Mbit/s in S5b. A relay of our own, near the users, gives relay mode more room
 and keeps traffic off shared infrastructure. Browser clients will always go through a relay
@@ -30,17 +30,17 @@ Then set `hostname` and `contact` under `[tls]` in `iroh-relay.toml`.
 ### Container
 
 ```sh
-docker build -t moonsec-relay relay/
+docker build -t telecons-relay relay/
 docker compose -f relay/compose.yaml up -d      # mounts relay/iroh-relay.toml, keeps certs in a volume
 ```
 
 or without compose:
 
 ```sh
-docker run -d --name moonsec-relay --restart unless-stopped \
+docker run -d --name telecons-relay --restart unless-stopped \
   -p 80:80 -p 443:443 -p 7842:7842/udp \
   -v $PWD/relay/iroh-relay.toml:/etc/iroh-relay/iroh-relay.toml:ro \
-  -v moonsec-relay:/var/lib/iroh-relay moonsec-relay
+  -v telecons-relay:/var/lib/iroh-relay telecons-relay
 ```
 
 The image runs as the distroless `nonroot` user. Docker and Podman let that user bind ports
@@ -77,7 +77,7 @@ checks the certificate, the hostname and the ports, and then they echo 100 datag
 machine the connection usually goes direct after that, so a real relayed path needs two
 networks. The netns tests below cover it.
 
-## Pointing moonsec at it
+## Pointing telecons at it
 
 Endpoints take relay URLs through `BindOptions` (`transport/iroh.zig`):
 
@@ -93,8 +93,8 @@ iroh tries QAD on port 7842 of every relay, so that port isn't part of the URL.
 ## Lab use and tests
 
 ```sh
-relay/lab-cert.sh /tmp/moonsec-relay-lab                  # ca.crt, default.crt, default.key
-(cd /tmp/moonsec-relay-lab && iroh-relay --config-path $PWD/relay/lab.toml)
+relay/lab-cert.sh /tmp/telecons-relay-lab                  # ca.crt, default.crt, default.key
+(cd /tmp/telecons-relay-lab && iroh-relay --config-path $PWD/relay/lab.toml)
 ```
 
 The shim's netns tests (`transport/iroh_netns_test.zig`) run the relay this way by default and
@@ -105,9 +105,9 @@ To run them through an already running relay, such as the container or the syste
 ```sh
 docker run -d --name relay-lab --network host \
   -v $PWD/relay/lab.toml:/etc/iroh-relay/iroh-relay.toml:ro \
-  -v /tmp/moonsec-relay-lab:/var/lib/iroh-relay:ro moonsec-relay
+  -v /tmp/telecons-relay-lab:/var/lib/iroh-relay:ro telecons-relay
 zig build netns-test
-sudo MOONSEC_RELAY_URL=https://10.91.3.1:3443 MOONSEC_RELAY_CA=/tmp/moonsec-relay-lab/ca.crt zig-out/bin/iroh-netns-test
+sudo TELECONS_RELAY_URL=https://10.91.3.1:3443 TELECONS_RELAY_CA=/tmp/telecons-relay-lab/ca.crt zig-out/bin/iroh-netns-test
 ```
 
 CI ([`.github/workflows/relay.yml`](../.github/workflows/relay.yml)) installs the unit under
@@ -119,9 +119,9 @@ and then starts the image's own Let's Encrypt config to check that it parses and
 
 - **Access control.** The config allows every endpoint, like n0's relays. iroh-relay can
   require a shared token (`access.shared_token`), but the shim doesn't send relay auth tokens
-  yet, so that would lock moonsec out. An endpoint allowlist (`access.allowlist`) works for a
+  yet, so that would lock telecons out. An endpoint allowlist (`access.allowlist`) works for a
   private relay today. The per-client rate limit caps what any one endpoint can push.
 - **A real deployment.** Nothing here has run on a public host with a real domain and Let's
   Encrypt. CI checks only that the Let's Encrypt config starts.
-- **Relay throughput.** No measurement yet of what one relay carries for moonsec media. S5b
+- **Relay throughput.** No measurement yet of what one relay carries for telecons media. S5b
   measured only the n0 relay (~8 Mbit/s).

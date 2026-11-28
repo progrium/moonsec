@@ -88,7 +88,7 @@ export type ToHostWorker =
 
 /** An open pairing window. */
 export interface Invite {
-  /** `MOONSEC1:` QR ticket with the window's one-time secret (null if only a PIN is offered). */
+  /** `TELECONS1:` QR ticket with the window's one-time secret (null if only a PIN is offered). */
   ticket: string | null;
   /** Six digits, or null. */
   pin: string | null;
@@ -118,7 +118,7 @@ export interface HostReport {
   type: "stats";
   /** starting; waiting (no member); streaming (at least one member streams). */
   state: "starting" | "waiting" | "streaming";
-  /** Address ticket (`MOONSEC1:`, no secret): pair with it and the PIN, or reconnect once paired. */
+  /** Address ticket (`TELECONS1:`, no secret): pair with it and the PIN, or reconnect once paired. */
   ticket: string;
   endpointId: string;
   /** Members admitted so far, in all. */

@@ -5,7 +5,7 @@
 //!   zig build netns-test && sudo zig-out/bin/iroh-netns-test
 //! Each test skips when not root. The relay tests run the packaged relay config
 //! (relay/lab.toml: HTTPS with a lab CA from relay/lab-cert.sh, QUIC address discovery), with
-//! `iroh-relay` from PATH or IROH_RELAY; or, with MOONSEC_RELAY_URL (and MOONSEC_RELAY_CA, the
+//! `iroh-relay` from PATH or IROH_RELAY; or, with TELECONS_RELAY_URL (and TELECONS_RELAY_CA, the
 //! CA's PEM file), an already running relay such as the container or systemd unit in relay/.
 //! The peer is `zig-out/bin/shim-echo sink` (override with
 //! SHIM_ECHO=path) running in namespace msn-srv, reached from the root namespace over two veth
@@ -18,10 +18,10 @@ const std = @import("std");
 const builtin = @import("builtin");
 const iroh = @import("iroh");
 
-const alpn = "moonsec/s1-echo/0"; // shim-echo's ALPN
+const alpn = "telecons/s1-echo/0"; // shim-echo's ALPN
 const ns = "msn-srv";
 const dgram_len = 1100;
-const ticket_path = "/tmp/moonsec-netns-ticket";
+const ticket_path = "/tmp/telecons-netns-ticket";
 
 const io = std.testing.io;
 const gpa = std.testing.allocator;
@@ -255,20 +255,20 @@ fn udpSndbufErrors() !u64 {
 }
 
 /// The relay the tests dial: https://10.91.3.1:3443 (link c's root-namespace address) unless
-/// MOONSEC_RELAY_URL says otherwise.
+/// TELECONS_RELAY_URL says otherwise.
 const Relay = struct {
     url: [:0]const u8,
     ca_path: ?[:0]const u8,
     ca_pem: ?[:0]u8,
     child: ?std.process.Child,
 
-    const lab_dir = "/tmp/moonsec-relay-lab";
+    const lab_dir = "/tmp/telecons-relay-lab";
     const lab_url = "https://10.91.3.1:3443";
 
     /// null when no relay is available (the test skips).
     fn start() !?Relay {
-        if (std.c.getenv("MOONSEC_RELAY_URL")) |u| {
-            const ca: ?[:0]const u8 = if (std.c.getenv("MOONSEC_RELAY_CA")) |p| std.mem.span(p) else null;
+        if (std.c.getenv("TELECONS_RELAY_URL")) |u| {
+            const ca: ?[:0]const u8 = if (std.c.getenv("TELECONS_RELAY_CA")) |p| std.mem.span(p) else null;
             return .{ .url = std.mem.span(u), .ca_path = ca, .ca_pem = try readCa(ca), .child = null };
         }
         const bin: []const u8 = if (std.c.getenv("IROH_RELAY")) |p| std.mem.span(p) else "iroh-relay";

@@ -215,9 +215,9 @@ pub fn open(gpa: std.mem.Allocator, o: Options) OpenError!*Host {
 pub fn logInputError(e: ui.Error) void {
     switch (e) {
         error.NoUinput => log.warn("input: /dev/uinput is missing: load the module (`sudo modprobe uinput`; " ++
-            "platform/host/linux/moonsec-uinput.conf loads it at boot). Streaming without input.", .{}),
-        error.AccessDenied => log.warn("input: no write access to /dev/uinput: install platform/host/linux/60-moonsec-uinput.rules " ++
-            "and add this user to the `moonsec` group (see platform/host/linux/README.md). Streaming without input.", .{}),
+            "platform/host/linux/telecons-uinput.conf loads it at boot). Streaming without input.", .{}),
+        error.AccessDenied => log.warn("input: no write access to /dev/uinput: install platform/host/linux/60-telecons-uinput.rules " ++
+            "and add this user to the `telecons` group (see platform/host/linux/README.md). Streaming without input.", .{}),
         error.SetupFailed, error.NoEventNode => log.warn("input: creating the uinput devices failed ({s}). Streaming without input.", .{@errorName(e)}),
     }
 }

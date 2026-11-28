@@ -20,7 +20,7 @@
 const std = @import("std");
 const iroh = @import("iroh");
 
-const alpn = "moonsec/s1-echo/0";
+const alpn = "telecons/s1-echo/0";
 const payload_len = 1150; // design doc: video packets ~1150 bytes
 
 pub fn main(init: std.process.Init) !void {

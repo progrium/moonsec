@@ -18,7 +18,7 @@ const id_mod = @import("id.zig");
 pub const Id = id_mod.Id;
 pub const max_name = 64;
 pub const max_addr = 1024;
-pub const header = "# moonsec paired devices v0: id, paired (unix s), name, address, perms=\n";
+pub const header = "# telecons paired devices v0: id, paired (unix s), name, address, perms=\n";
 
 /// What a paired client may do in a session besides watching and listening.
 pub const Perms = packed struct(u8) {

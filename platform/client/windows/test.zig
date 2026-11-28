@@ -161,7 +161,7 @@ fn swapchainTest(flags: u32) !void {
     defer d3d.destroy();
 
     var w: ?*c.mswc_window = null;
-    try win.check(c.mswc_window_create(320, 240, "moonsec test", c.MSWC_WINDOW_VISIBLE, &w));
+    try win.check(c.mswc_window_create(320, 240, "telecons test", c.MSWC_WINDOW_VISIBLE, &w));
     defer c.mswc_window_destroy(w);
     var pr: ?*c.mswc_presenter = null;
     try checkHr("mswc_presenter_create", c.mswc_presenter_create(client.d3dPtr(d3d), w, flags, &pr));
@@ -272,7 +272,7 @@ test "Raw Input: a SendInput key arrives as HID usage down then up" {
     const com = try win.ComThread.init();
     defer com.deinit();
     var w: ?*c.mswc_window = null;
-    try win.check(c.mswc_window_create(64, 64, "moonsec input test", c.MSWC_WINDOW_VISIBLE | c.MSWC_WINDOW_RAW_INPUT | c.MSWC_WINDOW_INPUT_SINK, &w));
+    try win.check(c.mswc_window_create(64, 64, "telecons input test", c.MSWC_WINDOW_VISIBLE | c.MSWC_WINDOW_RAW_INPUT | c.MSWC_WINDOW_INPUT_SINK, &w));
     defer c.mswc_window_destroy(w);
 
     if (c.mswc_send_key(0x1E, 0, 0) == 0) {
@@ -340,7 +340,7 @@ test "WASAPI output: open, write, drain" {
 }
 
 test "openClient: the bundle through the platform interface" {
-    const be = try client.openClient(testing.allocator, .{ .driver = .warp, .width = 256, .height = 192, .title = "moonsec bundle test" });
+    const be = try client.openClient(testing.allocator, .{ .driver = .warp, .width = 256, .height = 192, .title = "telecons bundle test" });
     defer be.deinit();
 
     const t0 = be.clock.now();

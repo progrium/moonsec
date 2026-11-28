@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-// shim-web end to end: headless browsers (Playwright) <-> local iroh-relay <-> native moonsec.
+// shim-web end to end: headless browsers (Playwright) <-> local iroh-relay <-> native telecons.
 //
 //   node shim-web/test/run.mjs [--browsers chromium,firefox,webkit] [--json out.json] [--rates 2000,10000,25000,50000]
 //
-// Needs, from the repo root: shim-web/pkg (shim-web/build.sh), zig-out/web/moonsec-pair.wasm
-// (`zig build web-pair`), zig-out/bin/{shim-echo,moonsec} (`zig build install install-moonsec`),
+// Needs, from the repo root: shim-web/pkg (shim-web/build.sh), zig-out/web/telecons-pair.wasm
+// (`zig build web-pair`), zig-out/bin/{shim-echo,telecons} (`zig build install install-telecons`),
 // iroh-relay 1.4.1 on PATH (or IROH_RELAY=path), openssl, and Playwright with its browsers.
 //
 // What it runs, per browser:
 //   echo     datagram echo (RTT) and a stream echo with `shim-echo serve`
 //   rate     datagram throughput both ways at each offered rate
-//   pair-qr  `moonsec pair host --qr-only`: the browser pairs with the QR ticket's secret
-//   pair-pin `moonsec pair host --pin-only`: a wrong PIN is refused, the right one pairs
-//   admit    `moonsec peer iroh host --state-dir`: an unpaired key is refused, the paired one admitted
+//   pair-qr  `telecons pair host --qr-only`: the browser pairs with the QR ticket's secret
+//   pair-pin `telecons pair host --pin-only`: a wrong PIN is refused, the right one pairs
+//   admit    `telecons peer iroh host --state-dir`: an unpaired key is refused, the paired one admitted
 // The relay is relay/lab.toml with a lab CA; browsers ignore its certificate errors (the CA is
 // not in their trust store), native endpoints trust it through --relay-ca.
 import { spawn, execFileSync } from "node:child_process";
@@ -88,8 +88,8 @@ await waitFor("relay", () => {
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  const file = path === "/pkg/moonsec-pair.wasm" ? join(root, "zig-out/web/moonsec-pair.wasm") : join(root, "shim-web", path);
-  if (!file.startsWith(join(root, "shim-web")) && !file.endsWith("moonsec-pair.wasm")) return res.writeHead(403).end();
+  const file = path === "/pkg/telecons-pair.wasm" ? join(root, "zig-out/web/telecons-pair.wasm") : join(root, "shim-web", path);
+  if (!file.startsWith(join(root, "shim-web")) && !file.endsWith("telecons-pair.wasm")) return res.writeHead(403).end();
   try {
     const body = readFileSync(file);
     res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
@@ -143,7 +143,7 @@ for (const b of browsers) {
     // pairing with the QR ticket's secret
     const state = join(lab, `state-${b}`);
     const qrFile = join(lab, `${b}.qr`);
-    const host = start(`pair-qr-${b}`, bin("moonsec"), ["pair", "host", "--state-dir", state, "--name", "lab host", "--qr-only", "--seconds", "60", "--ticket-file", qrFile, ...relayNative]);
+    const host = start(`pair-qr-${b}`, bin("telecons"), ["pair", "host", "--state-dir", state, "--name", "lab host", "--qr-only", "--seconds", "60", "--ticket-file", qrFile, ...relayNative]);
     const qr = await waitFor("pairing ticket", () => readIf(qrFile));
     r.pairQr = await run("pairWithHost", { relayUrl, ticket: qr, name: `${b} (headless)` });
     const qrExit = await host.exited;
@@ -153,7 +153,7 @@ for (const b of browsers) {
     // PIN pairing: a wrong PIN first (refused, attempts left drop), then the right one
     const pinFile = join(lab, `${b}.pin`);
     const tFile = join(lab, `${b}.t`);
-    const host2 = start(`pair-pin-${b}`, bin("moonsec"), ["pair", "host", "--state-dir", state, "--name", "lab host", "--pin-only", "--seconds", "60", "--ticket-file", tFile, "--pin-file", pinFile, ...relayNative]);
+    const host2 = start(`pair-pin-${b}`, bin("telecons"), ["pair", "host", "--state-dir", state, "--name", "lab host", "--pin-only", "--seconds", "60", "--ticket-file", tFile, "--pin-file", pinFile, ...relayNative]);
     const pin = await waitFor("PIN", () => readIf(pinFile));
     const addrTicket = await waitFor("address ticket", () => readIf(`${tFile}.addr`));
     const wrong = String((Number(pin) + 1) % 1000000).padStart(6, "0");
@@ -164,10 +164,10 @@ for (const b of browsers) {
     check(b, !r.pairPin.error && pinExit === 0, `PIN pairing: ${r.pairPin.error ?? `host exit ${pinExit}`}`);
 
     // admission
-    r.paired = execFileSync(bin("moonsec"), ["paired", "--state-dir", state]).toString();
+    r.paired = execFileSync(bin("telecons"), ["paired", "--state-dir", state]).toString();
     check(b, r.paired.includes(r.pairQr.id) && r.paired.includes(r.pairPin.id), "browser keys missing from the host's allowlist");
     const sessFile = join(lab, `${b}.session`);
-    const peer = start(`peer-${b}`, bin("moonsec"), ["peer", "iroh", "host", "--state-dir", state, "--ticket-file", sessFile, "--seconds", "3", ...relayNative]);
+    const peer = start(`peer-${b}`, bin("telecons"), ["peer", "iroh", "host", "--state-dir", state, "--ticket-file", sessFile, "--seconds", "3", ...relayNative]);
     const sessTicket = await waitFor("session ticket", () => readIf(sessFile));
     r.admitUnpaired = await run("admit", { relayUrl, ticket: sessTicket });
     r.admitPaired = await run("admit", { relayUrl, ticket: sessTicket, secretKey: r.pairQr.secretKey });

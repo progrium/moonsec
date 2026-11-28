@@ -4,13 +4,13 @@
 //! carries a one-time 128-bit pairing secret, so scanning it is enough to pair; an address
 //! ticket has no secret and the user types the host's PIN instead.
 //!
-//! Text form: `MOONSEC1:` then the binary form in RFC 4648 base32 (upper case, no padding),
+//! Text form: `TELECONS1:` then the binary form in RFC 4648 base32 (upper case, no padding),
 //! which fits QR alphanumeric mode. Decoding ignores case and whitespace.
 const std = @import("std");
 const id_mod = @import("id.zig");
 
 pub const Id = id_mod.Id;
-pub const prefix = "MOONSEC1:";
+pub const prefix = "TELECONS1:";
 pub const secret_len = 16;
 /// Longest iroh address (EndpointTicket text) a ticket carries.
 pub const max_addr = 1024;
@@ -194,7 +194,7 @@ test "QR and address tickets round trip, survive case and wrapping" {
     const text = try qr.encode(&buf);
     try testing.expectEqual(qr.textLen(), text.len);
     try testing.expect(std.mem.startsWith(u8, text, prefix));
-    for (text) |c| try testing.expect(std.mem.indexOfScalar(u8, alphabet ++ "MOONSEC1:", c) != null);
+    for (text) |c| try testing.expect(std.mem.indexOfScalar(u8, alphabet ++ "TELECONS1:", c) != null);
     var scratch: [max_binary]u8 = undefined;
     const back = try Ticket.decode(text, &scratch);
     try testing.expectEqual(qr.host_id, back.host_id);
@@ -237,7 +237,7 @@ test "ticket decode rejects typos, truncation, bad prefix and versions" {
         bad[i] = if (text[i] == 'A') 'B' else 'A';
         try testing.expect(std.meta.isError(Ticket.decode(bad[0..text.len], &scratch)));
     }
-    try testing.expectError(error.BadPrefix, Ticket.decode("MOONSEC2:AAAA", &scratch));
+    try testing.expectError(error.BadPrefix, Ticket.decode("TELECONS2:AAAA", &scratch));
     try testing.expectError(error.BadPrefix, Ticket.decode("endpointabc", &scratch));
     try testing.expect(std.meta.isError(Ticket.decode(text[0 .. text.len - 3], &scratch)));
     try testing.expectError(error.Malformed, Ticket.decode(prefix ++ "AAAA", &scratch));

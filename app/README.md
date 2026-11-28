@@ -12,11 +12,11 @@ a session, and a `PacketPipe`, wired into the pipeline.
 | [simrun.zig](simrun.zig) | Both apps with the synthetic backend over the in-process sim, in virtual time. |
 | [pathsim.zig](pathsim.zig) | Scripted path flaps (direct <-> relay) and connection drops over the sim, for the session tests. |
 | [pathlog.zig](pathlog.zig) | The sessions' path log. |
-| [main.zig](main.zig) | The `moonsec` tool. |
-| [abi.zig](abi.zig) | The public C ABI ([include/moonsec.h](../include/moonsec.h), [spec/c-abi-v1.md](../spec/c-abi-v1.md)) over `HostApp`/`ClientApp`: loopback sessions in virtual time, iroh sessions on `runThreadedWith`. |
+| [main.zig](main.zig) | The `telecons` tool. |
+| [abi.zig](abi.zig) | The public C ABI ([include/telecons.h](../include/telecons.h), [spec/c-abi-v1.md](../spec/c-abi-v1.md)) over `HostApp`/`ClientApp`: loopback sessions in virtual time, iroh sessions on `runThreadedWith`. |
 | [pairing.zig](pairing.zig) | Pairing on a device: the state directory, and the pairing exchange and session admission over any reliable stream ([spec/pairing-v0.md](../spec/pairing-v0.md)). |
 | [keystore.zig](keystore.zig) | `KeyStore` interface for the device key; file-backed store (0600) and an in-memory one. |
-| [pair_cmd.zig](pair_cmd.zig) | `moonsec id`, `pair host`, `pair client`, `paired`, `unpair`, `run pair`, and admission for `peer iroh --state-dir`. |
+| [pair_cmd.zig](pair_cmd.zig) | `telecons id`, `pair host`, `pair client`, `paired`, `unpair`, `run pair`, and admission for `peer iroh --state-dir`. |
 
 ## The synthetic backend and the test pattern
 
@@ -31,39 +31,39 @@ checked end to end.
 The pattern is also the measurement tool for real backends: a barcode and seven-segment digits
 with the capture time in ms, and a flash square that is white for the first 100 ms of every
 second of the capture clock. Put a photodiode (or a camera) on the host's screen and the
-client's; the delay between the two flashes is glass-to-glass. `moonsec pattern --out p.ppm`
+client's; the delay between the two flashes is glass-to-glass. `telecons pattern --out p.ppm`
 writes one; `pattern.read` decodes a screenshot or camera crop.
 
 ## Commands
 
 ```sh
 zig build test-app                       # both apps over the in-process sim (part of `zig build test`)
-zig build moonsec-sim -- sim --profile wan --seconds 60
+zig build telecons-sim -- sim --profile wan --seconds 60
 zig build soak                           # one hour of simulated LAN in virtual time (~5 min)
-zig build moonsec-sim -- run sim         # two processes over the sim hub, wall clock, threads
-zig build moonsec -- run all             # ...and over iroh on loopback (builds the shim)
-zig build moonsec-linux                  # with the Linux client backend (platform/client/linux):
-zig-out/bin/moonsec-linux run sim --client linux --uinput-script
-zig build install-moonsec                # then, on two machines, pair once (below) and:
-zig-out/bin/moonsec peer iroh host --ticket-file t --relay --seconds 60
-zig-out/bin/moonsec peer iroh client --ticket-file t --relay --seconds 60   # copy t over first
+zig build telecons-sim -- run sim         # two processes over the sim hub, wall clock, threads
+zig build telecons -- run all             # ...and over iroh on loopback (builds the shim)
+zig build telecons-linux                  # with the Linux client backend (platform/client/linux):
+zig-out/bin/telecons-linux run sim --client linux --uinput-script
+zig build install-telecons                # then, on two machines, pair once (below) and:
+zig-out/bin/telecons peer iroh host --ticket-file t --relay --seconds 60
+zig-out/bin/telecons peer iroh client --ticket-file t --relay --seconds 60   # copy t over first
 ```
 
 ## Pairing
 
 ```sh
 zig build test-pair                      # pair by QR ticket and by PIN, then admission, over iroh
-moonsec pair host --relay                # shows a QR code, the ticket text and a PIN for 120 s
-moonsec pair client --ticket MOONSEC1:...          # QR ticket: pairs with no PIN
-moonsec pair client --ticket MOONSEC1:... --pin 123456   # address ticket plus the PIN
-moonsec paired                           # this device's ID and both paired-device lists
-moonsec unpair a1b2c3d4                  # remove a device by ID prefix
-moonsec allow a1b2c3d4 view               # watch only: no input, no clipboard (or input / clipboard / full)
-moonsec peer iroh host ...              # device key; admits only paired clients
+telecons pair host --relay                # shows a QR code, the ticket text and a PIN for 120 s
+telecons pair client --ticket TELECONS1:...          # QR ticket: pairs with no PIN
+telecons pair client --ticket TELECONS1:... --pin 123456   # address ticket plus the PIN
+telecons paired                           # this device's ID and both paired-device lists
+telecons unpair a1b2c3d4                  # remove a device by ID prefix
+telecons allow a1b2c3d4 view               # watch only: no input, no clipboard (or input / clipboard / full)
+telecons peer iroh host ...              # device key; admits only paired clients
 ```
 
 Each device keeps its key and lists in a state directory (`--state-dir`, else
-`$MOONSEC_STATE_DIR`, else the per-user config directory). `peer iroh` always enforces
+`$TELECONS_STATE_DIR`, else the per-user config directory). `peer iroh` always enforces
 pairing: the host runs admission on every connection it accepts, including a client's
 reconnect, and a newcomer can replace a live session's connection only if it comes from the
 same device. The client connects only to hosts on its own list, and checks again on every
@@ -103,7 +103,7 @@ connection once it delivers.
   (`reconnect_timeout_us`) instead of the 5 s peer timeout.
 
 Each session keeps a short path log (stalls, path changes, reconnects) and prints it with
-its report. `moonsec sim --flaps 2000:1500 --idle-ms 300` and `--drops 2000:1000` script the
+its report. `telecons sim --flaps 2000:1500 --idle-ms 300` and `--drops 2000:1000` script the
 same events over the simulated network ([pathsim.zig](pathsim.zig)); the netns lab
 ([tools/netlab](../tools/netlab/README.md)) runs them over iroh through two NATs.
 

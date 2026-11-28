@@ -1,4 +1,4 @@
-/* moonsec Windows client backend: the C ABI that Zig sees (platform/client/windows).
+/* telecons Windows client backend: the C ABI that Zig sees (platform/client/windows).
  *
  * Window and Raw Input (mswc_window.c), Media Foundation decode backed by D3D11VA or
  * software (mswc_decode.c), flip-model swapchain with a video-processor blit and the

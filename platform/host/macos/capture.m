@@ -329,7 +329,7 @@ int mh_capture_start(mh_capture *c, const mh_capture_config *cfg, uint32_t *widt
         MHVideoOut *o = [MHVideoOut new];
         o.cap = c;
         dispatch_queue_t q = dispatch_queue_create(
-            "moonsec.capture", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+            "telecons.capture", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:sc delegate:o];
         NSError *err = nil;
         if (![stream addStreamOutput:o type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:&err])

@@ -133,12 +133,12 @@ pub const Encoder = struct {
     }
 
     fn set(e: *Encoder, request: c_int, value: i32) Error!void {
-        _ = try check(c.moonsec_opus_encoder_set(e.st(), request, value));
+        _ = try check(c.telecons_opus_encoder_set(e.st(), request, value));
     }
 
     fn get(e: *const Encoder, request: c_int) Error!i32 {
         var v: c.opus_int32 = 0;
-        _ = try check(c.moonsec_opus_encoder_get(e.st(), request, &v));
+        _ = try check(c.telecons_opus_encoder_get(e.st(), request, &v));
         return v;
     }
 
@@ -170,7 +170,7 @@ pub const Encoder = struct {
 
     pub fn finalRange(e: *const Encoder) u32 {
         var r: c.opus_uint32 = 0;
-        _ = c.moonsec_opus_encoder_final_range(e.st(), &r);
+        _ = c.telecons_opus_encoder_final_range(e.st(), &r);
         return r;
     }
 };
@@ -225,12 +225,12 @@ pub const Decoder = struct {
 
     pub fn finalRange(d: *const Decoder) u32 {
         var r: c.opus_uint32 = 0;
-        _ = c.moonsec_opus_decoder_final_range(d.st(), &r);
+        _ = c.telecons_opus_decoder_final_range(d.st(), &r);
         return r;
     }
 
     pub fn reset(d: *Decoder) void {
-        _ = c.moonsec_opus_decoder_reset(d.st());
+        _ = c.telecons_opus_decoder_reset(d.st());
     }
 };
 

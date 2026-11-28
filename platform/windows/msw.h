@@ -1,4 +1,4 @@
-/* moonsec Windows platform: the C ABI that Zig sees.
+/* telecons Windows platform: the C ABI that Zig sees.
  *
  * COM, D3D11, DXGI, Media Foundation and WASAPI code lives in small .c files
  * compiled by `zig cc` against Zig's bundled mingw-w64 headers. This header

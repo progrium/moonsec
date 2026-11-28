@@ -1,17 +1,17 @@
-//! The `moonsec` pairing commands, and session admission for `moonsec peer iroh`.
+//! The `telecons` pairing commands, and session admission for `telecons peer iroh`.
 //!
-//!   moonsec id [--state-dir D]
-//!   moonsec pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay]
+//!   telecons id [--state-dir D]
+//!   telecons pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay]
 //!                     [--pin-only | --qr-only] [--ticket-file F] [--pin-file F] [--qr-svg F]
-//!   moonsec pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
+//!   telecons pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
 //!   Both pair commands also take --relay-url URL [--relay-ca PEM] in place of --relay: that
 //!   relay only, no n0 relays or discovery (a self-hosted relay; browsers pair through one).
-//!   moonsec paired [--state-dir D]
-//!   moonsec unpair ID-PREFIX [--state-dir D]
-//!   moonsec allow ID-PREFIX view|full|input,clipboard [--state-dir D]
+//!   telecons paired [--state-dir D]
+//!   telecons unpair ID-PREFIX [--state-dir D]
+//!   telecons allow ID-PREFIX view|full|input,clipboard [--state-dir D]
 //!   `pair host --allow PERMS` sets what the devices it pairs may do (default full: input
 //!   and clipboard); `allow` changes it for a paired client, from its next connection.
-//!   moonsec run pair [--seconds N]      pairing and admission end to end over iroh on loopback
+//!   telecons run pair [--seconds N]      pairing and admission end to end over iroh on loopback
 //!
 //! `pair host` binds iroh with the device's key, opens a pairing window, and shows a QR
 //! ticket (scan, or paste with `--ticket`) and a PIN (type it with the address ticket).
@@ -29,7 +29,7 @@ const Io = std.Io;
 const pair = core.pair;
 const ex = pair.exchange;
 
-pub const alpn = "moonsec/0";
+pub const alpn = "telecons/0";
 /// iroh application error code when a host closes a connection it did not admit.
 pub const close_not_paired: u32 = 0x5050;
 
@@ -66,8 +66,8 @@ fn openState(c: Ctx) !pairing.State {
     defer if (owned) |o| c.gpa.free(o);
     const path = owned orelse c.p.state_dir;
     return pairing.State.open(c.gpa, c.io, path) catch |e| {
-        std.debug.print("moonsec: cannot open state directory {s}: {t}\n", .{ path, e });
-        if (e == error.InsecurePermissions) std.debug.print("moonsec: group or others can write it; run `chmod go-w {s}`\n", .{path});
+        std.debug.print("telecons: cannot open state directory {s}: {t}\n", .{ path, e });
+        if (e == error.InsecurePermissions) std.debug.print("telecons: group or others can write it; run `chmod go-w {s}`\n", .{path});
         return e;
     };
 }
@@ -98,7 +98,7 @@ pub fn cmdId(c: Ctx, w: *Io.Writer) !bool {
     defer st.close();
     const ident = try st.identity();
     try w.print("{s}\n", .{&pair.id.toHex(&ident.id)});
-    if (ident.created) std.debug.print("moonsec: created a new device key\n", .{});
+    if (ident.created) std.debug.print("telecons: created a new device key\n", .{});
     return true;
 }
 
@@ -129,7 +129,7 @@ pub fn cmdUnpair(c: Ctx, prefix: []const u8, w: *Io.Writer) !bool {
         defer l.deinit();
         const n = l.removePrefix(prefix);
         if (n > 1) {
-            std.debug.print("moonsec: {s} matches {d} devices; give more digits\n", .{ prefix, n });
+            std.debug.print("telecons: {s} matches {d} devices; give more digits\n", .{ prefix, n });
             return false;
         }
         if (n == 1) {
@@ -141,11 +141,11 @@ pub fn cmdUnpair(c: Ctx, prefix: []const u8, w: *Io.Writer) !bool {
     return removed > 0;
 }
 
-/// `moonsec allow ID-PREFIX PERMS`: what a paired client may do. A running `peer iroh`
+/// `telecons allow ID-PREFIX PERMS`: what a paired client may do. A running `peer iroh`
 /// host applies it from the device's next connection.
 pub fn cmdAllow(c: Ctx, prefix: []const u8, perms_text: []const u8, w: *Io.Writer) !bool {
     const p = pair.allowlist.Perms.parse(perms_text) orelse {
-        std.debug.print("moonsec: permissions are view, full, or a list of input and clipboard (input,clipboard)\n", .{});
+        std.debug.print("telecons: permissions are view, full, or a list of input and clipboard (input,clipboard)\n", .{});
         return false;
     };
     var st = try openState(c);
@@ -163,7 +163,7 @@ pub fn cmdAllow(c: Ctx, prefix: []const u8, perms_text: []const u8, w: *Io.Write
             return true;
         },
         else => |n| {
-            std.debug.print("moonsec: {s} matches {d} devices; give more digits\n", .{ prefix, n });
+            std.debug.print("telecons: {s} matches {d} devices; give more digits\n", .{ prefix, n });
             return false;
         },
     }
@@ -274,7 +274,7 @@ pub fn bind(c: Ctx, secret: *const [32]u8, accept: bool) !iroh.Endpoint {
     try initIroh();
     const ca_pem: ?[:0]u8 = if (c.relay_ca) |path| blk: {
         const text = Io.Dir.cwd().readFileAlloc(c.io, path, c.gpa, .limited(1 << 20)) catch |e| {
-            std.debug.print("moonsec: cannot read --relay-ca {s}: {t}\n", .{ path, e });
+            std.debug.print("telecons: cannot read --relay-ca {s}: {t}\n", .{ path, e });
             return e;
         };
         defer c.gpa.free(text);
@@ -293,7 +293,7 @@ pub fn bind(c: Ctx, secret: *const [32]u8, accept: bool) !iroh.Endpoint {
         std.debug.print("bind: {s}\n", .{iroh.lastError()});
         return e;
     };
-    if (any_relay) ep.online(15_000) catch std.debug.print("moonsec: no home relay yet; the ticket may only work on this network\n", .{});
+    if (any_relay) ep.online(15_000) catch std.debug.print("telecons: no home relay yet; the ticket may only work on this network\n", .{});
     return ep;
 }
 
@@ -323,7 +323,7 @@ pub fn cmdPairHost(c: Ctx, w: *Io.Writer) !bool {
     var clients = try st.loadList(.clients);
     defer clients.deinit();
     var nb: [256]u8 = undefined;
-    const name = deviceName(c, &nb, "moonsec host");
+    const name = deviceName(c, &nb, "telecons host");
 
     const ep = try bind(c, &ident.secret, true);
     defer ep.deinit();
@@ -354,7 +354,7 @@ pub fn cmdPairHost(c: Ctx, w: *Io.Writer) !bool {
         var code: pair.qr.Code = undefined;
         try code.encode(t, .{ .ecc = .low });
         try code.writeText(w, 2);
-        try w.print("\nScan the code, or on the other device run:\n  moonsec pair client --ticket {s}\n\n", .{t});
+        try w.print("\nScan the code, or on the other device run:\n  telecons pair client --ticket {s}\n\n", .{t});
         if (c.p.qr_svg.len > 0) {
             var aw: Io.Writer.Allocating = .init(c.gpa);
             defer aw.deinit();
@@ -363,7 +363,7 @@ pub fn cmdPairHost(c: Ctx, w: *Io.Writer) !bool {
         }
     }
     if (window.pin) |p| {
-        try w.print("PIN: {s}\n  moonsec pair client --ticket {s} --pin {s}\n\n", .{ &pair.pin.display(&p), addr_ticket, &p });
+        try w.print("PIN: {s}\n  telecons pair client --ticket {s} --pin {s}\n\n", .{ &pair.pin.display(&p), addr_ticket, &p });
     }
     try w.flush();
     if (c.ticket_file.len > 0) {
@@ -468,7 +468,7 @@ fn loadTicketText(c: Ctx, buf: *std.ArrayList(u8)) ![]const u8 {
     if (c.p.ticket.len > 0) return c.p.ticket;
     if (c.ticket_file.len == 0) return error.Usage;
     const t = Io.Dir.cwd().readFileAlloc(c.io, c.ticket_file, c.gpa, .limited(16384)) catch |e| {
-        std.debug.print("moonsec: cannot read {s}: {t}\n", .{ c.ticket_file, e });
+        std.debug.print("telecons: cannot read {s}: {t}\n", .{ c.ticket_file, e });
         return e;
     };
     buf.* = .fromOwnedSlice(t);
@@ -480,22 +480,22 @@ pub fn cmdPairClient(c: Ctx, w: *Io.Writer) !bool {
     defer st.close();
     const ident = try st.identity();
     var nb: [256]u8 = undefined;
-    const name = deviceName(c, &nb, "moonsec client");
+    const name = deviceName(c, &nb, "telecons client");
     var tb: std.ArrayList(u8) = .empty;
     defer tb.deinit(c.gpa);
     const text = try loadTicketText(c, &tb);
     var scratch: [pair.ticket.max_binary]u8 = undefined;
     const t = pair.Ticket.decode(text, &scratch) catch |e| {
-        std.debug.print("moonsec: not a moonsec pairing ticket ({t})\n", .{e});
+        std.debug.print("telecons: not a telecons pairing ticket ({t})\n", .{e});
         return false;
     };
     if (t.expired(unixNow(c.io))) {
-        std.debug.print("moonsec: this ticket has expired; start pairing on the host again\n", .{});
+        std.debug.print("telecons: this ticket has expired; start pairing on the host again\n", .{});
         return false;
     }
     const cred: ex.Credential = if (t.secret) |s| .{ .ticket_secret = s } else blk: {
         const pin = pair.pin.parse(c.p.pin) orelse {
-            std.debug.print("moonsec: this ticket has no secret; give the host's PIN with --pin\n", .{});
+            std.debug.print("telecons: this ticket has no secret; give the host's PIN with --pin\n", .{});
             return false;
         };
         break :blk .{ .pin = pin };
@@ -512,7 +512,7 @@ pub fn cmdPairClient(c: Ctx, w: *Io.Writer) !bool {
     defer conn.deinit(0);
     const rid = try remoteId(conn);
     if (!std.mem.eql(u8, &rid, &t.host_id)) {
-        std.debug.print("moonsec: the host at that address is not the one in the ticket\n", .{});
+        std.debug.print("telecons: the host at that address is not the one in the ticket\n", .{});
         return false;
     }
     var s: IrohStream = .{ .s = try conn.openBi(10_000) };
@@ -577,7 +577,7 @@ pub const LinkGate = struct {
     list: *const pair.Allowlist,
     role: enum { host, client },
     /// Host: the state directory, so each admission reads the allowlist afresh and
-    /// `moonsec unpair` and `moonsec allow` apply from a device's next connection. If it
+    /// `telecons unpair` and `telecons allow` apply from a device's next connection. If it
     /// cannot be read, `list` (loaded at start) decides.
     state: ?*pairing.State = null,
 
@@ -607,13 +607,13 @@ pub const LinkGate = struct {
 pub fn requestSession(conn: iroh.Conn, hosts: *const pair.Allowlist) !bool {
     const rid = try remoteId(conn);
     if (!hosts.contains(&rid)) {
-        std.debug.print("moonsec: host {s} is not paired with this device; run `moonsec pair client`\n", .{&pair.id.short(&rid)});
+        std.debug.print("telecons: host {s} is not paired with this device; run `telecons pair client`\n", .{&pair.id.short(&rid)});
         return false;
     }
     var s: IrohStream = .{ .s = try conn.openBi(5_000) };
     defer s.close();
     if (try pairing.requestAdmission(s.stream())) |why| {
-        std.debug.print("moonsec: host refused the session: {s}\n", .{pairing.reasonText(why)});
+        std.debug.print("telecons: host refused the session: {s}\n", .{pairing.reasonText(why)});
         return false;
     }
     return true;
@@ -654,7 +654,7 @@ const Stallers = struct {
     streams: [3]?iroh.Stream = @splat(null),
     n: usize = 0,
 
-    /// `ticket_file` holds a moonsec address ticket or a bare iroh ticket.
+    /// `ticket_file` holds a telecons address ticket or a bare iroh ticket.
     fn start(st: *Stallers, c: Ctx, ticket_file: []const u8) !void {
         var buf: [8192]u8 = undefined;
         const text = std.mem.trim(u8, try Io.Dir.cwd().readFile(c.io, ticket_file, &buf), " \r\n");
@@ -683,13 +683,13 @@ const Stallers = struct {
     }
 };
 
-/// `moonsec run pair`: pairs two clients with a host (QR ticket; wrong then right PIN),
+/// `telecons run pair`: pairs two clients with a host (QR ticket; wrong then right PIN),
 /// then runs a session from a paired client after the host has refused an unpaired one.
 pub fn runPairE2E(c: Ctx, self_exe: []const u8) !bool {
     std.debug.print("== pairing and admission over iroh, loopback, relays off ==\n", .{});
     mono_io = c.io;
     var bb: [128]u8 = undefined;
-    const base = try std.fmt.bufPrint(&bb, ".moonsec-pair-{d}", .{Io.Clock.awake.now(c.io).toNanoseconds()});
+    const base = try std.fmt.bufPrint(&bb, ".telecons-pair-{d}", .{Io.Clock.awake.now(c.io).toNanoseconds()});
     try Io.Dir.cwd().createDirPath(c.io, base);
     defer Io.Dir.cwd().deleteTree(c.io, base) catch {};
     var pbuf: [8][256]u8 = undefined;

@@ -1,4 +1,4 @@
-// moonsec macOS client: CoreAudio output (macc.h).
+// telecons macOS client: CoreAudio output (macc.h).
 //
 // An AUHAL default-output unit takes 32-bit float interleaved at the session's rate
 // and channel count (the unit converts to the device's format). The render callback

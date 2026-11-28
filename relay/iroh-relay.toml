@@ -1,4 +1,4 @@
-# iroh-relay 1.4.1 config for a public moonsec relay (the systemd unit and container read it
+# iroh-relay 1.4.1 config for a public telecons relay (the systemd unit and container read it
 # from /etc/iroh-relay/iroh-relay.toml). Replace relay.example.com and the contact address.
 # Clients use it as relay URL https://relay.example.com (see relay/README.md).
 #
@@ -39,7 +39,7 @@ bytes_per_second = 6250000 # 50 Mbit/s
 max_burst_bytes = 1048576
 
 # Who may use the relay. "everyone" is iroh's default; the shim does not send relay auth
-# tokens yet, so `access.shared_token` would lock moonsec clients out. An allowlist of endpoint
+# tokens yet, so `access.shared_token` would lock telecons clients out. An allowlist of endpoint
 # ids works for a private relay:
 # access.allowlist = ["<host endpoint id>", "<client endpoint id>"]
 access = "everyone"

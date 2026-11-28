@@ -1,4 +1,4 @@
-// moonsec macOS client: Metal present (macc.h).
+// telecons macOS client: Metal present (macc.h).
 //
 // Decoded frames are IOSurface-backed NV12 CVPixelBuffers. CVMetalTextureCache wraps
 // their two planes as R8 and RG8 textures without a copy; a fragment shader converts
@@ -144,7 +144,7 @@ macc_status macc_presenter_create(macc_window *win, uint32_t w, uint32_t h, uint
         NSError *err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:shader_source options:nil error:&err];
         if (!lib) {
-            NSLog(@"moonsec: Metal shader compile failed: %@", err);
+            NSLog(@"telecons: Metal shader compile failed: %@", err);
             return MACC_E_METAL;
         }
         id<MTLFunction> vs = [lib newFunctionWithName:@"vs"];
@@ -166,7 +166,7 @@ macc_status macc_presenter_create(macc_window *win, uint32_t w, uint32_t h, uint
         ca.destinationRGBBlendFactor = ca.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         p->tiles_ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
         if (!p->nv12_ps || !p->overlay_ps || !p->tiles_ps) {
-            NSLog(@"moonsec: Metal pipeline failed: %@", err);
+            NSLog(@"telecons: Metal pipeline failed: %@", err);
             return MACC_E_METAL;
         }
         MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];

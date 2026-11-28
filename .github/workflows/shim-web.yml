@@ -2,7 +2,7 @@ name: shim-web
 
 # The browser iroh transport (shim-web/): build the wasm crate, its bindings and the pairing
 # module, then run headless browsers through a local iroh-relay (relay/lab.toml) against
-# native moonsec: datagram and stream echo, datagram throughput both ways, pairing (QR and
+# native telecons: datagram and stream echo, datagram throughput both ways, pairing (QR and
 # PIN) and session admission (shim-web/test/run.mjs), in Chromium, Firefox and WebKit.
 
 # Automatic triggers are off, like every workflow here; run it from the Actions tab.
@@ -56,8 +56,8 @@ jobs:
 
       - name: Build shim-web (wasm, bindings, pairing module)
         run: shim-web/build.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the native peers (shim-echo, moonsec)
-        run: zig build install install-moonsec -Doptimize=ReleaseSafe
+      - name: Build the native peers (shim-echo, telecons)
+        run: zig build install install-telecons -Doptimize=ReleaseSafe
       - name: Playwright and browsers
         working-directory: shim-web/test
         run: |

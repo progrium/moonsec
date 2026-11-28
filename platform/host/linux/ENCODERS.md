@@ -87,7 +87,7 @@ libx264). The tests also use the Linux client's decoder, so its packages too (se
 
 ```sh
 zig build test-linux-enc                    # the tests below
-zig build linux-enc-check -- --help         # the hardware check (moonsec-enc-check)
+zig build linux-enc-check -- --help         # the hardware check (telecons-enc-check)
 ```
 
 `test-linux-enc` runs anywhere with libavcodec:
@@ -103,7 +103,7 @@ zig build linux-enc-check -- --help         # the hardware check (moonsec-enc-ch
 - NVENC: without an NVIDIA driver `create` says not found and `auto` moves on; with one,
   the test runs the hardware check on it.
 
-`moonsec-enc-check` drives an encoder through losses the way the session does: desktop-like
+`telecons-enc-check` drives an encoder through losses the way the session does: desktop-like
 content (a page of noisy text, a sliding window, the test pattern), a burst lost every 47
 frames, the client frozen until the refresh one RTT later, acks one RTT after decode. The
 client decodes with libavcodec and reads every picture's stamp. It passes when no IDR

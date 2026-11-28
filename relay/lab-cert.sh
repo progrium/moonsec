@@ -7,11 +7,11 @@
 #
 # Writes DIR/ca.crt, DIR/default.crt and DIR/default.key, the file names iroh-relay reads
 # from its working directory with `cert_mode = "Manual"` (relay/lab.toml). The default SANs
-# cover the netns tests (10.91.3.1), loopback and relay.moonsec.test. Needs openssl.
+# cover the netns tests (10.91.3.1), loopback and relay.telecons.test. Needs openssl.
 set -eu
 dir=${1:?usage: lab-cert.sh DIR [SAN ...]}
 shift
-sans=${*:-IP:10.91.3.1 IP:127.0.0.1 DNS:localhost DNS:relay.moonsec.test}
+sans=${*:-IP:10.91.3.1 IP:127.0.0.1 DNS:localhost DNS:relay.telecons.test}
 san=$(printf '%s\n' $sans | paste -sd, -)
 
 mkdir -p "$dir"
@@ -20,10 +20,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-  -subj "/CN=moonsec relay lab CA" -keyout "$tmp/ca.key" -out ca.crt \
+  -subj "/CN=telecons relay lab CA" -keyout "$tmp/ca.key" -out ca.crt \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-  -subj "/CN=moonsec relay lab" -keyout default.key -out "$tmp/relay.csr" 2>/dev/null
+  -subj "/CN=telecons relay lab" -keyout default.key -out "$tmp/relay.csr" 2>/dev/null
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$san" > "$tmp/ext"
 openssl x509 -req -in "$tmp/relay.csr" -CA ca.crt -CAkey "$tmp/ca.key" -CAserial "$tmp/ca.srl" -CAcreateserial \
   -days 30 -extfile "$tmp/ext" -out default.crt 2>/dev/null

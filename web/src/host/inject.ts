@@ -229,7 +229,7 @@ export class Injector {
 
   /** The virtual pad slot for a member's pad `index`, allocated on first use (null when all are taken). */
   private padSlot(from: number, index: number, alloc: boolean): number | null {
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     const key = `${from}:${index}`;
     const have = this.padSlots.get(key);
     if (have !== undefined || !alloc) return have ?? null;
@@ -244,7 +244,7 @@ export class Injector {
   }
 
   private pad(a: Extract<Action, { kind: "pad" }>) {
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     if (!hooks) return;
     const slot = this.padSlot(a.from, a.index, a.connected);
     if (slot === null) return;
@@ -261,7 +261,7 @@ export class Injector {
       return { pressed: value > 0.5 || (i >= 6 && i <= 7 && value > 0.12), touched: value > 0, value };
     });
     const pad: VirtualPad = {
-      id: "moonsec remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
+      id: "telecons remote pad (STANDARD GAMEPAD Vendor: 045e Product: 028e)",
       index: slot,
       connected: true,
       mapping: "standard",
@@ -287,7 +287,7 @@ export class Injector {
     const bits = this.memberButtons.get(from) ?? 0;
     for (const c of [1, 2, 3, 4, 5]) if (bits & buttonsBit[domButton[c]]) this.button(c, false, from);
     this.memberButtons.delete(from);
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     for (const [key, slot] of [...this.padSlots]) {
       if (!key.startsWith(`${from}:`)) continue;
       this.padSlots.delete(key);
@@ -304,7 +304,7 @@ export class Injector {
     for (const c of [1, 2, 3, 4, 5]) if (this.buttons & buttonsBit[domButton[c]]) this.button(c, false, 0);
     this.memberButtons.clear();
     this.padSlots.clear();
-    const hooks = window.__moonsecHost;
+    const hooks = window.__teleconsHost;
     if (hooks) for (let i = 0; i < hooks.pads.length; i++) if (hooks.pads[i]) hooks.setPad(i, null);
   }
 }

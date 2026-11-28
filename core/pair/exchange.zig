@@ -40,7 +40,7 @@ pub const admit_version: u8 = 0;
 pub const max_name = allowlist.max_name;
 /// Largest framed message (accept with a full name), plus the 2-byte length.
 pub const max_message = 1 + 32 + 1 + max_name;
-const label = "moonsec-pair-v0";
+const label = "telecons-pair-v0";
 const Sha512 = std.crypto.hash.sha2.Sha512;
 const Ristretto255 = std.crypto.ecc.Ristretto255;
 /// Bytes of randomness each side supplies for its CPace scalar.
@@ -136,8 +136,8 @@ const Transcript = struct {
 /// MAC key from `g^(ya*yb)` and both shares. Without the PIN, a share gives nothing to test
 /// guesses against.
 const cpace = struct {
-    const dsi = "moonsec-pair-v1-cpace";
-    const dsi_isk = "moonsec-pair-v1-cpace-isk";
+    const dsi = "telecons-pair-v1-cpace";
+    const dsi_isk = "telecons-pair-v1-cpace-isk";
 
     fn lv(h: *Sha512, b: []const u8) void {
         h.update(&.{@intCast(b.len)});

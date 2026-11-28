@@ -2,7 +2,7 @@
 
 The Linux host: [host.zig](host.zig) implements the platform interface's `Capture` and
 `AudioSource`, [input.zig](input.zig) its `InputInjector`, and [backend.zig](backend.zig)
-puts a `HostBackend` together for `moonsec ... host --host linux` (in `moonsec-linux`
+puts a `HostBackend` together for `telecons ... host --host linux` (in `telecons-linux`
 builds). Like the Linux client, the OS APIs are called from small C files behind a narrow
 header ([mlh.h](mlh.h)) that translate-c reads; Zig never sees the system headers. The
 video encoders (VAAPI with long-term references, a libx264 fallback) are described in
@@ -10,8 +10,8 @@ video encoders (VAAPI with long-term references, a libx264 fallback) are describ
 
 `backend.zig` offers two captures: `.portal` (the ScreenCast capture below, with PipeWire
 audio and a real encoder: VAAPI, then NVENC, then libx264) and `.synthetic` (the test
-pattern, with the synthetic encoder and tone). The C ABI's `MOONSEC_BACKEND_SYSTEM` opens
-`.portal` (app/system.zig); `--host linux` in the `moonsec` tool still uses `.synthetic`
+pattern, with the synthetic encoder and tone). The C ABI's `TELECONS_BACKEND_SYSTEM` opens
+`.portal` (app/system.zig); `--host linux` in the `telecons` tool still uses `.synthetic`
 with the uinput injector. The capture is wrapped so its `start` tells the injector the
 captured output's size, so absolute positions land on the captured pixels.
 
@@ -71,7 +71,7 @@ captured output's size, so absolute positions land on the captured pixels.
 ### Unattended hosts: restore tokens
 
 With `Options.token_path` set (use `tokenPath(state_dir)`: `screencast.token` next to
-`identity.key` in `~/.config/moonsec`), `start` reads the token, passes it to
+`identity.key` in `~/.config/telecons`), `start` reads the token, passes it to
 `SelectSources` with persist mode 2 ("until revoked"), and stores the token the portal
 returns (mode 0600, written to a temporary file and renamed). The user approves once; a
 restarted host captures without a dialog until they revoke it in their desktop's
@@ -116,10 +116,10 @@ client in [../../linux/uinput.zig](../../linux/uinput.zig).
 
 | Device | Reports | Notes |
 | --- | --- | --- |
-| `moonsec keyboard` | every `KEY_*` the HID usage table maps to | HID usages from the client, so the host's keyboard layout applies (as on Windows, where keys go by scan code) |
-| `moonsec mouse` | buttons 1-5 (`BTN_LEFT/RIGHT/MIDDLE/SIDE/EXTRA`), `REL_X/Y`, `REL_WHEEL_HI_RES`/`REL_HWHEEL_HI_RES` | 120 per notch; `REL_WHEEL`/`REL_HWHEEL` notches are accumulated from the high-resolution value, as the kernel's HID driver does, for programs that read only those |
-| `moonsec absolute pointer` | `ABS_X/Y` over the captured output's pixels, `INPUT_PROP_DIRECT`, three buttons | Created at the first absolute position and again when the output size changes. The buttons make udev tag it an absolute mouse, as with a VM's USB tablet; clicks still go through the mouse |
-| `moonsec pad N (Xbox 360 layout)` | xpad's layout: `BTN_SOUTH/EAST`, `BTN_X/Y` (= `BTN_NORTH/WEST`), `BTN_TL/TR`, `BTN_SELECT/START/MODE`, `BTN_THUMBL/R`; sticks `ABS_X/Y/RX/RY` (-32768..32767, Y down positive), triggers `ABS_Z/RZ` (0..1023), d-pad `ABS_HAT0X/Y` | One per connected client pad, created on connect and removed on disconnect. USB ids 045e:028e, so SDL and Steam use their Xbox 360 mapping |
+| `telecons keyboard` | every `KEY_*` the HID usage table maps to | HID usages from the client, so the host's keyboard layout applies (as on Windows, where keys go by scan code) |
+| `telecons mouse` | buttons 1-5 (`BTN_LEFT/RIGHT/MIDDLE/SIDE/EXTRA`), `REL_X/Y`, `REL_WHEEL_HI_RES`/`REL_HWHEEL_HI_RES` | 120 per notch; `REL_WHEEL`/`REL_HWHEEL` notches are accumulated from the high-resolution value, as the kernel's HID driver does, for programs that read only those |
+| `telecons absolute pointer` | `ABS_X/Y` over the captured output's pixels, `INPUT_PROP_DIRECT`, three buttons | Created at the first absolute position and again when the output size changes. The buttons make udev tag it an absolute mouse, as with a VM's USB tablet; clicks still go through the mouse |
+| `telecons pad N (Xbox 360 layout)` | xpad's layout: `BTN_SOUTH/EAST`, `BTN_X/Y` (= `BTN_NORTH/WEST`), `BTN_TL/TR`, `BTN_SELECT/START/MODE`, `BTN_THUMBL/R`; sticks `ABS_X/Y/RX/RY` (-32768..32767, Y down positive), triggers `ABS_Z/RZ` (0..1023), d-pad `ABS_HAT0X/Y` | One per connected client pad, created on connect and removed on disconnect. USB ids 045e:028e, so SDL and Steam use their Xbox 360 mapping |
 
 Every action is one report (its events, then `SYN_REPORT`) in one `write`. When a device
 is destroyed the kernel releases whatever it still held, so ending a session never leaves
@@ -138,30 +138,30 @@ on the uinput fd.
 
 **Multiple outputs:** compositors map an absolute device across the whole layout unless
 told otherwise. With more than one output, map it to the captured one (sway:
-`input 28019:259:moonsec_absolute_pointer map_to_output <name>`). Multi-display capture
+`input 28019:259:telecons_absolute_pointer map_to_output <name>`). Multi-display capture
 (#37) will need the injector to follow the streamed display.
 
 ## Permissions
 
 Creating devices needs write access to `/dev/uinput`, which is root-only by default.
-[60-moonsec-uinput.rules](60-moonsec-uinput.rules) gives it to a `moonsec` group, and
-[moonsec-uinput.conf](moonsec-uinput.conf) loads the module at boot. The Linux packages
+[60-telecons-uinput.rules](60-telecons-uinput.rules) gives it to a `telecons` group, and
+[telecons-uinput.conf](telecons-uinput.conf) loads the module at boot. The Linux packages
 (7G) install both and create the group. By hand:
 
 ```sh
-sudo groupadd --system moonsec
-sudo usermod -aG moonsec "$USER"            # then log in again
-sudo install -m 644 platform/host/linux/60-moonsec-uinput.rules /etc/udev/rules.d/
-sudo install -m 644 platform/host/linux/moonsec-uinput.conf /etc/modules-load.d/
+sudo groupadd --system telecons
+sudo usermod -aG telecons "$USER"            # then log in again
+sudo install -m 644 platform/host/linux/60-telecons-uinput.rules /etc/udev/rules.d/
+sudo install -m 644 platform/host/linux/telecons-uinput.conf /etc/modules-load.d/
 sudo modprobe uinput
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=misc
-ls -l /dev/uinput                           # crw-rw---- root moonsec
+ls -l /dev/uinput                           # crw-rw---- root telecons
 ```
 
 The host logs which of the two is wrong: `/dev/uinput is missing` (load the module) or
 `no write access to /dev/uinput` (the rule and group).
 
-Being in the `moonsec` group lets a user type into any session on the machine, the same
+Being in the `telecons` group lets a user type into any session on the machine, the same
 power the `input` group gives for reading. Grant it only to the account the host runs as.
 
 ## Build and test
@@ -174,7 +174,7 @@ dbus-daemon xdg-desktop-portal`.
 ```sh
 zig build test-linux-host                                   # skips what this machine lacks
 platform/host/linux/headless.sh zig build test-linux-host   # in a headless desktop
-MOONSEC_REQUIRE=portal,pipewire platform/host/linux/headless.sh zig build test-linux-host
+TELECONS_REQUIRE=portal,pipewire platform/host/linux/headless.sh zig build test-linux-host
 ```
 
 [headless.sh](headless.sh) runs Weston with its PipeWire backend (the output is a
@@ -209,13 +209,13 @@ What the tests check ([test.zig](test.zig)):
 ```sh
 zig build test                     # the injector's translation, devices replaced by pipes
 zig build test-linux-host          # real uinput devices read back from evdev; skips without /dev/uinput
-zig build moonsec-linux            # moonsec-sim with --host linux and --client linux
-zig build moonsec-linux -Dlinux-iroh=true   # also `peer iroh` / `run iroh` (builds the shim)
-zig-out/bin/moonsec-linux run sim --host linux --verify-input       # needs /dev/uinput
-platform/client/linux/headless.sh zig-out/bin/moonsec-linux run sim --host linux --client linux
+zig build telecons-linux            # telecons-sim with --host linux and --client linux
+zig build telecons-linux -Dlinux-iroh=true   # also `peer iroh` / `run iroh` (builds the shim)
+zig-out/bin/telecons-linux run sim --host linux --verify-input       # needs /dev/uinput
+platform/client/linux/headless.sh zig-out/bin/telecons-linux run sim --host linux --client linux
 ```
 
-`MOONSEC_REQUIRE=uinput` turns the `test-linux-host` skips into failures (CI sets it).
+`TELECONS_REQUIRE=uinput` turns the `test-linux-host` skips into failures (CI sets it).
 `--verify-input` reads the injected keys back from the keyboard's event node, as the
 compositor reads them, and checks them against the synthetic client's key script.
 
@@ -236,7 +236,7 @@ real desktop's portal dialog.
 On a GNOME or KDE desktop with a GPU (Wayland session), run this twice:
 
 ```sh
-MOONSEC_HW=1 MOONSEC_HW_DMABUF=1 zig build test-linux-host
+TELECONS_HW=1 TELECONS_HW_DMABUF=1 zig build test-linux-host
 ```
 
 The first run shows the portal's dialog (pick a monitor; the pattern window goes
@@ -250,7 +250,7 @@ On a Linux machine with `/dev/uinput` (the VM is fine; a desktop session is not 
 after the permissions above, from a checkout:
 
 ```sh
-MOONSEC_REQUIRE=uinput zig build test-linux-host --summary all && zig build moonsec-linux && zig-out/bin/moonsec-linux run sim --host linux --verify-input --seconds 10
+TELECONS_REQUIRE=uinput zig build test-linux-host --summary all && zig build telecons-linux && zig-out/bin/telecons-linux run sim --host linux --verify-input --seconds 10
 ```
 
 It passes when every injected device reads back as expected and the synthetic client's
@@ -259,7 +259,7 @@ desktop session you are using: it types into the focused window.
 
 The full check, a Linux GPU machine streaming its desktop to the Mac and Windows clients
 while playing with a gamepad, needs the capture and encoders wired into `--host linux`, and `--client` options
-for the Mac and Windows backends in `moonsec`; it follows them.
+for the Mac and Windows backends in `telecons`; it follows them.
 
 ## Files
 
@@ -267,7 +267,7 @@ for the Mac and Windows backends in `moonsec`; it follows them.
 - `mlh_portal.c`, `mlh_capture.c`, `mlh_audio.c`, `mlh_common.c`: see above.
 - `host.zig`: `Capture`, `AudioSource`, `tokenPath`, the clock.
 - `input.zig`: the uinput injector. `backend.zig`: the `HostBackend` for `--host linux`.
-- `60-moonsec-uinput.rules`, `moonsec-uinput.conf`: `/dev/uinput` for the `moonsec`
+- `60-telecons-uinput.rules`, `telecons-uinput.conf`: `/dev/uinput` for the `telecons`
   group, and the module loaded at boot (installed by the Linux packages).
 - `testwin/`: test-only helpers: a wl_shm window, the test portal backend and a
   controllable PipeWire source.

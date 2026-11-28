@@ -4,7 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const iroh = @import("iroh");
 
-const alpn = "moonsec/test/0";
+const alpn = "telecons/test/0";
 const dgram_len = 1100;
 
 // ---------------------------------------------------------------------------------------------

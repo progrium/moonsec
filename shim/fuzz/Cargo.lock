@@ -1612,7 +1612,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moonsec-iroh-shim"
+name = "telecons-iroh-shim"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1624,12 +1624,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "moonsec-iroh-shim-fuzz"
+name = "telecons-iroh-shim-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
  "libfuzzer-sys",
- "moonsec-iroh-shim",
+ "telecons-iroh-shim",
 ]
 
 [[package]]

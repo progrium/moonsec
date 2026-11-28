@@ -1,4 +1,4 @@
-//! The OS backends behind MOONSEC_BACKEND_SYSTEM (app/abi.zig): one opener per OS for the
+//! The OS backends behind TELECONS_BACKEND_SYSTEM (app/abi.zig): one opener per OS for the
 //! host (screen capture, encoder, audio, input injection) and the client (decoder,
 //! window and presenter, audio, input). Built in with `-Dabi-system` (abi/build.zig),
 //! which adds the backend modules as "system_host" and "system_client".
@@ -12,7 +12,7 @@
 //!   macOS    host: ScreenCaptureKit, VideoToolbox, CGEvent (platform/host/macos); client:
 //!            VideoToolbox, a Metal window, CoreAudio, GameController
 //!            (platform/client/macos). The window is created on the main thread, which
-//!            must run its run loop, or call `pumpMain` (moonsec_*_poll_event does).
+//!            must run its run loop, or call `pumpMain` (telecons_*_poll_event does).
 const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("app_options");
@@ -34,7 +34,7 @@ pub const HostConfig = struct {
 pub const ClientConfig = struct {
     width: u32 = 1280,
     height: u32 = 720,
-    title: [:0]const u8 = "moonsec",
+    title: [:0]const u8 = "telecons",
     audio: bool = true,
     /// Read the OS's keyboard, mouse and gamepads.
     input: bool = true,

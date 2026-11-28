@@ -1,7 +1,7 @@
 //! macOS host backend tests (zig build test-mac). The encoder tests run anywhere
 //! VideoToolbox does, including the macos-15 CI runner (a VM: they take whatever encoder
 //! VideoToolbox gives it and say which). Capture and audio need Screen Recording and
-//! injection needs Accessibility; without them those tests skip. Set MOONSEC_REQUIRE to a
+//! injection needs Accessibility; without them those tests skip. Set TELECONS_REQUIRE to a
 //! comma list (capture, audio, input, hardware, ltr) to turn those skips into failures.
 const std = @import("std");
 const api = @import("platform");
@@ -12,7 +12,7 @@ const c = host.c;
 const testing = std.testing;
 
 fn required(feature: []const u8) bool {
-    const v = std.c.getenv("MOONSEC_REQUIRE") orelse return false;
+    const v = std.c.getenv("TELECONS_REQUIRE") orelse return false;
     var it = std.mem.tokenizeScalar(u8, std.mem.span(v), ',');
     while (it.next()) |f| if (std.mem.eql(u8, std.mem.trim(u8, f, " "), feature)) return true;
     return false;

@@ -5,13 +5,13 @@
 # display (Ubuntu 24.04: weston pipewire wireplumber dbus-daemon libgl1-mesa-dri).
 #
 #   platform/client/linux/headless.sh zig build test-linux
-#   platform/client/linux/headless.sh zig-out/bin/moonsec-linux run sim --client linux
+#   platform/client/linux/headless.sh zig-out/bin/telecons-linux run sim --client linux
 set -euo pipefail
 
 work=$(mktemp -d)
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
-export WAYLAND_DISPLAY=moonsec-headless
+export WAYLAND_DISPLAY=telecons-headless
 pids=()
 cleanup() {
     for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
@@ -43,9 +43,9 @@ wireplumber >"$work/wireplumber.log" 2>&1 &
 pids+=($!)
 sleep 1
 # A sink for the client's stream to link to; the graph's dummy driver clocks it.
-pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=moonsec-null media.class=Audio/Sink object.linger=true audio.position=[FL FR] }' >/dev/null
-for _ in $(seq 1 50); do pw-cli ls Node 2>/dev/null | grep -q moonsec-null && break; sleep 0.1; done
-pw-cli ls Node 2>/dev/null | grep -q moonsec-null || { echo "headless.sh: no PipeWire null sink" >&2; cat "$work/pipewire.log" "$work/wireplumber.log" >&2; exit 1; }
+pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=telecons-null media.class=Audio/Sink object.linger=true audio.position=[FL FR] }' >/dev/null
+for _ in $(seq 1 50); do pw-cli ls Node 2>/dev/null | grep -q telecons-null && break; sleep 0.1; done
+pw-cli ls Node 2>/dev/null | grep -q telecons-null || { echo "headless.sh: no PipeWire null sink" >&2; cat "$work/pipewire.log" "$work/wireplumber.log" >&2; exit 1; }
 echo "headless.sh: Wayland $WAYLAND_DISPLAY, PipeWire with a null sink" >&2
 
 set +e

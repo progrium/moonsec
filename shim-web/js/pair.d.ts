@@ -1,6 +1,6 @@
 import type { Connection, Endpoint, BiStream } from "../pkg/iroh_web.js";
 
-export declare const ALPN: "moonsec/0";
+export declare const ALPN: "telecons/0";
 export declare const CLOSE_NOT_PAIRED: number;
 export declare const REASONS: Record<number, string>;
 export declare class PairError extends Error {

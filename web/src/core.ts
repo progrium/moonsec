@@ -183,7 +183,7 @@ export function wasiImports(getMemory: () => WebAssembly.Memory, module: WebAsse
     }
     const parts = line.split('\n');
     line = parts.pop() ?? '';
-    for (const p of parts) (fd === 2 ? console.error : console.log)('[moonsec core]', p);
+    for (const p of parts) (fd === 2 ? console.error : console.log)('[telecons core]', p);
     dv.setUint32(nwritten, total, true);
     return 0;
   };
@@ -196,7 +196,7 @@ export function wasiImports(getMemory: () => WebAssembly.Memory, module: WebAsse
     return 0;
   };
   imports.proc_exit = (code: number) => {
-    throw new Error(`moonsec core exited with ${code}`);
+    throw new Error(`telecons core exited with ${code}`);
   };
   return imports;
 }
@@ -237,10 +237,10 @@ export class CoreSession {
     const x = instance.exports as unknown as Exports;
     memory = x.memory;
     x._initialize();
-    if (x.ms_abi_version() !== ABI_VERSION) throw new Error(`moonsec core ABI ${x.ms_abi_version()}, want ${ABI_VERSION}`);
+    if (x.ms_abi_version() !== ABI_VERSION) throw new Error(`telecons core ABI ${x.ms_abi_version()}, want ${ABI_VERSION}`);
     const nonce = opts.nonce ?? ((Math.random() * 0xffffffff) >>> 0 || 1);
     const w = x.ms_client_new(0, opts.codecs, nonce, opts.maxWidth ?? 0, opts.maxHeight ?? 0, opts.channels ?? 2, opts.tiles ? 1 : 0);
-    if (w === 0) throw new Error('moonsec core: could not create the session');
+    if (w === 0) throw new Error('telecons core: could not create the session');
     return new CoreSession(x, w);
   }
 

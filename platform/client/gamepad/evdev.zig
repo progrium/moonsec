@@ -259,14 +259,14 @@ pub const Options = struct {
     /// Only take devices whose name contains this (tests use it to see only
     /// their virtual pad).
     name_filter: ?[]const u8 = null,
-    /// Skip the Linux host's virtual pads (uinput, named "moonsec pad N ...", see
+    /// Skip the Linux host's virtual pads (uinput, named "telecons pad N ...", see
     /// platform/host/linux/input.zig). With host and client on one machine, reading them
     /// would send the host's own output back to it as a second controller.
     skip_host_pads: bool = true,
 };
 
 /// Name prefix of the Linux host's uinput gamepads (platform/host/linux/input.zig).
-pub const host_pad_prefix = "moonsec pad";
+pub const host_pad_prefix = "telecons pad";
 
 /// Whether a device named `name` is one of the Linux host's virtual pads.
 pub fn isHostPad(name: []const u8) bool {
@@ -628,9 +628,9 @@ test "evdev: trigger axes fall back to BRAKE/GAS" {
 }
 
 test "evdev: the Linux host's virtual pads are recognised by name" {
-    try testing.expect(isHostPad("moonsec pad 1 (Xbox 360 layout)"));
-    try testing.expect(isHostPad("moonsec pad 4 (Xbox 360 layout)"));
-    try testing.expect(!isHostPad("moonsec test pad 123-45e"));
+    try testing.expect(isHostPad("telecons pad 1 (Xbox 360 layout)"));
+    try testing.expect(isHostPad("telecons pad 4 (Xbox 360 layout)"));
+    try testing.expect(!isHostPad("telecons test pad 123-45e"));
     try testing.expect(!isHostPad("Microsoft X-Box 360 pad"));
     try testing.expect(!isHostPad(""));
 }

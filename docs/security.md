@@ -1,4 +1,4 @@
-# moonsec threat model
+# telecons threat model
 
 Status: draft, Nov 2026 (Phase 7, workstream 7E). Scope: what is on `main` at the time of
 writing: pairing and admission ([spec/pairing-v0.md](../spec/pairing-v0.md)), the iroh shim
@@ -7,7 +7,7 @@ protocols (wire, control, input, audio, multi-user specs in [spec/](../spec)) an
 and client apps. The review findings against this model are in
 [security-review.md](security-review.md).
 
-moonsec streams a host's screen and audio to a client and injects the client's keyboard,
+telecons streams a host's screen and audio to a client and injects the client's keyboard,
 mouse and gamepad input on the host. Whoever is admitted to a session can, by design, do
 anything the host's logged-in user can do with a keyboard and mouse. So the question this
 document answers is mostly: **who can get admitted, and what can anyone who is not admitted

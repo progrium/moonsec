@@ -1,22 +1,22 @@
-//! `moonsec`: the Phase 2 host and client apps with the synthetic backend, and the gate
+//! `telecons`: the Phase 2 host and client apps with the synthetic backend, and the gate
 //! tooling around them.
 //!
-//!   moonsec sim [--profile lan|wan|clean] [--seconds N] [--seed N] [options]
+//!   telecons sim [--profile lan|wan|clean] [--seconds N] [--seed N] [options]
 //!       Host and client in one process over the simulated network, in virtual time.
-//!   moonsec soak [--seconds 3600] [--profile lan] [--seed N] [options]
+//!   telecons soak [--seconds 3600] [--profile lan] [--seed N] [options]
 //!       The one-hour soak: `sim` for an hour of simulated time, with progress lines.
 //!       Fails on any freeze (no new picture for 200 ms), lost input or bad frame.
-//!   moonsec run [sim|iroh|all] [--seconds N] [--seed N] [options]
+//!   telecons run [sim|iroh|all] [--seconds N] [--seed N] [options]
 //!       Two processes, host and client, over the sim hub and/or iroh on loopback,
 //!       on the wall clock with the pipeline threads (as the Phase 1 gate runs).
-//!   moonsec peer sim host|client --hub PORT [options]
-//!   moonsec peer iroh host|client --ticket-file PATH [--relay] [options]
+//!   telecons peer sim host|client --hub PORT [options]
+//!   telecons peer iroh host|client --ticket-file PATH [--relay] [options]
 //!       One endpoint, as `run` starts it. With --relay the iroh endpoint uses n0's
 //!       relays and binds on all interfaces, so the host and client can be on two machines.
-//!   moonsec pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
+//!   telecons pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
 //!       Write the measurement test pattern as a PPM.
 //!
-//!   moonsec id | pair host|client | paired | unpair | run pair
+//!   telecons id | pair host|client | paired | unpair | run pair
 //!       Device identity and pairing; see app/pair_cmd.zig. `peer iroh` uses the device key
 //!       (--state-dir, else the default state directory): the host admits only paired
 //!       clients and the client connects only to paired hosts, on every connection including
@@ -53,10 +53,10 @@ const iroh = if (options.iroh) @import("iroh") else struct {};
 const iroh_pipe = if (options.iroh) @import("iroh_pipe") else struct {};
 const pair_cmd = @import("pair_cmd.zig");
 const clipboard = @import("clipboard");
-/// The Linux client backend (platform/client/linux), in `moonsec-linux` builds.
+/// The Linux client backend (platform/client/linux), in `telecons-linux` builds.
 const client_linux = if (options.linux_client) @import("client_linux") else struct {};
 const UinputDevice = if (options.linux_client) client_linux.uinput.Device else void;
-/// The Linux host backend (platform/host/linux), in `moonsec-linux` builds.
+/// The Linux host backend (platform/host/linux), in `telecons-linux` builds.
 const host_linux = if (options.linux_host) @import("host_linux") else struct {};
 const linux_uinput = if (options.linux_host) host_linux.uinput else struct {};
 
@@ -155,21 +155,21 @@ fn parseOutages(v: []const u8, out: []simrun.pathsim.Outage) !usize {
 
 fn usage() error{Usage} {
     std.debug.print(
-        \\usage: moonsec sim [--profile lan|wan|longhaul|clean] [--seconds N] [--seed N] [opts]
-        \\       moonsec soak [--seconds 3600] [--profile lan] [--seed N] [opts]
-        \\       moonsec run [sim|iroh|all] [--seconds N] [--seed N] [opts]
-        \\       moonsec peer sim host|client --hub PORT [--fixture FILE.h264|FILE.h265] [opts]
-        \\       moonsec peer iroh host|client --ticket-file PATH [--relay] [opts]
-        \\       moonsec pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
-        \\       moonsec id [--state-dir D]
-        \\       moonsec pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay | --relay-url URL [--relay-ca PEM]]
+        \\usage: telecons sim [--profile lan|wan|longhaul|clean] [--seconds N] [--seed N] [opts]
+        \\       telecons soak [--seconds 3600] [--profile lan] [--seed N] [opts]
+        \\       telecons run [sim|iroh|all] [--seconds N] [--seed N] [opts]
+        \\       telecons peer sim host|client --hub PORT [--fixture FILE.h264|FILE.h265] [opts]
+        \\       telecons peer iroh host|client --ticket-file PATH [--relay] [opts]
+        \\       telecons pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
+        \\       telecons id [--state-dir D]
+        \\       telecons pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay | --relay-url URL [--relay-ca PEM]]
         \\                         [--pin-only|--qr-only] [--ticket-file F] [--pin-file F] [--qr-svg F]
-        \\       moonsec pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
-        \\       moonsec paired [--state-dir D]
-        \\       moonsec unpair ID-PREFIX [--state-dir D]
-        \\       moonsec allow ID-PREFIX view|full|input,clipboard [--state-dir D]   what a paired client may do
+        \\       telecons pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
+        \\       telecons paired [--state-dir D]
+        \\       telecons unpair ID-PREFIX [--state-dir D]
+        \\       telecons allow ID-PREFIX view|full|input,clipboard [--state-dir D]   what a paired client may do
         \\       (pair host --allow PERMS: what devices paired in this window may do; default full)
-        \\       moonsec run pair [--seconds N]
+        \\       telecons run pair [--seconds N]
         \\       (peer iroh uses the device key in --state-dir or the default state directory: the host
         \\        admits only paired clients, the client connects only to paired hosts, on every
         \\        reconnect too; --insecure-no-pairing turns that off for lab runs)
@@ -178,9 +178,9 @@ fn usage() error{Usage} {
         \\       --loss-policy (sim, soak: NACK/FEC/relay chosen per path)
         \\       --tiles (lossless tiles of still screen areas over the video; sim: with a text panel)
         \\sim:   --flaps T:D,.. --drops T:D,.. --idle-ms N --repunch-ms N --relay-delay-ms N --no-stall-pause
-        \\client: --client synthetic|linux (moonsec-linux: Wayland/EGL, libavcodec, PipeWire, evdev)
+        \\client: --client synthetic|linux (telecons-linux: Wayland/EGL, libavcodec, PipeWire, evdev)
         \\       --uinput-script (type the host's key script on a uinput keyboard) --no-audio
-        \\host:  --host synthetic|linux (moonsec-linux: uinput input; synthetic capture and encoder for now)
+        \\host:  --host synthetic|linux (telecons-linux: uinput input; synthetic capture and encoder for now)
         \\       --verify-input (read injected keys back from evdev and check them against the key script)
         \\iroh:  --relay-url URL --relay-ca PEM --bind IP:PORT --path-idle-ms N --conn-idle-ms N --min-presented PCT
         \\       --clipboard (sync the system clipboard over the control channel; default: a scripted check)
@@ -357,7 +357,7 @@ fn pctx(gpa: std.mem.Allocator, io: Io, a: Args) pair_cmd.Ctx {
 fn cmdPair(gpa: std.mem.Allocator, io: Io, a: Args, w: *Io.Writer) !bool {
     if (a.npos != 1) return usage();
     if (!options.iroh) {
-        std.debug.print("moonsec: built without the iroh shim; use `zig build moonsec`\n", .{});
+        std.debug.print("telecons: built without the iroh shim; use `zig build telecons`\n", .{});
         return false;
     }
     const role = std.meta.stringToEnum(Role, a.pos[0]) orelse return usage();
@@ -510,7 +510,7 @@ fn cmdRun(gpa: std.mem.Allocator, io: Io, a: Args) !bool {
     if (!want_sim and !want_iroh and !want_pair) return usage();
     if (want_pair) {
         if (!options.iroh) {
-            std.debug.print("moonsec: built without the iroh shim; use `zig build moonsec`\n", .{});
+            std.debug.print("telecons: built without the iroh shim; use `zig build telecons`\n", .{});
             return false;
         }
         const exe = try std.process.executablePathAlloc(io, gpa);
@@ -523,7 +523,7 @@ fn cmdRun(gpa: std.mem.Allocator, io: Io, a: Args) !bool {
     if (want_sim) ok = (try runSim(gpa, io, self_exe, a)) and ok;
     if (want_iroh) {
         if (!options.iroh) {
-            std.debug.print("moonsec: built without the iroh shim; use `zig build moonsec`\n", .{});
+            std.debug.print("telecons: built without the iroh shim; use `zig build telecons`\n", .{});
             return false;
         }
         ok = (try runIroh(io, self_exe, a)) and ok;
@@ -596,7 +596,7 @@ fn warmLonghaul(net: *simnet.Net) void {
 fn runIroh(io: Io, self_exe: []const u8, a: Args) !bool {
     std.debug.print("== two processes over iroh, loopback, relays off (seed {d}) ==\n", .{a.seed});
     var name_buf: [64]u8 = undefined;
-    const ticket_file = try std.fmt.bufPrint(&name_buf, ".moonsec-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
+    const ticket_file = try std.fmt.bufPrint(&name_buf, ".telecons-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
     Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
     defer Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
     var pa: PeerArgs = .{};
@@ -731,7 +731,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
     switch (role) {
         .host => if (a.host == .linux) {
             if (!options.linux_host) {
-                std.debug.print("moonsec: built without the Linux host; use `zig build moonsec-linux`\n", .{});
+                std.debug.print("telecons: built without the Linux host; use `zig build telecons-linux`\n", .{});
                 return false;
             }
             ok = try peerLinuxHost(gpa, io, a, p, &w, perms);
@@ -784,7 +784,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
         },
         .client => if (a.client == .linux) {
             if (!options.linux_client) {
-                std.debug.print("moonsec: built without the Linux client; use `zig build moonsec-linux`\n", .{});
+                std.debug.print("telecons: built without the Linux client; use `zig build telecons-linux`\n", .{});
                 return false;
             }
             ok = try peerLinuxClient(gpa, io, a, p, &w);
@@ -917,12 +917,12 @@ fn peerLinuxClient(gpa: std.mem.Allocator, io: Io, a: Args, p: pipe_mod.PacketPi
     if (!options.linux_client) unreachable;
     const seconds = a.seconds orelse 10;
     // The typist's device exists before the backend scans, so evdev opens it at once.
-    const typist: ?client_linux.uinput.Device = if (a.uinput_script) client_linux.uinput.Device.create("moonsec uinput script") catch |e| {
+    const typist: ?client_linux.uinput.Device = if (a.uinput_script) client_linux.uinput.Device.create("telecons uinput script") catch |e| {
         std.debug.print("uinput: {s}\n", .{@errorName(e)});
         return false;
     } else null;
     defer if (typist) |t| t.destroy();
-    const cl = try client_linux.open(gpa, .{ .width = a.width, .height = a.height, .title = "moonsec", .verify_pattern = true });
+    const cl = try client_linux.open(gpa, .{ .width = a.width, .height = a.height, .title = "telecons", .verify_pattern = true });
     var be = cl.backend();
     defer be.deinit();
     var audio = !a.no_audio;
@@ -998,7 +998,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args, role: Role) !bool {
     // the client connects only to paired hosts, on every connection including reconnects.
     var state: ?@import("pairing.zig").State = if (!a.insecure_no_pairing) try pair_cmd.openStateFor(pctx(gpa, io, a)) else if (a.p.state_dir.len > 0) try pair_cmd.openStateFor(pctx(gpa, io, a)) else null;
     defer if (state) |*st| st.close();
-    if (a.insecure_no_pairing and role == .host) std.debug.print("moonsec: --insecure-no-pairing: any peer that reaches this endpoint gets a session (lab use only)\n", .{});
+    if (a.insecure_no_pairing and role == .host) std.debug.print("telecons: --insecure-no-pairing: any peer that reaches this endpoint gets a session (lab use only)\n", .{});
     var secret: ?[32]u8 = null;
     if (state) |*st| secret = (try st.identity()).secret;
     iroh.init(null, null) catch |e| {
@@ -1058,8 +1058,8 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args, role: Role) !bool {
     }
     const wait_ms: u32 = if (role == .host and a.relay) 600_000 else 30_000;
     // The allowlist (host) or paired-host list (client) the gate checks every connection
-    // against. The host's gate reads it again on every connection, so `moonsec unpair` and
-    // `moonsec allow` apply from a device's next connection.
+    // against. The host's gate reads it again on every connection, so `telecons unpair` and
+    // `telecons allow` apply from a device's next connection.
     var list: ?core.pair.Allowlist = if (!a.insecure_no_pairing) try state.?.loadList(if (role == .host) .clients else .hosts) else null;
     defer if (list) |*l| l.deinit();
     var gate: pair_cmd.LinkGate = undefined;

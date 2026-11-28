@@ -354,7 +354,7 @@ test "software encoder: a linear dma-buf (memfd) is read like the same pixels in
     defer want.deinit();
     c.mlh_bgra_to_i420(&bgra, w * 4, w, h, want.y.ptr, want.u.ptr, want.v.ptr);
     const linux = std.os.linux;
-    const rc_fd = linux.memfd_create("moonsec-test", 0);
+    const rc_fd = linux.memfd_create("telecons-test", 0);
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc_fd));
     const fd: i32 = @intCast(rc_fd);
     defer _ = linux.close(fd);

@@ -12,7 +12,7 @@ export function overlayText(m: StatsMsg): string {
   const c = m.config;
   const lines: string[] = [];
   const badge = o.relayed ? "RELAY" : "DIRECT";
-  lines.push(`MOONSEC  ${c ? `${c.width}x${c.height} ${c.fps} FPS` : m.state.toUpperCase()}  ${(o.bitrateBps / 1e6).toFixed(1)} MBPS  ${badge}`);
+  lines.push(`TELECONS  ${c ? `${c.width}x${c.height} ${c.fps} FPS` : m.state.toUpperCase()}  ${(o.bitrateBps / 1e6).toFixed(1)} MBPS  ${badge}`);
   lines.push(`RTT ${ms(o.rttUs)}  LOSS ${(o.loss * 100).toFixed(1)}%  FREEZE ${o.freezes}${o.clockSynced ? "" : "  CLOCK SYNCING"}`);
   lines.push(`${m.video.codec ?? "-"} ${m.video.hardware}`);
   lines.push("STAGE    LAST    P50    P99");

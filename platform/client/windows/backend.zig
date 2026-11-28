@@ -34,7 +34,7 @@ pub const Options = struct {
     hardware_decode: bool = true,
     width: u32 = 1280,
     height: u32 = 720,
-    title: [:0]const u8 = "moonsec",
+    title: [:0]const u8 = "telecons",
     visible: bool = true,
     raw_input: bool = true,
     /// Raw Input while the window is in the background too (tests use it).

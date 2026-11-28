@@ -1,4 +1,4 @@
-/* moonsec macOS client backend: the C ABI that Zig sees (platform/client/macos).
+/* telecons macOS client backend: the C ABI that Zig sees (platform/client/macos).
  *
  * Window and NSEvent input (macc_window.m), VideoToolbox decode (macc_decode.m),
  * CAMetalLayer or offscreen Metal present with the overlay copy (macc_present.m),

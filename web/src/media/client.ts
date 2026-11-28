@@ -8,7 +8,7 @@ import type { PadState } from "../input/gamepad";
 import { renderOverlay } from "./overlay";
 
 export interface ClientOptions {
-  /** Where the bundles and wasm are served from (media-worker.js, media-worklet.js, moonsec-client.wasm). */
+  /** Where the bundles and wasm are served from (media-worker.js, media-worklet.js, telecons-client.wasm). */
   base: string;
   wsUrl: string;
   canvas: HTMLCanvasElement;
@@ -94,7 +94,7 @@ export class WebClient {
       // Must be created (or resumed) from a user gesture outside test browsers.
       const ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
       await ctx.audioWorklet.addModule(new URL("media-worklet.js", o.base));
-      const node = new AudioWorkletNode(ctx, "moonsec-audio", { numberOfInputs: 0, outputChannelCount: [2] });
+      const node = new AudioWorkletNode(ctx, "telecons-audio", { numberOfInputs: 0, outputChannelCount: [2] });
       node.connect(ctx.destination);
       const ch = new MessageChannel();
       node.port.postMessage({ port: ch.port1 }, [ch.port1]);
@@ -136,7 +136,7 @@ export class WebClient {
     const canvas = o.canvas.transferControlToOffscreen();
     const start: ToWorker = {
       type: "start",
-      wasmUrl: new URL("moonsec-client.wasm", o.base).href,
+      wasmUrl: new URL("telecons-client.wasm", o.base).href,
       wsUrl: o.wsUrl,
       canvas,
       audio: audioPort,

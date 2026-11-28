@@ -1,8 +1,8 @@
-# iroh-relay for moonsec. Build from the repo root or from relay/:
-#   docker build -t moonsec-relay relay/
+# iroh-relay for telecons. Build from the repo root or from relay/:
+#   docker build -t telecons-relay relay/
 # Run (public relay, Let's Encrypt; edit iroh-relay.toml first or mount your own):
-#   docker run -d --name moonsec-relay --restart unless-stopped \
-#     -p 80:80 -p 443:443 -p 7842:7842/udp -v moonsec-relay:/var/lib/iroh-relay moonsec-relay
+#   docker run -d --name telecons-relay --restart unless-stopped \
+#     -p 80:80 -p 443:443 -p 7842:7842/udp -v telecons-relay:/var/lib/iroh-relay telecons-relay
 # See relay/README.md (lab use, compose file, systemd alternative).
 
 ARG RUST_VERSION=1.97.0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Path changes and drops through the S5c lab (lab.sh): a moonsec host and client streaming
+# Path changes and drops through the S5c lab (lab.sh): a telecons host and client streaming
 # the synthetic test pattern over iroh through two NATs and the lab relay, while the host's
 # direct UDP port is blacked out (as S5c does) or its whole link is cut.
 #
@@ -14,13 +14,13 @@
 #   drop       the host's link cut for 6 s with a 3 s connection idle timeout: the connection
 #              dies, the client redials until the link is back, and the session carries on.
 # Each prints both reports (with the path logs) and a summary line, and fails on a peer
-# failure or a missed expectation. Env: MOONSEC (zig-out/bin/moonsec), DELAYLINE,
+# failure or a missed expectation. Env: TELECONS (zig-out/bin/telecons), DELAYLINE,
 # IROH_RELAY, LAB_DIR (see lab.sh), ONEWAY_MS, KEEP_LAB=1 (leave the lab up), PEER_ARGS
-# (extra moonsec peer options for both sides, e.g. "--no-stall-pause").
+# (extra telecons peer options for both sides, e.g. "--no-stall-pause").
 set -uo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
-MOONSEC=${MOONSEC:-zig-out/bin/moonsec}
-LAB_DIR=${LAB_DIR:-/tmp/moonsec-netlab}
+TELECONS=${TELECONS:-zig-out/bin/telecons}
+LAB_DIR=${LAB_DIR:-/tmp/telecons-netlab}
 ONEWAY_MS=${ONEWAY_MS:-37.5}
 RELAY=https://10.80.9.1:3443
 PORT=47300
@@ -43,9 +43,9 @@ start() {
   OUT=$LAB_DIR/$name; mkdir -p "$OUT"; rm -f "$OUT/ticket"
   # Throwaway endpoints in a lab: no pairing.
   local common=(--insecure-no-pairing --ticket-file "$OUT/ticket" --relay-url $RELAY --relay-ca "$LAB_DIR/ca.pem" --seconds "$secs" "$@" ${PEER_ARGS:-})
-  ip netns exec x3h "$MOONSEC" peer iroh host --bind 0.0.0.0:$PORT "${common[@]}" > "$OUT/host.log" 2>&1 &
+  ip netns exec x3h "$TELECONS" peer iroh host --bind 0.0.0.0:$PORT "${common[@]}" > "$OUT/host.log" 2>&1 &
   HOST_PID=$!
-  ip netns exec x3c "$MOONSEC" peer iroh client "${common[@]}" > "$OUT/client.log" 2>&1 &
+  ip netns exec x3c "$TELECONS" peer iroh client "${common[@]}" > "$OUT/client.log" 2>&1 &
   CLIENT_PID=$!
   # Two seconds of the host's failed sends, for diag (strace is optional).
   if command -v strace >/dev/null; then

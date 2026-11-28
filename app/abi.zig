@@ -1,15 +1,15 @@
-//! The public C ABI (include/moonsec.h; design and rules in spec/c-abi-v1.md).
+//! The public C ABI (include/telecons.h; design and rules in spec/c-abi-v1.md).
 //!
-//! A thin layer over the apps (apps.zig): a `moonsec_session` is a `HostApp` or `ClientApp`
-//! with its backend and transport, so the `moonsec` tool and the ABI run one code path.
+//! A thin layer over the apps (apps.zig): a `telecons_session` is a `HostApp` or `ClientApp`
+//! with its backend and transport, so the `telecons` tool and the ABI run one code path.
 //!
 //!   - Loopback sessions run in virtual time on the caller's thread, inside
-//!     `moonsec_loopback_advance` (the in-process sim, as app/simrun.zig drives it).
+//!     `telecons_loopback_advance` (the in-process sim, as app/simrun.zig drives it).
 //!   - iroh sessions run on their own threads: `HostApp/ClientApp.runThreadedWith`, under the
 //!     endpoint's mutex, which every ABI call on that host or client also takes.
 //!
 //! Events are found by comparing each session's state after every network step (`check`),
-//! and queued on the session's host or client for `moonsec_*_poll_event`.
+//! and queued on the session's host or client for `telecons_*_poll_event`.
 const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("app_options");
@@ -30,7 +30,7 @@ const HostSession = @import("host_session.zig").HostSession;
 const system = @import("system.zig");
 const iroh = if (options.iroh) @import("iroh") else struct {};
 const iroh_pipe = if (options.iroh) @import("iroh_pipe") else struct {};
-pub const c = @import("moonsec_h");
+pub const c = @import("telecons_h");
 
 const Io = std.Io;
 const Micros = i64;
@@ -38,8 +38,8 @@ const pair = core.pair;
 const ex = pair.exchange;
 const gpa = std.heap.smp_allocator;
 
-const Status = c.moonsec_status;
-const ok: Status = c.MOONSEC_OK;
+const Status = c.telecons_status;
+const ok: Status = c.TELECONS_OK;
 
 pub const version_string = "1.0.0-draft";
 
@@ -77,14 +77,14 @@ fn fail(status: Status, comptime fmt: []const u8, args: anytype) Status {
 }
 
 fn invalid(comptime what: []const u8) Status {
-    return fail(c.MOONSEC_ERR_INVALID, what, .{});
+    return fail(c.TELECONS_ERR_INVALID, what, .{});
 }
 
 /// A string out as the header says: `len` is the full length; it must fit with its NUL.
 fn outStr(s: []const u8, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     if (len) |l| l.* = s.len;
-    const b = buf orelse return fail(c.MOONSEC_ERR_BUFFER_TOO_SMALL, "no buffer", .{});
-    if (cap <= s.len) return fail(c.MOONSEC_ERR_BUFFER_TOO_SMALL, "{d} bytes needed", .{s.len + 1});
+    const b = buf orelse return fail(c.TELECONS_ERR_BUFFER_TOO_SMALL, "no buffer", .{});
+    if (cap <= s.len) return fail(c.TELECONS_ERR_BUFFER_TOO_SMALL, "{d} bytes needed", .{s.len + 1});
     @memcpy(b[0..s.len], s);
     b[s.len] = 0;
     return ok;
@@ -130,47 +130,47 @@ fn fixedStr(dst: []u8, s: []const u8) void {
 // ---------------------------------------------------------------------------
 // Version, features, errors
 
-export fn moonsec_version() u32 {
-    return c.MOONSEC_ABI_VERSION;
+export fn telecons_version() u32 {
+    return c.TELECONS_ABI_VERSION;
 }
 
-export fn moonsec_version_string() [*:0]const u8 {
+export fn telecons_version_string() [*:0]const u8 {
     return version_string ++ (if (options.iroh) " (iroh)" else " (no iroh)");
 }
 
-export fn moonsec_features() u32 {
-    var f: u32 = c.MOONSEC_FEATURE_LOOPBACK;
-    if (options.iroh) f |= c.MOONSEC_FEATURE_IROH | c.MOONSEC_FEATURE_MULTI_USER;
-    f |= c.MOONSEC_FEATURE_DISPLAYS;
-    if (system.windows_supported) f |= c.MOONSEC_FEATURE_WINDOWS;
-    if (system.available) f |= c.MOONSEC_FEATURE_SYSTEM_BACKEND;
+export fn telecons_features() u32 {
+    var f: u32 = c.TELECONS_FEATURE_LOOPBACK;
+    if (options.iroh) f |= c.TELECONS_FEATURE_IROH | c.TELECONS_FEATURE_MULTI_USER;
+    f |= c.TELECONS_FEATURE_DISPLAYS;
+    if (system.windows_supported) f |= c.TELECONS_FEATURE_WINDOWS;
+    if (system.available) f |= c.TELECONS_FEATURE_SYSTEM_BACKEND;
     return f;
 }
 
-export fn moonsec_status_string(s: Status) [*:0]const u8 {
+export fn telecons_status_string(s: Status) [*:0]const u8 {
     return switch (s) {
-        c.MOONSEC_OK => "MOONSEC_OK",
-        c.MOONSEC_ERR_INVALID => "MOONSEC_ERR_INVALID",
-        c.MOONSEC_ERR_UNSUPPORTED => "MOONSEC_ERR_UNSUPPORTED",
-        c.MOONSEC_ERR_NO_MEMORY => "MOONSEC_ERR_NO_MEMORY",
-        c.MOONSEC_ERR_STATE => "MOONSEC_ERR_STATE",
-        c.MOONSEC_ERR_BUFFER_TOO_SMALL => "MOONSEC_ERR_BUFFER_TOO_SMALL",
-        c.MOONSEC_ERR_TIMEOUT => "MOONSEC_ERR_TIMEOUT",
-        c.MOONSEC_ERR_TRANSPORT => "MOONSEC_ERR_TRANSPORT",
-        c.MOONSEC_ERR_REFUSED => "MOONSEC_ERR_REFUSED",
-        c.MOONSEC_ERR_BACKEND => "MOONSEC_ERR_BACKEND",
-        c.MOONSEC_ERR_IO => "MOONSEC_ERR_IO",
-        c.MOONSEC_ERR_INTERNAL => "MOONSEC_ERR_INTERNAL",
-        else => "MOONSEC_ERR_UNKNOWN",
+        c.TELECONS_OK => "TELECONS_OK",
+        c.TELECONS_ERR_INVALID => "TELECONS_ERR_INVALID",
+        c.TELECONS_ERR_UNSUPPORTED => "TELECONS_ERR_UNSUPPORTED",
+        c.TELECONS_ERR_NO_MEMORY => "TELECONS_ERR_NO_MEMORY",
+        c.TELECONS_ERR_STATE => "TELECONS_ERR_STATE",
+        c.TELECONS_ERR_BUFFER_TOO_SMALL => "TELECONS_ERR_BUFFER_TOO_SMALL",
+        c.TELECONS_ERR_TIMEOUT => "TELECONS_ERR_TIMEOUT",
+        c.TELECONS_ERR_TRANSPORT => "TELECONS_ERR_TRANSPORT",
+        c.TELECONS_ERR_REFUSED => "TELECONS_ERR_REFUSED",
+        c.TELECONS_ERR_BACKEND => "TELECONS_ERR_BACKEND",
+        c.TELECONS_ERR_IO => "TELECONS_ERR_IO",
+        c.TELECONS_ERR_INTERNAL => "TELECONS_ERR_INTERNAL",
+        else => "TELECONS_ERR_UNKNOWN",
     };
 }
 
-export fn moonsec_last_error(buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+export fn telecons_last_error(buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     // As outStr, but without replacing the error it reports.
     const s = err_buf[0..err_len];
     if (len) |l| l.* = s.len;
-    const b = buf orelse return c.MOONSEC_ERR_BUFFER_TOO_SMALL;
-    if (cap <= s.len) return c.MOONSEC_ERR_BUFFER_TOO_SMALL;
+    const b = buf orelse return c.TELECONS_ERR_BUFFER_TOO_SMALL;
+    if (cap <= s.len) return c.TELECONS_ERR_BUFFER_TOO_SMALL;
     @memcpy(b[0..s.len], s);
     b[s.len] = 0;
     return ok;
@@ -188,7 +188,7 @@ const Endpoint = struct {
     magic: u32 = magic,
     role: Role,
     mu: Io.Mutex = .init,
-    events: std.Deque(c.moonsec_event) = .empty,
+    events: std.Deque(c.telecons_event) = .empty,
     sessions: std.ArrayList(*Session) = .empty,
 
     identity: keystore.Identity,
@@ -203,8 +203,8 @@ const Endpoint = struct {
     relay_ca: ?[:0]u8 = null,
     bind_addr: ?[:0]u8 = null,
 
-    hc: c.moonsec_host_config = std.mem.zeroes(c.moonsec_host_config),
-    cc: c.moonsec_client_config = std.mem.zeroes(c.moonsec_client_config),
+    hc: c.telecons_host_config = std.mem.zeroes(c.telecons_host_config),
+    cc: c.telecons_client_config = std.mem.zeroes(c.telecons_client_config),
     flags: u32,
     clip_mode: u32,
     relay_mode: u32,
@@ -219,9 +219,9 @@ const Endpoint = struct {
     }
 
     /// Queue an event (with the lock held); wake the app if the queue was empty.
-    fn push(e: *Endpoint, ev: c.moonsec_event) void {
+    fn push(e: *Endpoint, ev: c.telecons_event) void {
         var v = ev;
-        v.struct_size = @sizeOf(c.moonsec_event);
+        v.struct_size = @sizeOf(c.telecons_event);
         if (v.time_us == 0) v.time_us = wallNow();
         const was_empty = e.events.len == 0;
         e.events.pushBack(gpa, v) catch return;
@@ -278,12 +278,12 @@ const Net = if (options.iroh) struct {
     admitting: u32 = 0,
 } else struct {};
 
-fn hostOf(h: ?*c.moonsec_host) ?*Endpoint {
+fn hostOf(h: ?*c.telecons_host) ?*Endpoint {
     const e: *Endpoint = @ptrCast(@alignCast(h orelse return null));
     return if (e.magic == magic and e.role == .host) e else null;
 }
 
-fn clientOf(h: ?*c.moonsec_client) ?*Endpoint {
+fn clientOf(h: ?*c.telecons_client) ?*Endpoint {
     const e: *Endpoint = @ptrCast(@alignCast(h orelse return null));
     return if (e.magic == magic and e.role == .client) e else null;
 }
@@ -292,7 +292,7 @@ fn clientOf(h: ?*c.moonsec_client) ?*Endpoint {
 fn envMap() !std.process.Environ.Map {
     var m = std.process.Environ.Map.init(gpa);
     errdefer m.deinit();
-    inline for (.{ "MOONSEC_STATE_DIR", "APPDATA", "HOME", "XDG_CONFIG_HOME" }) |k| {
+    inline for (.{ "TELECONS_STATE_DIR", "APPDATA", "HOME", "XDG_CONFIG_HOME" }) |k| {
         if (std.c.getenv(k)) |v| try m.put(k, std.mem.span(v));
     }
     return m;
@@ -322,7 +322,7 @@ fn createEndpoint(role: Role, state_dir: [*c]const u8, name: [*c]const u8, relay
     var allow = if (state) |*st| (st.loadList(if (role == .host) .clients else .hosts) catch return error.StateDir) else pair.Allowlist.init(gpa);
     errdefer allow.deinit();
     var hb: [256]u8 = undefined;
-    const nm = span(name) orelse hostName(&hb, if (role == .host) "moonsec host" else "moonsec client");
+    const nm = span(name) orelse hostName(&hb, if (role == .host) "telecons host" else "telecons client");
     const e = try gpa.create(Endpoint);
     errdefer gpa.destroy(e);
     e.* = .{
@@ -355,38 +355,38 @@ fn hostName(buf: *[256]u8, fallback: []const u8) []const u8 {
 
 fn createError(e: anyerror) Status {
     return switch (e) {
-        error.OutOfMemory => fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{}),
-        error.StateDir, error.NoStateDir => fail(c.MOONSEC_ERR_IO, "cannot open the state directory", .{}),
-        else => fail(c.MOONSEC_ERR_INTERNAL, "{s}", .{@errorName(e)}),
+        error.OutOfMemory => fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{}),
+        error.StateDir, error.NoStateDir => fail(c.TELECONS_ERR_IO, "cannot open the state directory", .{}),
+        else => fail(c.TELECONS_ERR_INTERNAL, "{s}", .{@errorName(e)}),
     };
 }
 
 fn checkCommon(backend: u32, clip: u32, relay: u32, relay_url: [*c]const u8) Status {
-    if (backend == c.MOONSEC_BACKEND_SYSTEM and !system.available) return fail(c.MOONSEC_ERR_UNSUPPORTED, "this build has no system backend (MOONSEC_FEATURE_SYSTEM_BACKEND)", .{});
-    if (backend != c.MOONSEC_BACKEND_SYNTHETIC and backend != c.MOONSEC_BACKEND_SYSTEM) return invalid("unknown backend");
-    if (clip > c.MOONSEC_CLIPBOARD_APP) return invalid("unknown clipboard mode");
-    if (relay > c.MOONSEC_RELAY_CUSTOM) return invalid("unknown relay mode");
-    if (relay == c.MOONSEC_RELAY_CUSTOM and relay_url == null) return invalid("MOONSEC_RELAY_CUSTOM needs relay_url");
+    if (backend == c.TELECONS_BACKEND_SYSTEM and !system.available) return fail(c.TELECONS_ERR_UNSUPPORTED, "this build has no system backend (TELECONS_FEATURE_SYSTEM_BACKEND)", .{});
+    if (backend != c.TELECONS_BACKEND_SYNTHETIC and backend != c.TELECONS_BACKEND_SYSTEM) return invalid("unknown backend");
+    if (clip > c.TELECONS_CLIPBOARD_APP) return invalid("unknown clipboard mode");
+    if (relay > c.TELECONS_RELAY_CUSTOM) return invalid("unknown relay mode");
+    if (relay == c.TELECONS_RELAY_CUSTOM and relay_url == null) return invalid("TELECONS_RELAY_CUSTOM needs relay_url");
     return ok;
 }
 
-export fn moonsec_host_create(config: ?*const c.moonsec_host_config, out: ?*?*c.moonsec_host) Status {
+export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*c.telecons_host) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
     // 1.0's layout ends at notify_ctx; `window` came after.
-    const cfg = readInMin(c.moonsec_host_config, config, @offsetOf(c.moonsec_host_config, "window")) orelse return invalid("config is NULL or struct_size is too small");
+    const cfg = readInMin(c.telecons_host_config, config, @offsetOf(c.telecons_host_config, "window")) orelse return invalid("config is NULL or struct_size is too small");
     const st = checkCommon(cfg.backend, cfg.clipboard, cfg.relay_mode, cfg.relay_url);
     if (st != ok) return st;
     if (cfg.window != 0) {
-        if (cfg.backend != c.MOONSEC_BACKEND_SYSTEM) return fail(c.MOONSEC_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
-        if (system.windowSupport(cfg.window)) |why| return fail(c.MOONSEC_ERR_UNSUPPORTED, "{s}", .{why});
+        if (cfg.backend != c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
+        if (system.windowSupport(cfg.window)) |why| return fail(c.TELECONS_ERR_UNSUPPORTED, "{s}", .{why});
     }
     if (cfg.max_clients > core.multi.max_members) return invalid("max_clients is more than 32");
-    if (cfg.max_clients > 1 and !options.iroh) return fail(c.MOONSEC_ERR_UNSUPPORTED, "multi-user hosts need iroh (MOONSEC_FEATURE_MULTI_USER)", .{});
+    if (cfg.max_clients > 1 and !options.iroh) return fail(c.TELECONS_ERR_UNSUPPORTED, "multi-user hosts need iroh (TELECONS_FEATURE_MULTI_USER)", .{});
     if (cfg.codec != 0 and (cfg.codec > 255 or !api.CodecSet.has(.{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, @enumFromInt(@as(u8, @intCast(cfg.codec))))))
         return invalid("unknown codec");
-    if (cfg.flags & c.MOONSEC_HOST_REQUIRE_PAIRED != 0 and cfg.flags & c.MOONSEC_HOST_INSECURE_NO_PAIRING != 0)
-        return invalid("MOONSEC_HOST_REQUIRE_PAIRED and MOONSEC_HOST_INSECURE_NO_PAIRING contradict each other");
+    if (cfg.flags & c.TELECONS_HOST_REQUIRE_PAIRED != 0 and cfg.flags & c.TELECONS_HOST_INSECURE_NO_PAIRING != 0)
+        return invalid("TELECONS_HOST_REQUIRE_PAIRED and TELECONS_HOST_INSECURE_NO_PAIRING contradict each other");
     const e = createEndpoint(.host, cfg.state_dir, cfg.name, cfg.relay_url, cfg.relay_ca_pem, cfg.bind_addr) catch |err| return createError(err);
     e.hc = cfg;
     // Strings are copied; don't keep the caller's pointers.
@@ -402,14 +402,14 @@ export fn moonsec_host_create(config: ?*const c.moonsec_host_config, out: ?*?*c.
     return ok;
 }
 
-export fn moonsec_client_create(config: ?*const c.moonsec_client_config, out: ?*?*c.moonsec_client) Status {
+export fn telecons_client_create(config: ?*const c.telecons_client_config, out: ?*?*c.telecons_client) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
-    const cfg = readIn(c.moonsec_client_config, config) orelse return invalid("config is NULL or struct_size is too small");
+    const cfg = readIn(c.telecons_client_config, config) orelse return invalid("config is NULL or struct_size is too small");
     const st = checkCommon(cfg.backend, cfg.clipboard, cfg.relay_mode, cfg.relay_url);
     if (st != ok) return st;
-    if (cfg.flags & c.MOONSEC_CLIENT_REQUIRE_PAIRED != 0 and cfg.flags & c.MOONSEC_CLIENT_INSECURE_NO_PAIRING != 0)
-        return invalid("MOONSEC_CLIENT_REQUIRE_PAIRED and MOONSEC_CLIENT_INSECURE_NO_PAIRING contradict each other");
+    if (cfg.flags & c.TELECONS_CLIENT_REQUIRE_PAIRED != 0 and cfg.flags & c.TELECONS_CLIENT_INSECURE_NO_PAIRING != 0)
+        return invalid("TELECONS_CLIENT_REQUIRE_PAIRED and TELECONS_CLIENT_INSECURE_NO_PAIRING contradict each other");
     const e = createEndpoint(.client, cfg.state_dir, cfg.name, cfg.relay_url, cfg.relay_ca_pem, cfg.bind_addr) catch |err| return createError(err);
     e.cc = cfg;
     e.cc.state_dir = null;
@@ -455,11 +455,11 @@ fn destroyEndpoint(e: *Endpoint) void {
     gpa.destroy(e);
 }
 
-export fn moonsec_host_destroy(h: ?*c.moonsec_host) void {
+export fn telecons_host_destroy(h: ?*c.telecons_host) void {
     if (hostOf(h)) |e| destroyEndpoint(e);
 }
 
-export fn moonsec_client_destroy(h: ?*c.moonsec_client) void {
+export fn telecons_client_destroy(h: ?*c.telecons_client) void {
     if (clientOf(h)) |e| destroyEndpoint(e);
 }
 
@@ -468,15 +468,15 @@ fn idOut(e: *Endpoint, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return outStr(&hex, buf, cap, len);
 }
 
-export fn moonsec_host_id(h: ?*c.moonsec_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+export fn telecons_host_id(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return idOut(hostOf(h) orelse return invalid("not a host"), buf, cap, len);
 }
 
-export fn moonsec_client_id(h: ?*c.moonsec_client, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+export fn telecons_client_id(h: ?*c.telecons_client, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return idOut(clientOf(h) orelse return invalid("not a client"), buf, cap, len);
 }
 
-fn pollEvent(e: *Endpoint, ev: ?*c.moonsec_event, timeout_ms: u32) i32 {
+fn pollEvent(e: *Endpoint, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     const out = ev orelse return invalid("event is NULL");
     if (out.struct_size < 8) return invalid("event.struct_size is too small");
     const deadline = wallNow() + @as(Micros, timeout_ms) * 1000;
@@ -485,7 +485,7 @@ fn pollEvent(e: *Endpoint, ev: ?*c.moonsec_event, timeout_ms: u32) i32 {
         const got = e.events.popFront();
         e.unlock();
         if (got) |g| {
-            _ = writeOut(c.moonsec_event, out, g);
+            _ = writeOut(c.telecons_event, out, g);
             return 1;
         }
         if (wallNow() >= deadline) return 0;
@@ -496,20 +496,20 @@ fn pollEvent(e: *Endpoint, ev: ?*c.moonsec_event, timeout_ms: u32) i32 {
     }
 }
 
-export fn moonsec_host_poll_event(h: ?*c.moonsec_host, ev: ?*c.moonsec_event, timeout_ms: u32) i32 {
+export fn telecons_host_poll_event(h: ?*c.telecons_host, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     return pollEvent(hostOf(h) orelse return invalid("not a host"), ev, timeout_ms);
 }
 
-export fn moonsec_client_poll_event(h: ?*c.moonsec_client, ev: ?*c.moonsec_event, timeout_ms: u32) i32 {
+export fn telecons_client_poll_event(h: ?*c.telecons_client, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     return pollEvent(clientOf(h) orelse return invalid("not a client"), ev, timeout_ms);
 }
 
-export fn moonsec_host_give_input(h: ?*c.moonsec_host, p: ?*c.moonsec_session) Status {
+export fn telecons_host_give_input(h: ?*c.telecons_host, p: ?*c.telecons_session) Status {
     const e = hostOf(h) orelse return invalid("not a host");
-    if (!options.iroh) return fail(c.MOONSEC_ERR_UNSUPPORTED, "multi-user sessions need iroh (MOONSEC_FEATURE_MULTI_USER)", .{});
+    if (!options.iroh) return fail(c.TELECONS_ERR_UNSUPPORTED, "multi-user sessions need iroh (TELECONS_FEATURE_MULTI_USER)", .{});
     e.lock();
     defer e.unlock();
-    const r = e.net.run orelse return fail(c.MOONSEC_ERR_STATE, "no multi-user session is streaming (max_clients > 1)", .{});
+    const r = e.net.run orelse return fail(c.TELECONS_ERR_STATE, "no multi-user session is streaming (max_clients > 1)", .{});
     var to: u16 = core.multi.host_id;
     if (p != null) {
         const s = sessionOf(p) orelse return invalid("not a session");
@@ -518,24 +518,24 @@ export fn moonsec_host_give_input(h: ?*c.moonsec_host, p: ?*c.moonsec_session) S
     }
     return switch (r.app.m.hostGive(to)) {
         .ok => ok,
-        .wrong_policy => fail(c.MOONSEC_ERR_STATE, "the input policy has no owner", .{}),
-        else => fail(c.MOONSEC_ERR_STATE, "that member may not take input, or has left", .{}),
+        .wrong_policy => fail(c.TELECONS_ERR_STATE, "the input policy has no owner", .{}),
+        else => fail(c.TELECONS_ERR_STATE, "that member may not take input, or has left", .{}),
     };
 }
 
-export fn moonsec_host_displays(h: ?*c.moonsec_host, out: ?[*]c.moonsec_display_info, cap: usize, count: ?*usize) Status {
+export fn telecons_host_displays(h: ?*c.telecons_host, out: ?[*]c.telecons_display_info, cap: usize, count: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (count) |n| n.* = 0;
     if (cap > 0 and out == null) return invalid("out is NULL");
     var list: [core.display.DisplayList.max_displays]api.DisplayInfo = undefined;
     const n = hostDisplays(e, &list) catch |err| return switch (err) {
-        error.Unsupported => fail(c.MOONSEC_ERR_UNSUPPORTED, "no display list until a session streams (this build has no system backend, or on Linux the portal has not picked the monitors yet)", .{}),
-        error.OutOfMemory => fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{}),
-        else => fail(c.MOONSEC_ERR_BACKEND, "listing displays failed", .{}),
+        error.Unsupported => fail(c.TELECONS_ERR_UNSUPPORTED, "no display list until a session streams (this build has no system backend, or on Linux the portal has not picked the monitors yet)", .{}),
+        error.OutOfMemory => fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{}),
+        else => fail(c.TELECONS_ERR_BACKEND, "listing displays failed", .{}),
     };
     if (count) |p| p.* = n;
     for (list[0..@min(n, cap)], 0..) |d, i| {
-        var o = std.mem.zeroes(c.moonsec_display_info);
+        var o = std.mem.zeroes(c.telecons_display_info);
         o.index = d.id;
         o.width = d.width;
         o.height = d.height;
@@ -547,20 +547,20 @@ export fn moonsec_host_displays(h: ?*c.moonsec_host, out: ?[*]c.moonsec_display_
     return ok;
 }
 
-export fn moonsec_host_windows(h: ?*c.moonsec_host, out: ?[*]c.moonsec_window_info, cap: usize, count: ?*usize) Status {
+export fn telecons_host_windows(h: ?*c.telecons_host, out: ?[*]c.telecons_window_info, cap: usize, count: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (count) |n| n.* = 0;
     if (cap > 0 and out == null) return invalid("out is NULL");
-    if (e.hc.backend != c.MOONSEC_BACKEND_SYSTEM) return fail(c.MOONSEC_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
+    if (e.hc.backend != c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
     var list: [max_windows]api.WindowInfo = undefined;
     const n = system.hostWindows(&list) catch |err| return switch (err) {
-        error.Unsupported => fail(c.MOONSEC_ERR_UNSUPPORTED, "no window list on this OS (Linux: the user picks in the portal's dialog, MOONSEC_WINDOW_PICK), or Screen Recording is not allowed (macOS)", .{}),
-        error.OutOfMemory => fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{}),
-        else => fail(c.MOONSEC_ERR_BACKEND, "listing windows failed", .{}),
+        error.Unsupported => fail(c.TELECONS_ERR_UNSUPPORTED, "no window list on this OS (Linux: the user picks in the portal's dialog, TELECONS_WINDOW_PICK), or Screen Recording is not allowed (macOS)", .{}),
+        error.OutOfMemory => fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{}),
+        else => fail(c.TELECONS_ERR_BACKEND, "listing windows failed", .{}),
     };
     if (count) |p| p.* = n;
     for (list[0..@min(n, cap)], 0..) |w, i| {
-        var o = std.mem.zeroes(c.moonsec_window_info);
+        var o = std.mem.zeroes(c.telecons_window_info);
         o.id = w.id;
         o.pid = w.pid;
         o.x = w.x;
@@ -575,7 +575,7 @@ export fn moonsec_host_windows(h: ?*c.moonsec_host, out: ?[*]c.moonsec_window_in
     return ok;
 }
 
-/// The most windows `moonsec_host_windows` reports.
+/// The most windows `telecons_host_windows` reports.
 const max_windows = 256;
 
 /// The host's displays: the list a streaming session last got from its capture (it
@@ -595,7 +595,7 @@ fn hostDisplays(e: *Endpoint, out: []api.DisplayInfo) !usize {
             else => {},
         };
     }
-    if (e.hc.backend == c.MOONSEC_BACKEND_SYSTEM) return system.hostDisplays(out) catch |err| switch (err) {
+    if (e.hc.backend == c.TELECONS_BACKEND_SYSTEM) return system.hostDisplays(out) catch |err| switch (err) {
         error.Backend => error.BackendFailed,
         else => |x| x,
     };
@@ -627,7 +627,7 @@ const SideClock = struct {
     }
 };
 
-/// Client input to the host app's event queue (MOONSEC_HOST_APP_INPUT), in place of the
+/// Client input to the host app's event queue (TELECONS_HOST_APP_INPUT), in place of the
 /// backend's injector.
 const AppInjector = struct {
     /// A single client's session, or (null) the member of `run` whose action it is.
@@ -640,40 +640,40 @@ const AppInjector = struct {
         // A member's input names the member's session; releases after a handoff come
         // from the host's user (no session).
         const target: ?*Session = self.s orelse if (self.run) |r| r.memberById(r.app.injecting_from) else null;
-        var in = std.mem.zeroes(c.moonsec_input);
+        var in = std.mem.zeroes(c.telecons_input);
         const now = self.clock.now();
         in.time_us = now;
         switch (a) {
             .key => |k| {
-                in.kind = c.MOONSEC_INPUT_KEY;
+                in.kind = c.TELECONS_INPUT_KEY;
                 in.code = k.code;
                 in.down = @intFromBool(k.down);
                 in.time_us = k.time;
             },
             .button => |b| {
-                in.kind = c.MOONSEC_INPUT_BUTTON;
+                in.kind = c.TELECONS_INPUT_BUTTON;
                 in.code = b.code;
                 in.down = @intFromBool(b.down);
                 in.time_us = b.time;
             },
             .scroll => |sc| {
-                in.kind = c.MOONSEC_INPUT_SCROLL;
+                in.kind = c.TELECONS_INPUT_SCROLL;
                 in.x = sc.dx;
                 in.y = sc.dy;
                 in.time_us = sc.time;
             },
             .motion => |m| {
-                in.kind = c.MOONSEC_INPUT_MOVE_REL;
+                in.kind = c.TELECONS_INPUT_MOVE_REL;
                 in.x = m.dx;
                 in.y = m.dy;
             },
             .abs => |m| {
-                in.kind = c.MOONSEC_INPUT_MOVE_ABS;
+                in.kind = c.TELECONS_INPUT_MOVE_ABS;
                 in.x = m.x;
                 in.y = m.y;
             },
             .pad => |p| {
-                in.kind = c.MOONSEC_INPUT_GAMEPAD;
+                in.kind = c.TELECONS_INPUT_GAMEPAD;
                 in.code = p.index;
                 in.down = @intFromBool(p.connected);
                 in.pad_buttons = p.state.buttons;
@@ -685,8 +685,8 @@ const AppInjector = struct {
                 in.pad_rt = p.state.rt;
             },
         }
-        var ev = std.mem.zeroes(c.moonsec_event);
-        ev.type = c.MOONSEC_EVENT_INPUT;
+        var ev = std.mem.zeroes(c.telecons_event);
+        ev.type = c.TELECONS_EVENT_INPUT;
         ev.session = @ptrCast(target);
         ev.time_us = now;
         ev.input = in;
@@ -697,9 +697,9 @@ const AppInjector = struct {
 /// The backend's presenter, then the app's frame callback.
 const FramePresenter = struct {
     inner: api.Presenter,
-    cb: *const fn (?*anyopaque, [*c]const c.moonsec_frame) callconv(.c) void,
+    cb: *const fn (?*anyopaque, [*c]const c.telecons_frame) callconv(.c) void,
     ctx: ?*anyopaque,
-    format: c.moonsec_video_format = std.mem.zeroes(c.moonsec_video_format),
+    format: c.telecons_video_format = std.mem.zeroes(c.telecons_video_format),
 
     pub fn configure(self: *FramePresenter, cfg: api.PresenterConfig) api.Error!void {
         self.format.chroma = @intFromEnum(cfg.format.chroma);
@@ -710,8 +710,8 @@ const FramePresenter = struct {
 
     pub fn present(self: *FramePresenter, f: *const api.DecodedFrame, o: ?*const api.Overlay) api.Error!api.Presented {
         const r = try self.inner.present(f, o);
-        var fr = std.mem.zeroes(c.moonsec_frame);
-        fr.struct_size = @sizeOf(c.moonsec_frame);
+        var fr = std.mem.zeroes(c.telecons_frame);
+        fr.struct_size = @sizeOf(c.telecons_frame);
         fr.frame_id = f.frame_id;
         fr.width = f.image.width;
         fr.height = f.image.height;
@@ -801,7 +801,7 @@ const NetLink = if (options.iroh) struct {
     }
 
     /// client: each new connection goes to the same host and through admission, as
-    /// `moonsec_client_connect`'s first one did.
+    /// `telecons_client_connect`'s first one did.
     fn clientGate(ctx: *anyopaque, conn: iroh.Conn, _: *u32) iroh_pipe.IrohLink.Verdict {
         const n: *NetLink = @ptrCast(@alignCast(ctx));
         const rid = pair_cmd.remoteId(conn) catch return .retry;
@@ -838,14 +838,14 @@ const Session = struct {
     /// A multi-user client's view of the host's roster.
     view: core.multi.View = .{},
     /// Host: the client device (iroh sessions) and what it may do. Read on the session's
-    /// threads; `moonsec_host_set_permissions` changes it under the endpoint's lock.
+    /// threads; `telecons_host_set_permissions` changes it under the endpoint's lock.
     peer: ?pair.Id = null,
     perms: pair.allowlist.Perms = .full,
 
     // What `check` last reported.
     started: bool = false,
     ended_sent: bool = false,
-    last_format: c.moonsec_video_format = std.mem.zeroes(c.moonsec_video_format),
+    last_format: c.telecons_video_format = std.mem.zeroes(c.telecons_video_format),
     last_size: [2]u32 = .{ 0, 0 },
     relayed: bool = false,
     /// Who held input when last reported (a member id; `core.multi.host_id`: the host's user).
@@ -889,14 +889,14 @@ const Session = struct {
     fn state(s: *const Session) i32 {
         return switch (s.app) {
             .client => |*a| switch (a.s.state) {
-                .connecting => c.MOONSEC_STATE_CONNECTING,
-                .streaming => c.MOONSEC_STATE_STREAMING,
-                .ended => c.MOONSEC_STATE_ENDED,
+                .connecting => c.TELECONS_STATE_CONNECTING,
+                .streaming => c.TELECONS_STATE_STREAMING,
+                .ended => c.TELECONS_STATE_ENDED,
             },
             else => switch (s.hostSession().?.state) {
-                .waiting => c.MOONSEC_STATE_CONNECTING,
-                .streaming => c.MOONSEC_STATE_STREAMING,
-                .ended => c.MOONSEC_STATE_ENDED,
+                .waiting => c.TELECONS_STATE_CONNECTING,
+                .streaming => c.TELECONS_STATE_STREAMING,
+                .ended => c.TELECONS_STATE_ENDED,
             },
         };
     }
@@ -904,26 +904,26 @@ const Session = struct {
     fn endReason(s: *const Session) i32 {
         return switch (s.app) {
             .client => |*a| switch (a.s.end) {
-                .none => c.MOONSEC_END_NONE,
-                .closed => c.MOONSEC_END_CLOSED,
-                .host_bye => c.MOONSEC_END_PEER_CLOSED,
-                .peer_timeout, .connect_timeout => c.MOONSEC_END_TIMEOUT,
-                .pipe_closed => c.MOONSEC_END_TRANSPORT,
-                .failed => c.MOONSEC_END_FAILED,
+                .none => c.TELECONS_END_NONE,
+                .closed => c.TELECONS_END_CLOSED,
+                .host_bye => c.TELECONS_END_PEER_CLOSED,
+                .peer_timeout, .connect_timeout => c.TELECONS_END_TIMEOUT,
+                .pipe_closed => c.TELECONS_END_TRANSPORT,
+                .failed => c.TELECONS_END_FAILED,
             },
             else => switch (s.hostSession().?.end) {
-                .none => c.MOONSEC_END_NONE,
-                .closed => c.MOONSEC_END_CLOSED,
-                .client_bye => c.MOONSEC_END_PEER_CLOSED,
-                .peer_timeout => c.MOONSEC_END_TIMEOUT,
-                .pipe_closed => c.MOONSEC_END_TRANSPORT,
-                .failed => c.MOONSEC_END_FAILED,
+                .none => c.TELECONS_END_NONE,
+                .closed => c.TELECONS_END_CLOSED,
+                .client_bye => c.TELECONS_END_PEER_CLOSED,
+                .peer_timeout => c.TELECONS_END_TIMEOUT,
+                .pipe_closed => c.TELECONS_END_TRANSPORT,
+                .failed => c.TELECONS_END_FAILED,
             },
         };
     }
 
     /// The stream's format and size (zeros before there is one).
-    fn format(s: *const Session) struct { f: c.moonsec_video_format, w: u32, h: u32, fps: u32, bitrate: u64 } {
+    fn format(s: *const Session) struct { f: c.telecons_video_format, w: u32, h: u32, fps: u32, bitrate: u64 } {
         switch (s.app) {
             .host => |*a| return .{ .f = vf(a.s.codec, a.s.format), .w = a.size.width, .h = a.size.height, .fps = a.opts.fps, .bitrate = a.s.bitrate_bps },
             .member => |p| {
@@ -931,7 +931,7 @@ const Session = struct {
                 return .{ .f = vf(p.s.codec, p.s.format), .w = r.size.width, .h = r.size.height, .fps = r.opts.fps, .bitrate = p.s.bitrate_bps };
             },
             .client => |*a| {
-                const cf = a.s.config orelse return .{ .f = std.mem.zeroes(c.moonsec_video_format), .w = 0, .h = 0, .fps = 0, .bitrate = 0 };
+                const cf = a.s.config orelse return .{ .f = std.mem.zeroes(c.telecons_video_format), .w = 0, .h = 0, .fps = 0, .bitrate = 0 };
                 return .{ .f = vf(cf.codec, cf.format), .w = cf.width, .h = cf.height, .fps = cf.fps, .bitrate = cf.bitrate_bps };
             },
         }
@@ -978,11 +978,11 @@ const Session = struct {
     }
 };
 
-fn vf(codec: api.Codec, f: api.VideoFormat) c.moonsec_video_format {
+fn vf(codec: api.Codec, f: api.VideoFormat) c.telecons_video_format {
     return .{ .codec = @intFromEnum(codec), .chroma = @intFromEnum(f.chroma), .bit_depth = f.bit_depth, .color = @intFromEnum(f.color) };
 }
 
-fn sessionOf(p: ?*c.moonsec_session) ?*Session {
+fn sessionOf(p: ?*c.telecons_session) ?*Session {
     const s: *Session = @ptrCast(@alignCast(p orelse return null));
     return if (s.magic == magic) s else null;
 }
@@ -992,36 +992,36 @@ fn check(s: *Session) void {
     const e = s.ep;
     const st = s.state();
     const fmt = s.format();
-    var ev = std.mem.zeroes(c.moonsec_event);
+    var ev = std.mem.zeroes(c.telecons_event);
     ev.session = @ptrCast(s);
     ev.time_us = s.clock.now();
     ev.format = fmt.f;
     ev.width = fmt.w;
     ev.height = fmt.h;
-    if (!s.started and st == c.MOONSEC_STATE_STREAMING) {
+    if (!s.started and st == c.TELECONS_STATE_STREAMING) {
         s.started = true;
         s.last_format = fmt.f;
         s.last_size = .{ fmt.w, fmt.h };
-        ev.type = c.MOONSEC_EVENT_SESSION_STARTED;
+        ev.type = c.TELECONS_EVENT_SESSION_STARTED;
         e.push(ev);
     } else if (s.started and !s.ended_sent and (!std.meta.eql(s.last_format, fmt.f) or s.last_size[0] != fmt.w or s.last_size[1] != fmt.h)) {
         s.last_format = fmt.f;
         s.last_size = .{ fmt.w, fmt.h };
-        ev.type = c.MOONSEC_EVENT_FORMAT_CHANGED;
+        ev.type = c.TELECONS_EVENT_FORMAT_CHANGED;
         e.push(ev);
     }
     const relayed = s.pathStats().relayed;
     if (relayed != s.relayed) {
         s.relayed = relayed;
         var pe = ev;
-        pe.type = c.MOONSEC_EVENT_PATH_CHANGED;
+        pe.type = c.TELECONS_EVENT_PATH_CHANGED;
         pe.code = @intFromBool(relayed);
         e.push(pe);
     }
-    if (e.clip_mode == c.MOONSEC_CLIPBOARD_APP and s.clip.writes != s.clip_seen) {
+    if (e.clip_mode == c.TELECONS_CLIPBOARD_APP and s.clip.writes != s.clip_seen) {
         s.clip_seen = s.clip.writes;
         var ce = ev;
-        ce.type = c.MOONSEC_EVENT_CLIPBOARD;
+        ce.type = c.TELECONS_EVENT_CLIPBOARD;
         e.push(ce);
     }
     if (s.app == .client) {
@@ -1034,17 +1034,17 @@ fn check(s: *Session) void {
         if (s.view.have and (s.last_owner == null or s.last_owner.? != s.view.owner)) {
             s.last_owner = s.view.owner;
             var oe = ev;
-            oe.type = c.MOONSEC_EVENT_INPUT_OWNER;
+            oe.type = c.TELECONS_EVENT_INPUT_OWNER;
             // This client's session when it holds input, else NULL.
             oe.session = if (s.view.owner == s.view.you) @ptrCast(s) else null;
             oe.code = s.view.owner;
             e.push(oe);
         }
     }
-    if (!s.ended_sent and st == c.MOONSEC_STATE_ENDED) {
+    if (!s.ended_sent and st == c.TELECONS_STATE_ENDED) {
         s.ended_sent = true;
         var ee = ev;
-        ee.type = c.MOONSEC_EVENT_SESSION_ENDED;
+        ee.type = c.TELECONS_EVENT_SESSION_ENDED;
         ee.code = s.endReason();
         e.push(ee);
     }
@@ -1068,8 +1068,8 @@ const SessionError = error{ Unsupported, Backend, OutOfMemory };
 /// The clipboard the session syncs: the app's (in memory), the system's, or none.
 fn sessionClipboard(s: *Session) SessionError!?clipboard.Clipboard {
     return switch (s.ep.clip_mode) {
-        c.MOONSEC_CLIPBOARD_APP => s.clip.clipboard(),
-        c.MOONSEC_CLIPBOARD_SYSTEM => blk: {
+        c.TELECONS_CLIPBOARD_APP => s.clip.clipboard(),
+        c.TELECONS_CLIPBOARD_SYSTEM => blk: {
             s.sys_clip = clipboard.System.open() orelse return error.Unsupported;
             break :blk s.sys_clip.?.clipboard();
         },
@@ -1094,11 +1094,11 @@ fn newHostSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStrea
     } else s.clock = api.clockFn(wallNow);
     const cfg = e.hc;
     var be: api.HostBackend = undefined;
-    if (cfg.backend == c.MOONSEC_BACKEND_SYSTEM) {
+    if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
         // The OS's capture, encoder, audio and input (app/system.zig), on its clock.
         std.debug.assert(virtual == null);
         be = try system.openHost(gpa, .{
-            .audio = cfg.flags & c.MOONSEC_HOST_NO_AUDIO == 0,
+            .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
             .state_dir = e.state_path,
         });
         s.clock = be.clock;
@@ -1108,13 +1108,13 @@ fn newHostSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStrea
             .sleeper = if (virtual == null) wallSleep else null,
             .width = if (cfg.width != 0) cfg.width else 640,
             .height = if (cfg.height != 0) cfg.height else 360,
-            .audio = cfg.flags & c.MOONSEC_HOST_NO_AUDIO == 0,
+            .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
         }) catch return error.OutOfMemory;
         be = sh.backend();
         s.syn_host = sh;
     }
     errdefer be.deinit();
-    if (cfg.flags & c.MOONSEC_HOST_APP_INPUT != 0) {
+    if (cfg.flags & c.TELECONS_HOST_APP_INPUT != 0) {
         s.injector = .{ .s = s, .clock = s.clock, .ep = e };
         be.input = api.bind(api.InputInjector, AppInjector, &s.injector);
     }
@@ -1131,24 +1131,24 @@ fn newHostSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStrea
 }
 
 /// The host config as the apps' options.
-fn hostOptions(cfg: c.moonsec_host_config, codec: api.Codec, ctl: ?pipe_mod.ByteStream, clip: ?clipboard.Clipboard) apps.HostOptions {
+fn hostOptions(cfg: c.telecons_host_config, codec: api.Codec, ctl: ?pipe_mod.ByteStream, clip: ?clipboard.Clipboard) apps.HostOptions {
     return .{
         .fps = if (cfg.fps != 0) cfg.fps else 60,
         .bitrate_bps = if (cfg.bitrate_bps != 0) cfg.bitrate_bps else 10_000_000,
         .codec = codec,
-        .yuv444 = cfg.flags & c.MOONSEC_HOST_YUV444 != 0,
-        .ten_bit = cfg.flags & c.MOONSEC_HOST_TEN_BIT != 0,
-        .hdr = cfg.flags & c.MOONSEC_HOST_NO_HDR == 0,
+        .yuv444 = cfg.flags & c.TELECONS_HOST_YUV444 != 0,
+        .ten_bit = cfg.flags & c.TELECONS_HOST_TEN_BIT != 0,
+        .hdr = cfg.flags & c.TELECONS_HOST_NO_HDR == 0,
         .display = cfg.display,
         .window = cfg.window,
-        .focus_window = cfg.window != 0 and cfg.flags & c.MOONSEC_HOST_FOCUS_WINDOW != 0,
+        .focus_window = cfg.window != 0 and cfg.flags & c.TELECONS_HOST_FOCUS_WINDOW != 0,
         .width = cfg.width,
         .height = cfg.height,
-        .audio = cfg.flags & c.MOONSEC_HOST_NO_AUDIO == 0,
-        .tiles = cfg.flags & c.MOONSEC_HOST_TILES != 0,
+        .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
+        .tiles = cfg.flags & c.TELECONS_HOST_TILES != 0,
         .session = .{
-            .rate_control = cfg.flags & c.MOONSEC_HOST_RATE_CONTROL != 0,
-            .loss_policy = cfg.flags & c.MOONSEC_HOST_LOSS_POLICY != 0,
+            .rate_control = cfg.flags & c.TELECONS_HOST_RATE_CONTROL != 0,
+            .loss_policy = cfg.flags & c.TELECONS_HOST_LOSS_POLICY != 0,
         },
         .control_stream = ctl,
         .clipboard = clip,
@@ -1167,27 +1167,27 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
     } else s.clock = api.clockFn(wallNow);
     const cfg = e.cc;
     var be: api.ClientBackend = undefined;
-    if (cfg.backend == c.MOONSEC_BACKEND_SYSTEM) {
+    if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
         // The OS's decoder, window, audio and input (app/system.zig), on its clock.
         std.debug.assert(virtual == null);
         be = try system.openClient(gpa, .{
-            .title = "moonsec",
-            .audio = cfg.flags & c.MOONSEC_CLIENT_NO_AUDIO == 0,
-            .input = cfg.flags & c.MOONSEC_CLIENT_NO_OS_INPUT == 0,
+            .title = "telecons",
+            .audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0,
+            .input = cfg.flags & c.TELECONS_CLIENT_NO_OS_INPUT == 0,
         });
         s.clock = be.clock;
     } else {
         const sc = synthetic.openClient(gpa, .{
             .clock = s.clock,
-            // No scripted input: the app sends its own with moonsec_session_send_input.
+            // No scripted input: the app sends its own with telecons_session_send_input.
             .input_interval_us = 0,
-            .audio = cfg.flags & c.MOONSEC_CLIENT_NO_AUDIO == 0,
+            .audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0,
         }) catch return error.OutOfMemory;
         be = sc.backend();
         s.syn_client = sc;
     }
     errdefer be.deinit();
-    if (cfg.flags & c.MOONSEC_CLIENT_NO_OS_INPUT != 0) be.input = null;
+    if (cfg.flags & c.TELECONS_CLIENT_NO_OS_INPUT != 0) be.input = null;
     if (cfg.on_frame) |cb| {
         s.presenter = .{ .inner = be.presenter, .cb = cb, .ctx = cfg.frame_ctx };
         be.presenter = if (be.presenter.hasTiles()) api.bind(api.Presenter, FramePresenter.Tiled, @ptrCast(&s.presenter)) else api.bind(api.Presenter, FramePresenter, &s.presenter);
@@ -1197,13 +1197,13 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
     io().random(&nonce);
     s.app = .{
         .client = apps.ClientApp.init(gpa, be, .{
-            .windowed = cfg.flags & c.MOONSEC_CLIENT_FULLSCREEN == 0,
-            .audio = cfg.flags & c.MOONSEC_CLIENT_NO_AUDIO == 0,
+            .windowed = cfg.flags & c.TELECONS_CLIENT_FULLSCREEN == 0,
+            .audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0,
             .session = .{
                 .max_width = cfg.max_width,
                 .max_height = cfg.max_height,
                 .nonce = std.mem.readInt(u32, &nonce, .little) | 1,
-                .tiles = cfg.flags & c.MOONSEC_CLIENT_TILES != 0,
+                .tiles = cfg.flags & c.TELECONS_CLIENT_TILES != 0,
                 // Rosters from a multi-user host (spec/multi-user-v0.md).
                 .control = .{ .features = core.multi.feature_bit, .known = &core.multi.known },
             },
@@ -1226,9 +1226,9 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
 
 fn sessionError(err: SessionError) Status {
     return switch (err) {
-        error.OutOfMemory => fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{}),
-        error.Unsupported => fail(c.MOONSEC_ERR_UNSUPPORTED, "the backend is not available here, has no such codec, or there is no system clipboard", .{}),
-        error.Backend => fail(c.MOONSEC_ERR_BACKEND, "the backend failed to start", .{}),
+        error.OutOfMemory => fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{}),
+        error.Unsupported => fail(c.TELECONS_ERR_UNSUPPORTED, "the backend is not available here, has no such codec, or there is no system clipboard", .{}),
+        error.Backend => fail(c.TELECONS_ERR_BACKEND, "the backend failed to start", .{}),
     };
 }
 
@@ -1282,14 +1282,14 @@ fn removeSession(e: *Endpoint, s: *Session) void {
     var i: usize = 0;
     while (i < e.events.len) {
         const ev = e.events.at(i);
-        if (ev.session == @as(?*c.moonsec_session, @ptrCast(s))) {
+        if (ev.session == @as(?*c.telecons_session, @ptrCast(s))) {
             removeEventAt(&e.events, i);
         } else i += 1;
     }
 }
 
-fn removeEventAt(q: *std.Deque(c.moonsec_event), idx: usize) void {
-    var tmp: std.Deque(c.moonsec_event) = .empty;
+fn removeEventAt(q: *std.Deque(c.telecons_event), idx: usize) void {
+    var tmp: std.Deque(c.telecons_event) = .empty;
     var i: usize = 0;
     while (q.popFront()) |ev| : (i += 1) {
         if (i != idx) tmp.pushBack(gpa, ev) catch {};
@@ -1298,28 +1298,28 @@ fn removeEventAt(q: *std.Deque(c.moonsec_event), idx: usize) void {
     q.* = tmp;
 }
 
-/// Not part of the ABI (not in moonsec.h): tests drop a session's iroh connection as a
+/// Not part of the ABI (not in telecons.h): tests drop a session's iroh connection as a
 /// network failure would, to exercise reconnecting.
-export fn moonsec__test_drop_connection(p: ?*c.moonsec_session) Status {
+export fn telecons__test_drop_connection(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     if (!options.iroh) return noIroh();
     s.ep.lock();
     defer s.ep.unlock();
     switch (s.transport) {
         .iroh => |n| n.link.dropForTest(),
-        else => return fail(c.MOONSEC_ERR_UNSUPPORTED, "not an iroh session", .{}),
+        else => return fail(c.TELECONS_ERR_UNSUPPORTED, "not an iroh session", .{}),
     }
     return ok;
 }
 
-export fn moonsec_session_state(p: ?*c.moonsec_session) i32 {
+export fn telecons_session_state(p: ?*c.telecons_session) i32 {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
     return s.state();
 }
 
-export fn moonsec_session_close(p: ?*c.moonsec_session) Status {
+export fn telecons_session_close(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
@@ -1327,28 +1327,28 @@ export fn moonsec_session_close(p: ?*c.moonsec_session) Status {
     return ok;
 }
 
-export fn moonsec_session_release(p: ?*c.moonsec_session) void {
+export fn telecons_session_release(p: ?*c.telecons_session) void {
     if (sessionOf(p)) |s| if (s.run != null) releaseMember(s) else releaseSession(s);
 }
 
-export fn moonsec_session_send_input(p: ?*c.moonsec_session, in: ?*const c.moonsec_input) Status {
+export fn telecons_session_send_input(p: ?*c.telecons_session, in: ?*const c.telecons_input) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     const i = in orelse return invalid("input is NULL");
     s.ep.lock();
     defer s.ep.unlock();
     const a = switch (s.app) {
         .client => |*a| a,
-        .host, .member => return fail(c.MOONSEC_ERR_STATE, "input is sent from the client's session", .{}),
+        .host, .member => return fail(c.TELECONS_ERR_STATE, "input is sent from the client's session", .{}),
     };
-    if (a.s.state != .streaming) return fail(c.MOONSEC_ERR_STATE, "the session is not streaming", .{});
+    if (a.s.state != .streaming) return fail(c.TELECONS_ERR_STATE, "the session is not streaming", .{});
     const t = if (i.time_us != 0) i.time_us else s.clock.now();
     const what: api.InputEvent.What = switch (i.kind) {
-        c.MOONSEC_INPUT_KEY => .{ .key = .{ .code = @truncate(i.code), .down = i.down != 0 } },
-        c.MOONSEC_INPUT_BUTTON => .{ .button = .{ .code = @truncate(i.code), .down = i.down != 0 } },
-        c.MOONSEC_INPUT_SCROLL => .{ .scroll = .{ .dx = i.x, .dy = i.y } },
-        c.MOONSEC_INPUT_MOVE_REL => .{ .move_rel = .{ .dx = i.x, .dy = i.y } },
-        c.MOONSEC_INPUT_MOVE_ABS => .{ .move_abs = .{ .x = @intCast(std.math.clamp(i.x, 0, 65535)), .y = @intCast(std.math.clamp(i.y, 0, 65535)) } },
-        c.MOONSEC_INPUT_GAMEPAD => blk: {
+        c.TELECONS_INPUT_KEY => .{ .key = .{ .code = @truncate(i.code), .down = i.down != 0 } },
+        c.TELECONS_INPUT_BUTTON => .{ .button = .{ .code = @truncate(i.code), .down = i.down != 0 } },
+        c.TELECONS_INPUT_SCROLL => .{ .scroll = .{ .dx = i.x, .dy = i.y } },
+        c.TELECONS_INPUT_MOVE_REL => .{ .move_rel = .{ .dx = i.x, .dy = i.y } },
+        c.TELECONS_INPUT_MOVE_ABS => .{ .move_abs = .{ .x = @intCast(std.math.clamp(i.x, 0, 65535)), .y = @intCast(std.math.clamp(i.y, 0, 65535)) } },
+        c.TELECONS_INPUT_GAMEPAD => blk: {
             if (i.code > 3) return invalid("gamepad index must be 0..3");
             break :blk .{ .pad = .{ .index = @intCast(i.code), .state = if (i.down != 0) .{
                 .buttons = i.pad_buttons,
@@ -1366,46 +1366,46 @@ export fn moonsec_session_send_input(p: ?*c.moonsec_session, in: ?*const c.moons
     return ok;
 }
 
-export fn moonsec_session_request_input(p: ?*c.moonsec_session) Status {
+export fn telecons_session_request_input(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
     const a = switch (s.app) {
         .client => |*a| a,
-        else => return fail(c.MOONSEC_ERR_STATE, "input is requested from the client's session", .{}),
+        else => return fail(c.TELECONS_ERR_STATE, "input is requested from the client's session", .{}),
     };
-    if (!s.view.have) return fail(c.MOONSEC_ERR_STATE, "the host is not a multi-user host, or its roster has not come yet", .{});
+    if (!s.view.have) return fail(c.TELECONS_ERR_STATE, "the host is not a multi-user host, or its roster has not come yet", .{});
     a.s.control.send(.{ .type = core.multi.msg.input_request, .body = &core.multi.msg.encodeRequest(true) }, core.multi.feature_bit) catch
-        return fail(c.MOONSEC_ERR_STATE, "the control channel is not up", .{});
+        return fail(c.TELECONS_ERR_STATE, "the control channel is not up", .{});
     return ok;
 }
 
-export fn moonsec_session_clipboard_set(p: ?*c.moonsec_session, text: ?[*]const u8, len: usize) Status {
+export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]const u8, len: usize) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     if (text == null and len > 0) return invalid("text is NULL");
     s.ep.lock();
     defer s.ep.unlock();
-    if (s.ep.clip_mode != c.MOONSEC_CLIPBOARD_APP) return fail(c.MOONSEC_ERR_STATE, "the clipboard mode is not MOONSEC_CLIPBOARD_APP", .{});
+    if (s.ep.clip_mode != c.TELECONS_CLIPBOARD_APP) return fail(c.TELECONS_ERR_STATE, "the clipboard mode is not TELECONS_CLIPBOARD_APP", .{});
     if (!std.unicode.utf8ValidateSlice(if (len > 0) text.?[0..len] else "")) return invalid("text is not UTF-8");
-    s.clip.set(if (len > 0) text.?[0..len] else "") catch return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+    s.clip.set(if (len > 0) text.?[0..len] else "") catch return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     // Our own copy is not news for the app.
     s.clip_seen = s.clip.writes;
     return ok;
 }
 
-export fn moonsec_session_clipboard_get(p: ?*c.moonsec_session, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+export fn telecons_session_clipboard_get(p: ?*c.telecons_session, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
-    if (s.ep.clip_mode != c.MOONSEC_CLIPBOARD_APP) return fail(c.MOONSEC_ERR_STATE, "the clipboard mode is not MOONSEC_CLIPBOARD_APP", .{});
+    if (s.ep.clip_mode != c.TELECONS_CLIPBOARD_APP) return fail(c.TELECONS_ERR_STATE, "the clipboard mode is not TELECONS_CLIPBOARD_APP", .{});
     return outStr(s.clip.get() orelse "", buf, cap, len);
 }
 
-export fn moonsec_session_format(p: ?*c.moonsec_session, f: ?*c.moonsec_video_format, w: ?*u32, h: ?*u32) Status {
+export fn telecons_session_format(p: ?*c.telecons_session, f: ?*c.telecons_video_format, w: ?*u32, h: ?*u32) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
-    if (!s.started) return fail(c.MOONSEC_ERR_STATE, "the session has not started streaming", .{});
+    if (!s.started) return fail(c.TELECONS_ERR_STATE, "the session has not started streaming", .{});
     const fmt = s.format();
     if (f) |x| x.* = fmt.f;
     if (w) |x| x.* = fmt.w;
@@ -1413,14 +1413,14 @@ export fn moonsec_session_format(p: ?*c.moonsec_session, f: ?*c.moonsec_video_fo
     return ok;
 }
 
-fn stageOut(st: core.telemetry.StageStats) c.moonsec_stage_stats {
+fn stageOut(st: core.telemetry.StageStats) c.telecons_stage_stats {
     return .{ .count = st.count, .reserved = 0, .min_us = st.min, .mean_us = st.mean, .p50_us = st.p50, .p95_us = st.p95, .p99_us = st.p99, .max_us = st.max };
 }
 
-export fn moonsec_session_telemetry(p: ?*c.moonsec_session, out: ?*c.moonsec_telemetry) Status {
+export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telecons_telemetry) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     const o = out orelse return invalid("out is NULL");
-    var t = std.mem.zeroes(c.moonsec_telemetry);
+    var t = std.mem.zeroes(c.telecons_telemetry);
     s.ep.lock();
     defer s.ep.unlock();
     t.state = s.state();
@@ -1433,8 +1433,8 @@ export fn moonsec_session_telemetry(p: ?*c.moonsec_session, out: ?*c.moonsec_tel
     t.bitrate_bps = fmt.bitrate;
     const path = s.pathStats();
     t.pacing_bps = path.pacing_bps;
-    if (path.relayed) t.flags |= c.MOONSEC_TELEMETRY_RELAYED;
-    if (path.stalled) t.flags |= c.MOONSEC_TELEMETRY_STALLED;
+    if (path.relayed) t.flags |= c.TELECONS_TELEMETRY_RELAYED;
+    if (path.stalled) t.flags |= c.TELECONS_TELEMETRY_STALLED;
     t.stage_count = core.telemetry.Stage.count;
     const now = s.clock.now();
     var snap: core.telemetry.Snapshot = undefined;
@@ -1451,7 +1451,7 @@ export fn moonsec_session_telemetry(p: ?*c.moonsec_session, out: ?*c.moonsec_tel
             t.input_events = st.inputs_applied;
             t.path_changes = st.path_changes;
             t.reconnects = st.reconnects;
-            if (hs.offset != null) t.flags |= c.MOONSEC_TELEMETRY_CLOCK_SYNCED;
+            if (hs.offset != null) t.flags |= c.TELECONS_TELEMETRY_CLOCK_SYNCED;
             snap = hs.tele.snapshot();
         },
         .client => |*a| {
@@ -1465,12 +1465,12 @@ export fn moonsec_session_telemetry(p: ?*c.moonsec_session, out: ?*c.moonsec_tel
             t.input_events = st.input_events;
             t.path_changes = st.path_changes;
             t.reconnects = st.reconnects;
-            if (ov.clock_synced) t.flags |= c.MOONSEC_TELEMETRY_CLOCK_SYNCED;
+            if (ov.clock_synced) t.flags |= c.TELECONS_TELEMETRY_CLOCK_SYNCED;
             snap = ov.telemetry;
         },
     }
     for (snap.stages, 0..) |st, i| t.stages[i] = stageOut(st);
-    if (!writeOut(c.moonsec_telemetry, o, t)) return invalid("out.struct_size is too small");
+    if (!writeOut(c.telecons_telemetry, o, t)) return invalid("out.struct_size is too small");
     return ok;
 }
 
@@ -1493,37 +1493,37 @@ const Loopback = struct {
     }
 };
 
-fn loopbackOf(p: ?*c.moonsec_loopback) ?*Loopback {
+fn loopbackOf(p: ?*c.telecons_loopback) ?*Loopback {
     const l: *Loopback = @ptrCast(@alignCast(p orelse return null));
     return if (l.magic == magic) l else null;
 }
 
-export fn moonsec_loopback_create(config: ?*const c.moonsec_loopback_config, out: ?*?*c.moonsec_loopback) Status {
+export fn telecons_loopback_create(config: ?*const c.telecons_loopback_config, out: ?*?*c.telecons_loopback) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
-    const cfg = readIn(c.moonsec_loopback_config, config) orelse return invalid("config is NULL or struct_size is too small");
+    const cfg = readIn(c.telecons_loopback_config, config) orelse return invalid("config is NULL or struct_size is too small");
     const profile: simrun.Profile = switch (cfg.profile) {
-        c.MOONSEC_PROFILE_CLEAN => .clean,
-        c.MOONSEC_PROFILE_LAN => .lan,
-        c.MOONSEC_PROFILE_WAN => .wan,
+        c.TELECONS_PROFILE_CLEAN => .clean,
+        c.TELECONS_PROFILE_LAN => .lan,
+        c.TELECONS_PROFILE_WAN => .wan,
         else => return invalid("unknown profile"),
     };
-    const net = gpa.create(simnet.Net) catch return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+    const net = gpa.create(simnet.Net) catch return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     net.init(gpa, .{ .seed = if (cfg.seed != 0) cfg.seed else 1, .a_to_b = profile.link(), .b_to_a = profile.link() }) catch {
         gpa.destroy(net);
-        return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+        return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     };
     const l = gpa.create(Loopback) catch {
         net.deinit();
         gpa.destroy(net);
-        return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+        return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     };
     l.* = .{ .net = net };
     o.* = @ptrCast(l);
     return ok;
 }
 
-export fn moonsec_loopback_destroy(p: ?*c.moonsec_loopback) void {
+export fn telecons_loopback_destroy(p: ?*c.telecons_loopback) void {
     const l = loopbackOf(p) orelse return;
     // Sessions still on it are the caller's bug; free them with their endpoints' locks.
     if (l.host) |s| releaseSession(s);
@@ -1534,7 +1534,7 @@ export fn moonsec_loopback_destroy(p: ?*c.moonsec_loopback) void {
     gpa.destroy(l);
 }
 
-export fn moonsec_loopback_now(p: ?*c.moonsec_loopback) i64 {
+export fn telecons_loopback_now(p: ?*c.telecons_loopback) i64 {
     const l = loopbackOf(p) orelse return invalid("not a loopback");
     l.lock();
     defer l.unlock();
@@ -1543,7 +1543,7 @@ export fn moonsec_loopback_now(p: ?*c.moonsec_loopback) i64 {
 
 const loop_step_us: Micros = 250;
 
-export fn moonsec_loopback_advance(p: ?*c.moonsec_loopback, us: i64) Status {
+export fn telecons_loopback_advance(p: ?*c.telecons_loopback, us: i64) Status {
     const l = loopbackOf(p) orelse return invalid("not a loopback");
     if (us < 0) return invalid("us is negative");
     l.lock();
@@ -1551,7 +1551,7 @@ export fn moonsec_loopback_advance(p: ?*c.moonsec_loopback, us: i64) Status {
     const end = l.t + us;
     while (l.t < end) {
         l.t = @min(l.t + loop_step_us, end);
-        l.net.runUntil(l.t) catch return fail(c.MOONSEC_ERR_INTERNAL, "the simulated network failed", .{});
+        l.net.runUntil(l.t) catch return fail(c.TELECONS_ERR_INTERNAL, "the simulated network failed", .{});
         for ([_]?*Session{ l.host, l.client }) |maybe| if (maybe) |s| {
             s.ep.lock();
             defer s.ep.unlock();
@@ -1564,7 +1564,7 @@ export fn moonsec_loopback_advance(p: ?*c.moonsec_loopback, us: i64) Status {
     return ok;
 }
 
-export fn moonsec_host_listen_loopback(h: ?*c.moonsec_host, lp: ?*c.moonsec_loopback, out: ?*?*c.moonsec_session) Status {
+export fn telecons_host_listen_loopback(h: ?*c.telecons_host, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     const l = loopbackOf(lp) orelse return invalid("not a loopback");
     if (out) |o| o.* = null;
@@ -1572,20 +1572,20 @@ export fn moonsec_host_listen_loopback(h: ?*c.moonsec_host, lp: ?*c.moonsec_loop
     defer l.unlock();
     e.lock();
     defer e.unlock();
-    if (l.host != null) return fail(c.MOONSEC_ERR_STATE, "a host is already on this loopback", .{});
-    if (e.hc.backend == c.MOONSEC_BACKEND_SYSTEM) return fail(c.MOONSEC_ERR_UNSUPPORTED, "the loopback runs in virtual time: system backends need iroh", .{});
-    if (e.activeSession()) return fail(c.MOONSEC_ERR_STATE, "the host already has a session", .{});
+    if (l.host != null) return fail(c.TELECONS_ERR_STATE, "a host is already on this loopback", .{});
+    if (e.hc.backend == c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the loopback runs in virtual time: system backends need iroh", .{});
+    if (e.activeSession()) return fail(c.TELECONS_ERR_STATE, "the host already has a session", .{});
     const s = newHostSession(e, l.net.pipeFor(.a), l.net.streamFor(.a), .{ .loopback = l }, l, null, .full) catch |err| return sessionError(err);
     e.sessions.append(gpa, s) catch {
         s.deinit();
-        return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+        return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     };
     l.host = s;
     if (out) |o| o.* = @ptrCast(s);
     return ok;
 }
 
-export fn moonsec_client_connect_loopback(h: ?*c.moonsec_client, lp: ?*c.moonsec_loopback, out: ?*?*c.moonsec_session) Status {
+export fn telecons_client_connect_loopback(h: ?*c.telecons_client, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     const l = loopbackOf(lp) orelse return invalid("not a loopback");
     if (out) |o| o.* = null;
@@ -1593,13 +1593,13 @@ export fn moonsec_client_connect_loopback(h: ?*c.moonsec_client, lp: ?*c.moonsec
     defer l.unlock();
     e.lock();
     defer e.unlock();
-    if (l.client != null) return fail(c.MOONSEC_ERR_STATE, "a client is already on this loopback", .{});
-    if (e.cc.backend == c.MOONSEC_BACKEND_SYSTEM) return fail(c.MOONSEC_ERR_UNSUPPORTED, "the loopback runs in virtual time: system backends need iroh", .{});
-    if (e.activeSession()) return fail(c.MOONSEC_ERR_STATE, "the client already has a session", .{});
+    if (l.client != null) return fail(c.TELECONS_ERR_STATE, "a client is already on this loopback", .{});
+    if (e.cc.backend == c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the loopback runs in virtual time: system backends need iroh", .{});
+    if (e.activeSession()) return fail(c.TELECONS_ERR_STATE, "the client already has a session", .{});
     const s = newClientSession(e, l.net.pipeFor(.b), l.net.streamFor(.b), .{ .loopback = l }, l) catch |err| return sessionError(err);
     e.sessions.append(gpa, s) catch {
         s.deinit();
-        return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+        return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
     };
     l.client = s;
     if (out) |o| o.* = @ptrCast(s);
@@ -1610,12 +1610,12 @@ export fn moonsec_client_connect_loopback(h: ?*c.moonsec_client, lp: ?*c.moonsec
 // iroh: listen, connect, pairing
 
 fn noIroh() Status {
-    return fail(c.MOONSEC_ERR_UNSUPPORTED, "this build has no iroh transport (MOONSEC_FEATURE_IROH)", .{});
+    return fail(c.TELECONS_ERR_UNSUPPORTED, "this build has no iroh transport (TELECONS_FEATURE_IROH)", .{});
 }
 
 fn irohErr(comptime what: []const u8) Status {
     if (!options.iroh) return noIroh();
-    return fail(c.MOONSEC_ERR_TRANSPORT, what ++ ": {s}", .{iroh.lastError()});
+    return fail(c.TELECONS_ERR_TRANSPORT, what ++ ": {s}", .{iroh.lastError()});
 }
 
 /// Bind the endpoint's iroh endpoint once (lock held).
@@ -1623,13 +1623,13 @@ fn bindIroh(e: *Endpoint) Status {
     if (!options.iroh) return noIroh();
     if (e.net.ep != null) return ok;
     pair_cmd.initIroh() catch return irohErr("iroh init");
-    const any_relay = e.relay_mode != c.MOONSEC_RELAY_DISABLED;
+    const any_relay = e.relay_mode != c.TELECONS_RELAY_DISABLED;
     const ep = iroh.Endpoint.bind(.{
         .secret_key = &e.identity.secret,
         .alpn = if (e.role == .host) pair_cmd.alpn else "",
         .relay_mode = switch (e.relay_mode) {
-            c.MOONSEC_RELAY_DEFAULT => .default,
-            c.MOONSEC_RELAY_CUSTOM => .custom_only,
+            c.TELECONS_RELAY_DEFAULT => .default,
+            c.TELECONS_RELAY_CUSTOM => .custom_only,
             else => .disabled,
         },
         .relay_urls = if (e.relay_url) |u| u.ptr else null,
@@ -1641,15 +1641,15 @@ fn bindIroh(e: *Endpoint) Status {
     return ok;
 }
 
-export fn moonsec_host_listen(h: ?*c.moonsec_host) Status {
+export fn telecons_host_listen(h: ?*c.telecons_host) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
     defer e.unlock();
-    if (e.net.accept != null) return fail(c.MOONSEC_ERR_STATE, "already listening", .{});
+    if (e.net.accept != null) return fail(c.TELECONS_ERR_STATE, "already listening", .{});
     const st = bindIroh(e);
     if (st != ok) return st;
-    e.net.accept = io().concurrent(acceptLoop, .{e}) catch return fail(c.MOONSEC_ERR_INTERNAL, "cannot start the accept thread", .{});
+    e.net.accept = io().concurrent(acceptLoop, .{e}) catch return fail(c.TELECONS_ERR_INTERNAL, "cannot start the accept thread", .{});
     return ok;
 }
 
@@ -1659,19 +1659,19 @@ fn addrTicket(e: *Endpoint, buf: []u8) ![]u8 {
     return (pair.Ticket{ .host_id = e.identity.id, .addr = addr }).encode(buf);
 }
 
-export fn moonsec_host_ticket(h: ?*c.moonsec_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+export fn telecons_host_ticket(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
     defer e.unlock();
-    if (e.net.ep == null) return fail(c.MOONSEC_ERR_STATE, "call moonsec_host_listen first", .{});
+    if (e.net.ep == null) return fail(c.TELECONS_ERR_STATE, "call telecons_host_listen first", .{});
     var tb: [pair.ticket.max_text]u8 = undefined;
     const t = addrTicket(e, &tb) catch return irohErr("ticket");
     return outStr(t, buf, cap, len);
 }
 
-fn peerEvent(ty: u32, id: *const pair.Id, name: []const u8, code: i32) c.moonsec_event {
-    var ev = std.mem.zeroes(c.moonsec_event);
+fn peerEvent(ty: u32, id: *const pair.Id, name: []const u8, code: i32) c.telecons_event {
+    var ev = std.mem.zeroes(c.telecons_event);
     ev.type = ty;
     ev.code = code;
     fixedStr(&ev.peer_id, &pair.id.toHex(id));
@@ -1713,8 +1713,8 @@ fn closeWindowIfDone(e: *Endpoint) void {
         if (w.isOpen(now)) return;
         // Full only because a pairing awaits its confirm: keep it until that settles.
         if (w.pending > 0 and now < w.deadline_us and w.attempts_left > 0) return;
-        var ev = std.mem.zeroes(c.moonsec_event);
-        ev.type = c.MOONSEC_EVENT_PAIR_CLOSED;
+        var ev = std.mem.zeroes(c.telecons_event);
+        ev.type = c.TELECONS_EVENT_PAIR_CLOSED;
         ev.code = @intCast(e.net.paired_in_window);
         e.push(ev);
         e.net.window = null;
@@ -1778,19 +1778,19 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
                     e.allow.put(.{ .id = pd.peer_id, .paired_unix_s = pair_cmd.unixNow(io()), .name = pd.name() }) catch {};
                     e.saveAllow();
                     e.net.paired_in_window += 1;
-                    e.push(peerEvent(c.MOONSEC_EVENT_PAIRED, &pd.peer_id, pd.name(), 0));
+                    e.push(peerEvent(c.TELECONS_EVENT_PAIRED, &pd.peer_id, pd.name(), 0));
                 },
-                .failed => |why| e.push(peerEvent(c.MOONSEC_EVENT_PAIR_FAILED, &peer_id, "", switch (why) {
-                    .bad_proof, .locked => c.MOONSEC_PAIR_FAIL_BAD_PROOF,
-                    .expired, .no_window => c.MOONSEC_PAIR_FAIL_EXPIRED,
-                    else => c.MOONSEC_PAIR_FAIL_OTHER,
+                .failed => |why| e.push(peerEvent(c.TELECONS_EVENT_PAIR_FAILED, &peer_id, "", switch (why) {
+                    .bad_proof, .locked => c.TELECONS_PAIR_FAIL_BAD_PROOF,
+                    .expired, .no_window => c.TELECONS_PAIR_FAIL_EXPIRED,
+                    else => c.TELECONS_PAIR_FAIL_OTHER,
                 })),
             }
         },
         .admit => {
             e.lock();
             const paired = e.allow.contains(&peer_id);
-            const need = e.flags & c.MOONSEC_HOST_INSECURE_NO_PAIRING == 0;
+            const need = e.flags & c.TELECONS_HOST_INSECURE_NO_PAIRING == 0;
             // A client of a live session coming back on a new connection (it dropped):
             // it keeps its session, so it does not count against max_clients.
             const back = liveLink(e, &peer_id) != null;
@@ -1809,7 +1809,7 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
                 conn.deinit(pair_cmd.close_not_paired);
                 e.lock();
                 defer e.unlock();
-                e.push(peerEvent(c.MOONSEC_EVENT_REFUSED, &peer_id, "", if (busy) 1 else 0));
+                e.push(peerEvent(c.TELECONS_EVENT_REFUSED, &peer_id, "", if (busy) 1 else 0));
                 return;
             }
             if (back) {
@@ -1959,15 +1959,15 @@ fn joinMulti(e: *Endpoint, n: *NetLink, name: []const u8) !*Session {
 fn newRun(e: *Endpoint) !*MultiRun {
     const cfg = e.hc;
     var be: api.HostBackend = undefined;
-    if (cfg.backend == c.MOONSEC_BACKEND_SYSTEM) {
-        be = try system.openHost(gpa, .{ .audio = cfg.flags & c.MOONSEC_HOST_NO_AUDIO == 0, .state_dir = e.state_path });
+    if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
+        be = try system.openHost(gpa, .{ .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0, .state_dir = e.state_path });
     } else {
         const sh = synthetic.openHost(gpa, .{
             .clock = api.clockFn(wallNow),
             .sleeper = wallSleep,
             .width = if (cfg.width != 0) cfg.width else 640,
             .height = if (cfg.height != 0) cfg.height else 360,
-            .audio = cfg.flags & c.MOONSEC_HOST_NO_AUDIO == 0,
+            .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
         }) catch return error.OutOfMemory;
         be = sh.backend();
     }
@@ -1975,7 +1975,7 @@ fn newRun(e: *Endpoint) !*MultiRun {
     const r = try gpa.create(MultiRun);
     errdefer gpa.destroy(r);
     r.* = .{ .ep = e, .app = undefined };
-    if (cfg.flags & c.MOONSEC_HOST_APP_INPUT != 0) {
+    if (cfg.flags & c.TELECONS_HOST_APP_INPUT != 0) {
         r.injector = .{ .run = r, .clock = be.clock, .ep = e };
         be.input = api.bind(api.InputInjector, AppInjector, &r.injector);
     }
@@ -2014,8 +2014,8 @@ fn multiHook(p: *anyopaque) void {
     const owner = r.app.m.roster.owner;
     if (r.last_owner == null or r.last_owner.? != owner) {
         r.last_owner = owner;
-        var ev = std.mem.zeroes(c.moonsec_event);
-        ev.type = c.MOONSEC_EVENT_INPUT_OWNER;
+        var ev = std.mem.zeroes(c.telecons_event);
+        ev.type = c.TELECONS_EVENT_INPUT_OWNER;
         ev.session = @ptrCast(r.memberById(owner));
         ev.code = owner;
         ev.time_us = now;
@@ -2048,16 +2048,16 @@ fn releaseMember(s: *Session) void {
     r.deinit();
 }
 
-export fn moonsec_host_pair_begin(h: ?*c.moonsec_host, config: ?*const c.moonsec_pair_config, info: ?*c.moonsec_pair_info) Status {
+export fn telecons_host_pair_begin(h: ?*c.telecons_host, config: ?*const c.telecons_pair_config, info: ?*c.telecons_pair_info) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
-    const cfg = readIn(c.moonsec_pair_config, config) orelse return invalid("config is NULL or struct_size is too small");
+    const cfg = readIn(c.telecons_pair_config, config) orelse return invalid("config is NULL or struct_size is too small");
     const out = info orelse return invalid("info is NULL");
-    if (out.struct_size < @sizeOf(c.moonsec_pair_info)) return invalid("info.struct_size is too small");
-    if (cfg.method > c.MOONSEC_PAIR_PIN_ONLY) return invalid("unknown pairing method");
+    if (out.struct_size < @sizeOf(c.telecons_pair_info)) return invalid("info.struct_size is too small");
+    if (cfg.method > c.TELECONS_PAIR_PIN_ONLY) return invalid("unknown pairing method");
     e.lock();
     defer e.unlock();
-    if (e.net.ep == null or e.net.accept == null) return fail(c.MOONSEC_ERR_STATE, "call moonsec_host_listen first", .{});
+    if (e.net.ep == null or e.net.accept == null) return fail(c.TELECONS_ERR_STATE, "call telecons_host_listen first", .{});
     var rnd: [32]u8 = undefined;
     io().random(&rnd);
     const pin = while (true) {
@@ -2066,39 +2066,39 @@ export fn moonsec_host_pair_begin(h: ?*c.moonsec_host, config: ?*const c.moonsec
     };
     const seconds: u32 = if (cfg.seconds != 0) cfg.seconds else 120;
     const window: ex.Window = .{
-        .secret = if (cfg.method == c.MOONSEC_PAIR_PIN_ONLY) null else rnd[0..16].*,
-        .pin = if (cfg.method == c.MOONSEC_PAIR_QR_ONLY) null else pin,
+        .secret = if (cfg.method == c.TELECONS_PAIR_PIN_ONLY) null else rnd[0..16].*,
+        .pin = if (cfg.method == c.TELECONS_PAIR_QR_ONLY) null else pin,
         .deadline_us = wallNow() + @as(Micros, seconds) * std.time.us_per_s,
         .pairings_left = @intCast(@min(@max(cfg.pairings, 1), 255)),
     };
     var abuf: [4096]u8 = undefined;
     const addr = e.net.ep.?.ticket(&abuf) catch return irohErr("ticket");
-    var r = std.mem.zeroes(c.moonsec_pair_info);
+    var r = std.mem.zeroes(c.telecons_pair_info);
     r.seconds = seconds;
     var tb: [pair.ticket.max_text]u8 = undefined;
-    const at = (pair.Ticket{ .host_id = e.identity.id, .addr = addr }).encode(&tb) catch return fail(c.MOONSEC_ERR_INTERNAL, "ticket too long", .{});
-    if (at.len >= r.addr_ticket.len) return fail(c.MOONSEC_ERR_INTERNAL, "ticket too long", .{});
+    const at = (pair.Ticket{ .host_id = e.identity.id, .addr = addr }).encode(&tb) catch return fail(c.TELECONS_ERR_INTERNAL, "ticket too long", .{});
+    if (at.len >= r.addr_ticket.len) return fail(c.TELECONS_ERR_INTERNAL, "ticket too long", .{});
     fixedStr(&r.addr_ticket, at);
     if (window.secret) |sec| {
         const expires = pair_cmd.unixNow(io()) + seconds;
-        const qt = (pair.Ticket{ .host_id = e.identity.id, .secret = sec, .expires_unix_s = expires, .addr = addr }).encode(&tb) catch return fail(c.MOONSEC_ERR_INTERNAL, "ticket too long", .{});
-        if (qt.len >= r.qr_ticket.len) return fail(c.MOONSEC_ERR_INTERNAL, "ticket too long", .{});
+        const qt = (pair.Ticket{ .host_id = e.identity.id, .secret = sec, .expires_unix_s = expires, .addr = addr }).encode(&tb) catch return fail(c.TELECONS_ERR_INTERNAL, "ticket too long", .{});
+        if (qt.len >= r.qr_ticket.len) return fail(c.TELECONS_ERR_INTERNAL, "ticket too long", .{});
         fixedStr(&r.qr_ticket, qt);
     }
     if (window.pin) |p| fixedStr(&r.pin, &p);
     e.net.window = window;
     e.net.window_gen +%= 1;
     e.net.paired_in_window = 0;
-    _ = writeOut(c.moonsec_pair_info, out, r);
+    _ = writeOut(c.telecons_pair_info, out, r);
     return ok;
 }
 
-export fn moonsec_host_set_permissions(h: ?*c.moonsec_host, peer_id: ?[*:0]const u8, perms: u32) Status {
+export fn telecons_host_set_permissions(h: ?*c.telecons_host, peer_id: ?[*:0]const u8, perms: u32) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     const text = peer_id orelse return invalid("peer_id is NULL");
     const id = pair.id.parseHex(std.mem.span(text)) orelse return invalid("peer_id is not a 64 hex digit endpoint ID");
-    if (perms & ~@as(u32, c.MOONSEC_PERM_ALL) != 0) return invalid("unknown permission bits");
-    const p: pair.allowlist.Perms = .{ .input = perms & c.MOONSEC_PERM_INPUT != 0, .clipboard = perms & c.MOONSEC_PERM_CLIPBOARD != 0 };
+    if (perms & ~@as(u32, c.TELECONS_PERM_ALL) != 0) return invalid("unknown permission bits");
+    const p: pair.allowlist.Perms = .{ .input = perms & c.TELECONS_PERM_INPUT != 0, .clipboard = perms & c.TELECONS_PERM_CLIPBOARD != 0 };
     e.lock();
     defer e.unlock();
     for (e.allow.entries.items) |*entry| {
@@ -2119,10 +2119,10 @@ export fn moonsec_host_set_permissions(h: ?*c.moonsec_host, peer_id: ?[*:0]const
         };
         return ok;
     }
-    return fail(c.MOONSEC_ERR_REFUSED, "{s} is not paired with this host", .{&pair.id.short(&id)});
+    return fail(c.TELECONS_ERR_REFUSED, "{s} is not paired with this host", .{&pair.id.short(&id)});
 }
 
-export fn moonsec_host_pair_end(h: ?*c.moonsec_host) Status {
+export fn telecons_host_pair_end(h: ?*c.telecons_host) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
@@ -2130,20 +2130,20 @@ export fn moonsec_host_pair_end(h: ?*c.moonsec_host) Status {
     if (e.net.window == null) return ok;
     e.net.window = null;
     e.net.window_gen +%= 1;
-    var ev = std.mem.zeroes(c.moonsec_event);
-    ev.type = c.MOONSEC_EVENT_PAIR_CLOSED;
+    var ev = std.mem.zeroes(c.telecons_event);
+    ev.type = c.TELECONS_EVENT_PAIR_CLOSED;
     ev.code = @intCast(e.net.paired_in_window);
     e.push(ev);
     return ok;
 }
 
-/// Decode a ticket: a moonsec ticket ("MOONSEC1:...") gives the host's ID and iroh address,
+/// Decode a ticket: a telecons ticket ("TELECONS1:...") gives the host's ID and iroh address,
 /// anything else is taken as a bare iroh address.
 const Target = struct { host_id: ?pair.Id, addr: [:0]u8, secret: ?[pair.ticket.secret_len]u8, expired: bool };
 
 fn decodeTicket(text: []const u8) !Target {
     const t = std.mem.trim(u8, text, " \r\n\t");
-    if (std.mem.startsWith(u8, t, "MOONSEC")) {
+    if (std.mem.startsWith(u8, t, "TELECONS")) {
         var scratch: [pair.ticket.max_binary]u8 = undefined;
         const tk = try pair.Ticket.decode(t, &scratch);
         return .{ .host_id = tk.host_id, .addr = try gpa.dupeZ(u8, tk.addr), .secret = tk.secret, .expired = tk.expired(pair_cmd.unixNow(io())) };
@@ -2151,7 +2151,7 @@ fn decodeTicket(text: []const u8) !Target {
     return .{ .host_id = null, .addr = try gpa.dupeZ(u8, t), .secret = null, .expired = false };
 }
 
-export fn moonsec_client_connect(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, timeout_ms: u32, out: ?*?*c.moonsec_session) Status {
+export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]const u8, timeout_ms: u32, out: ?*?*c.telecons_session) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     if (out) |o| o.* = null;
     const text = span(ticket) orelse return invalid("ticket is NULL");
@@ -2159,14 +2159,14 @@ export fn moonsec_client_connect(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, 
     {
         e.lock();
         defer e.unlock();
-        if (e.activeSession()) return fail(c.MOONSEC_ERR_STATE, "the client already has a session", .{});
+        if (e.activeSession()) return fail(c.TELECONS_ERR_STATE, "the client already has a session", .{});
         const st = bindIroh(e);
         if (st != ok) return st;
     }
-    const tg = decodeTicket(text) catch return invalid("not a moonsec or iroh ticket");
+    const tg = decodeTicket(text) catch return invalid("not a telecons or iroh ticket");
     defer gpa.free(tg.addr);
     const conn = e.net.ep.?.connect(tg.addr, pair_cmd.alpn, if (timeout_ms != 0) timeout_ms else 30_000) catch |err| return switch (err) {
-        error.Timeout => fail(c.MOONSEC_ERR_TIMEOUT, "connect: {s}", .{iroh.lastError()}),
+        error.Timeout => fail(c.TELECONS_ERR_TIMEOUT, "connect: {s}", .{iroh.lastError()}),
         else => irohErr("connect"),
     };
     const rid = pair_cmd.remoteId(conn) catch {
@@ -2175,15 +2175,15 @@ export fn moonsec_client_connect(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, 
     };
     if (tg.host_id) |want| if (!std.mem.eql(u8, &want, &rid)) {
         conn.deinit(0);
-        return fail(c.MOONSEC_ERR_REFUSED, "the host at that address is not the one in the ticket", .{});
+        return fail(c.TELECONS_ERR_REFUSED, "the host at that address is not the one in the ticket", .{});
     };
     {
         e.lock();
         const paired = e.allow.contains(&rid);
         e.unlock();
-        if (e.flags & c.MOONSEC_CLIENT_INSECURE_NO_PAIRING == 0 and !paired) {
+        if (e.flags & c.TELECONS_CLIENT_INSECURE_NO_PAIRING == 0 and !paired) {
             conn.deinit(0);
-            return fail(c.MOONSEC_ERR_REFUSED, "host {s} is not paired with this device", .{&pair.id.short(&rid)});
+            return fail(c.TELECONS_ERR_REFUSED, "host {s} is not paired with this device", .{&pair.id.short(&rid)});
         }
     }
     // Admission (spec/pairing-v0.md): the host says whether this client may have a session.
@@ -2199,7 +2199,7 @@ export fn moonsec_client_connect(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, 
     s.close();
     if (refused) |why| {
         conn.deinit(0);
-        return fail(c.MOONSEC_ERR_REFUSED, "the host refused the session: {s}", .{pairing.reasonText(why)});
+        return fail(c.TELECONS_ERR_REFUSED, "the host refused the session: {s}", .{pairing.reasonText(why)});
     }
     last_started = null;
     startIrohSession(e, conn, "", rid, tg.addr) catch |err| return sessionError(switch (err) {
@@ -2211,14 +2211,14 @@ export fn moonsec_client_connect(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, 
     return ok;
 }
 
-export fn moonsec_client_pair(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, pin_text: ?[*:0]const u8) Status {
+export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u8, pin_text: ?[*:0]const u8) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     const text = span(ticket) orelse return invalid("ticket is NULL");
     if (!options.iroh) return noIroh();
-    const tg = decodeTicket(text) catch return invalid("not a moonsec pairing ticket");
+    const tg = decodeTicket(text) catch return invalid("not a telecons pairing ticket");
     defer gpa.free(tg.addr);
-    const host_id = tg.host_id orelse return invalid("not a moonsec pairing ticket");
-    if (tg.expired) return fail(c.MOONSEC_ERR_REFUSED, "the ticket has expired; start pairing on the host again", .{});
+    const host_id = tg.host_id orelse return invalid("not a telecons pairing ticket");
+    if (tg.expired) return fail(c.TELECONS_ERR_REFUSED, "the ticket has expired; start pairing on the host again", .{});
     const cred: ex.Credential = if (tg.secret) |sec| .{ .ticket_secret = sec } else blk: {
         const p = pair.pin.parse(span(pin_text) orelse "") orelse return invalid("this ticket has no secret: give the host's PIN");
         break :blk .{ .pin = p };
@@ -2230,12 +2230,12 @@ export fn moonsec_client_pair(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, pin
         if (st != ok) return st;
     }
     const conn = e.net.ep.?.connect(tg.addr, pair_cmd.alpn, 30_000) catch |err| return switch (err) {
-        error.Timeout => fail(c.MOONSEC_ERR_TIMEOUT, "connect: {s}", .{iroh.lastError()}),
+        error.Timeout => fail(c.TELECONS_ERR_TIMEOUT, "connect: {s}", .{iroh.lastError()}),
         else => irohErr("connect"),
     };
     defer conn.deinit(0);
     const rid = pair_cmd.remoteId(conn) catch return irohErr("remote id");
-    if (!std.mem.eql(u8, &rid, &host_id)) return fail(c.MOONSEC_ERR_REFUSED, "the host at that address is not the one in the ticket", .{});
+    if (!std.mem.eql(u8, &rid, &host_id)) return fail(c.TELECONS_ERR_REFUSED, "the host at that address is not the one in the ticket", .{});
     var s: pair_cmd.IrohStream = .{ .s = conn.openBi(10_000) catch return irohErr("open stream") };
     defer s.close();
     var nonce: ex.Nonce = undefined;
@@ -2248,11 +2248,11 @@ export fn moonsec_client_pair(h: ?*c.moonsec_client, ticket: ?[*:0]const u8, pin
         .paired => |pd| {
             e.lock();
             defer e.unlock();
-            e.allow.put(.{ .id = host_id, .paired_unix_s = pair_cmd.unixNow(io()), .name = pd.name(), .addr = tg.addr }) catch return fail(c.MOONSEC_ERR_NO_MEMORY, "out of memory", .{});
+            e.allow.put(.{ .id = host_id, .paired_unix_s = pair_cmd.unixNow(io()), .name = pd.name(), .addr = tg.addr }) catch return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
             e.saveAllow();
             return ok;
         },
-        .failed => |why| return fail(c.MOONSEC_ERR_REFUSED, "pairing failed: {s}", .{pairing.reasonText(why)}),
+        .failed => |why| return fail(c.TELECONS_ERR_REFUSED, "pairing failed: {s}", .{pairing.reasonText(why)}),
     }
 }
 

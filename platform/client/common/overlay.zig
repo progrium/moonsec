@@ -7,7 +7,7 @@
 //!
 //! Layout (times in ms, per stage over the telemetry window):
 //!
-//!     MOONSEC  60 FPS  24.0 MBPS  DIRECT
+//!     TELECONS  60 FPS  24.0 MBPS  DIRECT
 //!     RTT 12.3  LOSS 0.4%  FREEZE 0
 //!     STAGE   LAST   P50   P99
 //!     CAP      1.2   1.1   3.4
@@ -220,7 +220,7 @@ pub fn lines(snap: *const telemetry.Snapshot, status: Status) Lines {
     const fps: []const u8 = if (status.fps) |f| std.fmt.bufPrint(&fps_buf, "{d:.0} FPS", .{f}) catch "" else "- FPS";
     const kbps = status.bitrate_bps / 1000;
     const rate: []const u8 = if (status.bitrate_bps > 0) std.fmt.bufPrint(&rate_buf, "{d}.{d} MBPS", .{ kbps / 1000, (kbps % 1000) / 100 }) catch "" else "- MBPS";
-    l.add("MOONSEC  {s}  {s}  {s}", .{ fps, rate, if (status.relayed) "RELAY" else "DIRECT" });
+    l.add("TELECONS  {s}  {s}  {s}", .{ fps, rate, if (status.relayed) "RELAY" else "DIRECT" });
     const loss_tenths: u32 = @intFromFloat(@round(std.math.clamp(status.loss, 0, 1) * 1000));
     if (status.clock_synced) {
         l.add("RTT{f}  LOSS {d}.{d}%  FREEZE {d}", .{ Ms{ .us = status.rtt_us }, loss_tenths / 10, loss_tenths % 10, status.freezes });
@@ -308,10 +308,10 @@ test "lines: header, stage rows and unknowns" {
     const snap = t.snapshot();
     const ov: api.Overlay = .{ .telemetry = snap, .bitrate_bps = 24_150_000, .loss = 0.0042, .rtt_us = 12_345, .freezes = 2, .clock_synced = true };
     var l = lines(&snap, Status.from(&ov, 60));
-    try testing.expectEqualStrings("MOONSEC  60 FPS  24.1 MBPS  DIRECT", l.get(0));
+    try testing.expectEqualStrings("TELECONS  60 FPS  24.1 MBPS  DIRECT", l.get(0));
     try testing.expectEqualStrings("RTT  12.3  LOSS 0.4%  FREEZE 2", l.get(1));
     l = lines(&snap, .{});
-    try testing.expectEqualStrings("MOONSEC  - FPS  - MBPS  DIRECT", l.get(0));
+    try testing.expectEqualStrings("TELECONS  - FPS  - MBPS  DIRECT", l.get(0));
     try testing.expectEqualStrings("NO CLOCK SYNC  LOSS 0.0%  FREEZE 0", l.get(1));
     try testing.expectEqualStrings("STAGE   LAST   P50   P99", l.get(2));
     try testing.expectEqualStrings("CAP      1.2   1.2   1.2", l.get(3));
