@@ -31,6 +31,7 @@ const types = @import("types.zig");
 const PacketResult = types.PacketResult;
 const Usage = types.Usage;
 const AckedRate = @import("acked.zig").AckedRate;
+const SentRate = @import("acked.zig").SentRate;
 const OwdTracker = @import("owd.zig").OwdTracker;
 
 pub const Config = struct {
@@ -132,6 +133,9 @@ pub const Config = struct {
     /// back to 10 Mbit/s in about 16 s. Nothing is sent at the rate until content
     /// moves, so this is no harder on the link than starting at the ceiling.
     app_limited_increase: f64 = 1.2,
+    /// A measured send share under this fraction of `app_share` replaces it in the
+    /// cuts (`cutBase`): the encoder is sending much less than it was given.
+    undershoot: f64 = 0.67,
     /// Max ever kept in the trendline window.
     pub const max_window = 64;
 };
@@ -187,6 +191,12 @@ pub const Gcc = struct {
     win_lost: u32 = 0,
     win_start: i64 = -1,
     acked: AckedRate = .{},
+    sent: SentRate = .{},
+    /// Transport RTT (`onRtt`), newest and the lowest of the last two 5 s windows.
+    rtt_us: i64 = -1,
+    rtt_min_us: [2]i64 = .{ std.math.maxInt(i64), std.math.maxInt(i64) },
+    rtt_win_start_us: i64 = -1,
+    queue_skips: u32 = 0,
     last_recv: i64 = 0,
     // train jump
     last_jump_us: i64 = -1,
@@ -255,6 +265,8 @@ pub const Gcc = struct {
         g.last_decrease_us = self.last_decrease_us;
         g.last_jump_us = self.last_jump_us;
         g.acked = self.acked;
+        g.sent = self.sent;
+        g.queue_skips = self.queue_skips;
         g.last_recv = self.last_recv;
         g.overuse_events = self.overuse_events;
         g.drains = self.drains;
@@ -317,6 +329,7 @@ pub const Gcc = struct {
             if (self.lw_start < 0) self.lw_start = now_us;
             self.win_sent += 1;
             self.lw_sent += 1;
+            if (r.frame != PacketResult.opportunistic) self.sent.add(r.send_us, r.size);
             if (!r.received()) {
                 self.win_lost += 1;
                 self.lw_lost += 1;
@@ -372,7 +385,7 @@ pub const Gcc = struct {
     // --- loss rule below 10% ------------------------------------------------
 
     fn cutTo(self: *Gcc, now_us: i64, factor: f64) bool {
-        const a = if (self.acked.rate(self.last_recv)) |x| x / self.cfg.app_share else self.bitrate;
+        const a = self.cutBase() orelse self.bitrate;
         const nr = @max(self.cfg.min_bps, @min(self.bitrate, a) * factor);
         if (nr >= self.bitrate) return false;
         self.bitrate = nr;
@@ -470,6 +483,18 @@ pub const Gcc = struct {
         const q = self.standing_us orelse return;
         // In competing mode the drain stays off until the other flow leaves (competingLoss).
         if (self.competing) return;
+        // A stream sending well under its rate (a stalled capture, a still screen) that
+        // sees a standing queue the transport RTT doesn't is reading something other
+        // than a queue of ours: a client that stamps arrivals late, a radio dozing
+        // between sparse packets. Cutting can't drain it, and giving up on it would
+        // enter competing-flow mode, so it counts as no queue.
+        if (q > self.cfg.drain_us and self.underSending() and !self.rttConfirms(q)) {
+            if (self.over_since_us >= 0) self.queue_skips += 1;
+            self.over_since_us = -1;
+            self.over_max_us = 0;
+            self.drain_first_cut_us = -1;
+            return;
+        }
         if (q <= self.cfg.drain_us) {
             self.over_since_us = -1;
             self.over_max_us = 0;
@@ -493,8 +518,12 @@ pub const Gcc = struct {
         const enabled = now_us >= self.drain_off_until_us;
         const spaced = self.last_drain_us < 0 or now_us - self.last_drain_us > self.cfg.rtt_us + 50_000;
         if (enabled and q > self.cfg.drain_us and over_for >= self.cfg.drain_hold_us and spaced) {
-            if (self.acked.rate(self.last_recv)) |a| {
-                self.bitrate = @max(self.cfg.min_bps, @min(self.bitrate, drainFactor(q) * a / self.cfg.app_share));
+            // A stream sending well under its rate (a stalled capture, a still screen)
+            // that sees a standing queue the transport RTT doesn't is reading something
+            // other than a queue of ours: a client that stamps arrivals late, a radio
+            // dozing between sparse packets. Cutting can't drain it, so don't.
+            if (self.cutBase()) |a| {
+                self.bitrate = @max(self.cfg.min_bps, @min(self.bitrate, drainFactor(q) * a));
                 self.last_drain_us = now_us;
                 if (self.drain_first_cut_us < 0) {
                     self.drain_first_cut_us = now_us;
@@ -634,14 +663,67 @@ pub const Gcc = struct {
 
     // --- AIMD ------------------------------------------------------------------
 
+    /// The acked rate in target units: what the cuts scale. Divided by the share of the
+    /// target the encoder sends: `app_share`, or the share measured over the last
+    /// 500 ms when that is well under it. Jeff's -v log: capture stalled, the stream
+    /// sent 0.3 Mbit/s of its 10, and one drain cut the target to drainFactor x 0.3,
+    /// the 0.5 Mbit/s floor, and the ladder to 554x360. With the measured share a cut
+    /// scales the rate by how much of what was sent got through, not by how much the
+    /// encoder had to send.
+    fn cutBase(self: *const Gcc) ?f64 {
+        const a = self.acked.rate(self.last_recv) orelse return null;
+        return a / self.effShare();
+    }
+
+    fn effShare(self: *const Gcc) f64 {
+        const share = self.cfg.app_share;
+        const s = self.sent.rate() orelse return share;
+        const measured = std.math.clamp(s / @max(self.bitrate, 1), 0.05, 1);
+        return if (measured < self.cfg.undershoot * share) measured else share;
+    }
+
+    /// The stream sends well under its rate (the measured share is in use).
+    fn underSending(self: *const Gcc) bool {
+        return self.effShare() < self.cfg.app_share;
+    }
+
+    /// The transport RTT, when known, has risen by at least half a one-way queue of
+    /// `q_us` over its recent minimum (an RTT carries the whole queue). True when there
+    /// is no RTT to check against.
+    fn rttConfirms(self: *const Gcc, q_us: f64) bool {
+        if (self.rtt_us < 0) return true;
+        const lo = @min(self.rtt_min_us[0], self.rtt_min_us[1]);
+        if (lo == std.math.maxInt(i64)) return true;
+        return @as(f64, @floatFromInt(self.rtt_us - lo)) >= 0.5 * q_us;
+    }
+
+    /// The transport's RTT estimate for the path, host clock `now_us`. Optional: the
+    /// drain uses it to tell a queue of ours from a false one while under-sending.
+    pub fn onRtt(self: *Gcc, now_us: i64, rtt_us: i64) void {
+        if (rtt_us <= 0) return;
+        self.rtt_us = rtt_us;
+        if (self.rtt_win_start_us < 0 or now_us - self.rtt_win_start_us >= 5_000_000) {
+            self.rtt_min_us = .{ self.rtt_min_us[1], std.math.maxInt(i64) };
+            self.rtt_win_start_us = now_us;
+        }
+        self.rtt_min_us[1] = @min(self.rtt_min_us[1], rtt_us);
+    }
+
     fn updateRate(self: *Gcc, now_us: i64) void {
         const acked = if (self.acked.rate(self.last_recv)) |a| a / self.cfg.app_share else null;
+        const cut_base = self.cutBase();
         if (self.competing) {
             // The trend follows the other flow's sawtooth: overuse is its queue growing
             // (ours only once the queue is past its level), underuse is it backing off,
             // which is room for us rather than a queue of ours to let drain.
             const q = self.standing_us orelse 0;
             if (self.usage == .underuse or (self.usage == .overuse and q <= self.competing_level_us + self.cfg.competing_margin_us)) self.usage = .normal;
+        }
+        // The same test for the delay gradient: rising one-way delay that the RTT doesn't
+        // share, while sending well under the rate, is not a queue of ours.
+        if (self.usage == .overuse and self.underSending() and !self.rttConfirms(@max(self.standing_us orelse 0, 10_000))) {
+            self.usage = .normal;
+            self.queue_skips += 1;
         }
         switch (self.usage) {
             .overuse => self.state = .decrease,
@@ -699,7 +781,7 @@ pub const Gcc = struct {
             },
             .decrease => {
                 self.in_ramp = false;
-                if (acked) |a| {
+                if (cut_base) |a| {
                     var nr = self.cfg.beta * a;
                     if (nr > self.bitrate) {
                         if (self.link_cap) |lc| nr = self.cfg.beta * lc * 1000;

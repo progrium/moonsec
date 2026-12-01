@@ -16,6 +16,13 @@ const Link = struct {
     /// the encoder sends at most `still_bps`, whatever its budget (app-limited).
     still_from_us: i64 = std.math.maxInt(i64),
     still_bps: f64 = 150_000,
+    /// Arrival stamps late by `late_us` over [late_from_us, late_until_us), with no queue
+    /// in the link: a client that stamps arrivals late, or a dozing radio.
+    late_from_us: i64 = std.math.maxInt(i64),
+    late_until_us: i64 = std.math.maxInt(i64),
+    late_us: i64 = 0,
+    /// Feed the controller the path RTT (`onRtt`): twice the one-way delay plus the queue.
+    feed_rtt: bool = false,
 
     fn cap(l: Link, t: i64) f64 {
         var c = l.steps[0][1];
@@ -62,6 +69,7 @@ fn run(gpa: std.mem.Allocator, link: Link, cfg: Config, dur_us: i64, samples: *s
 
     while (t < dur_us) : (t += 16_667) {
         // Feedback that has reached the sender by the frame time.
+        if (link.feed_rtt) c.onRtt(t, 2 * link.one_way_us + last_queue);
         while (fb_q.items.len > 0 and fb_q.items[0].at <= t) {
             const b = fb_q.orderedRemove(0);
             c.onArrivals(b.at, b.items);
@@ -93,6 +101,7 @@ fn run(gpa: std.mem.Allocator, link: Link, cfg: Config, dur_us: i64, samples: *s
                 try q_dep.append(gpa, .{ .dep = dep, .size = sz });
                 q_bytes += sz;
                 recv = dep + @divTrunc(link.one_way_us, 2);
+                if (dep >= link.late_from_us and dep < link.late_until_us) recv += link.late_us;
                 last_queue = dep - arr_q;
             }
             // feedback: the receiver batches every 5 ms of its own clock
@@ -171,6 +180,59 @@ test "an app-limited rate cut on a dip grows back to the ceiling on a still scre
     try std.testing.expect(at(s1.items, 6_000_000).target < 4e6);
     try std.testing.expect(at(s1.items, 22_000_000).target > 18e6);
     try std.testing.expect(at(s1.items, 29_000_000).target <= 20e6);
+}
+
+test "a capture stall with late arrival stamps and a flat RTT doesn't cut the rate to the floor" {
+    // Jeff's -v log: capture stalled (0.3 Mbit/s of a 10 Mbit/s rate), the one-way
+    // delay rose with the RTT flat, and one drain cut took the target to 0.5 Mbit/s.
+    const gpa = std.testing.allocator;
+    var link = Link{
+        .steps = &.{.{ 0, 50e6 }},
+        .still_from_us = 5_000_000,
+        .still_bps = 300_000,
+        .late_from_us = 6_000_000,
+        .late_until_us = 9_000_000,
+        .late_us = 60_000,
+    };
+    var cfg: Config = .{};
+    cfg.gcc.start_bps = 10e6;
+    cfg.gcc.app_limited_ceil_bps = 10e6;
+    cfg.gcc.max_bps = 10e6;
+    cfg.floor_pkts = 0; // the log's floor was 0
+    // Before: no RTT, and cuts scaled by the stall's acked rate.
+    var s0: std.ArrayList(Sample) = .empty;
+    defer s0.deinit(gpa);
+    cfg.gcc.undershoot = 0;
+    try run(gpa, link, cfg, 12_000_000, &s0);
+    try std.testing.expect(at(s0.items, 4_000_000).target > 9e6);
+    var lo0: f64 = std.math.inf(f64);
+    var t: i64 = 6_000_000;
+    while (t < 10_000_000) : (t += 100_000) lo0 = @min(lo0, at(s0.items, t).target);
+    try std.testing.expect(lo0 < 1e6);
+    // After: the RTT doesn't show the queue, so no drain; cuts scale by the share sent.
+    var s1: std.ArrayList(Sample) = .empty;
+    defer s1.deinit(gpa);
+    cfg.gcc.undershoot = 0.67;
+    link.feed_rtt = true;
+    try run(gpa, link, cfg, 12_000_000, &s1);
+    var lo1: f64 = std.math.inf(f64);
+    t = 6_000_000;
+    while (t < 10_000_000) : (t += 100_000) lo1 = @min(lo1, at(s1.items, t).target);
+    try std.testing.expect(lo1 > 5e6);
+}
+
+test "under-sending into a real queue: the RTT shows it, and the drain still cuts" {
+    const gpa = std.testing.allocator;
+    // The link drops to 0.2 Mbit/s under a stream sending 0.3: the queue is ours.
+    const link = Link{ .steps = &.{ .{ 0, 50e6 }, .{ 6e6, 0.2e6 } }, .still_from_us = 5_000_000, .still_bps = 300_000, .feed_rtt = true };
+    var cfg: Config = .{};
+    cfg.gcc.start_bps = 10e6;
+    cfg.gcc.app_limited_ceil_bps = 10e6;
+    cfg.gcc.max_bps = 10e6;
+    var s: std.ArrayList(Sample) = .empty;
+    defer s.deinit(gpa);
+    try run(gpa, link, cfg, 12_000_000, &s);
+    try std.testing.expect(at(s.items, 11_000_000).target < 9e6);
 }
 
 test "proto feedback message drives the controller" {

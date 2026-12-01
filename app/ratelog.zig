@@ -46,6 +46,7 @@ pub const CutWatch = struct {
     loss_cuts: u32 = 0,
     drains: u32 = 0,
     competing_cuts: u32 = 0,
+    queue_skips: u32 = 0,
     prev_bps: f64 = 0,
     logged_bps: f64 = 0,
 
@@ -63,6 +64,11 @@ pub const CutWatch = struct {
                 controller(t);
             } else log.debug("rate trim: {s}; encoder {d} -> {d} kbit/s", .{ c[2], kbps(w.prev_bps), kbps(t.encoder_bps) });
         };
+        if (t.queue_skips > w.queue_skips) {
+            w.queue_skips = t.queue_skips;
+            log.info("no cut: delay rose but the RTT didn't, while sending well under the rate", .{});
+            controller(t);
+        }
         if (w.logged_bps == 0 or @abs(t.encoder_bps - w.logged_bps) > 0.1 * w.logged_bps) {
             log.debug("encoder rate {d} -> {d} kbit/s", .{ kbps(w.logged_bps), kbps(t.encoder_bps) });
             w.logged_bps = t.encoder_bps;
