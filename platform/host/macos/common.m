@@ -254,7 +254,9 @@ int mh_window_focus(uint32_t id) {
 }
 
 uint32_t mh_fmt_to_cv(uint32_t fmt) {
-    return fmt == MH_FMT_NV12 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
+    return fmt == MH_FMT_NV12   ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+           : fmt == MH_FMT_P010 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                                : kCVPixelFormatType_32BGRA;
 }
 
 uint32_t mh_cv_to_fmt(uint32_t cv) {
@@ -262,6 +264,8 @@ uint32_t mh_cv_to_fmt(uint32_t cv) {
     case kCVPixelFormatType_32BGRA: return MH_FMT_BGRA;
     case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
     case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: return MH_FMT_NV12;
+    case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+    case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: return MH_FMT_P010;
     default: return 0;
     }
 }
@@ -332,3 +336,17 @@ void mh_cf_release(void *cf) {
 }
 
 void *mh_cf_retain(void *cf) { return cf ? (void *)CFRetain((CFTypeRef)cf) : NULL; }
+
+int mh_display_hdr(uint32_t index) {
+    const CGDirectDisplayID id = mh_display_id(index);
+    if (!id) return 0;
+    @autoreleasepool {
+        for (NSScreen *s in [NSScreen screens]) {
+            NSNumber *n = s.deviceDescription[@"NSScreenNumber"];
+            if (!n || n.unsignedIntValue != id) continue;
+            if (@available(macOS 10.15, *)) return s.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0 ? 1 : 0;
+            return 0;
+        }
+    }
+    return 0;
+}

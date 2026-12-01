@@ -30,7 +30,8 @@ and a test in `transport/iroh_test.zig` (loopback, `zig build test-shim`) or
 
 Transport settings (`IrohBindOpts`, 0 = default): datagram send buffer (1 MiB; must hold the
 largest frame, S10), datagram receive buffer (2 MiB), shim receive queue (4096), per-path idle
-timeout (300 ms, S5; the S5c decision is still open) and keep-alive (100 ms), connection idle
+timeout (300 ms, S5; with the re-punch patch in `third_party/iroh`, a closed direct path is
+punched again right away instead of after 9–60 s) and keep-alive (100 ms), connection idle
 timeout, initial target, burst credit, no-ack-progress threshold (150 ms), and `relay_ca_pem`,
 extra roots (PEM text) for relay TLS (a self-hosted relay with its own CA, the netns lab).
 

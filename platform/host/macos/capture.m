@@ -170,6 +170,7 @@ struct mh_capture {
     double src_w, src_h;
     uint64_t seq;
     mh_capture_stats stats;
+    int hdr;         // the stream captures in HDR (P010, PQ BT.2020)
     int stopped;     // the stream stopped with an error
     char err[256];
 };
@@ -280,18 +281,30 @@ int mh_capture_create(mh_capture **out) {
     return MH_OK;
 }
 
-static SCStreamConfiguration *make_config(const mh_capture_config *cfg, uint32_t w, uint32_t h) {
+// HDR: macOS 15's HDR capture of the local display (captureDynamicRange), as 10-bit 4:2:0
+// PQ BT.2020, on a display that can show HDR now. Sets *hdr when it applies.
+static SCStreamConfiguration *make_config(const mh_capture_config *cfg, uint32_t w, uint32_t h, int *hdr) {
     SCStreamConfiguration *sc = [SCStreamConfiguration new];
+    *hdr = 0;
+    if (cfg->hdr && !cfg->window && mh_display_hdr(cfg->display)) {
+        if (@available(macOS 15.0, *)) {
+            sc.captureDynamicRange = SCCaptureDynamicRangeHDRLocalDisplay;
+            *hdr = 1;
+        }
+    }
     sc.width = w;
     sc.height = h;
     sc.minimumFrameInterval = CMTimeMake(1, (int32_t)(cfg->fps ? cfg->fps : 60));
-    sc.pixelFormat = mh_fmt_to_cv(cfg->format);
+    sc.pixelFormat = mh_fmt_to_cv(*hdr ? MH_FMT_P010 : cfg->format);
     uint32_t qd = cfg->queue_depth ? cfg->queue_depth : 6;
     sc.queueDepth = qd < 3 ? 3 : qd > 8 ? 8 : qd;
     sc.showsCursor = cfg->cursor ? YES : NO;
     sc.capturesAudio = NO;
     sc.scalesToFit = YES;
-    if (cfg->format == MH_FMT_NV12) {
+    if (*hdr) {
+        sc.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_2020;
+        sc.colorSpaceName = kCGColorSpaceITUR_2100_PQ;
+    } else if (cfg->format == MH_FMT_NV12) {
         sc.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
         sc.colorSpaceName = kCGColorSpaceITUR_709;
     }
@@ -325,7 +338,8 @@ int mh_capture_start(mh_capture *c, const mh_capture_config *cfg, uint32_t *widt
         }
         w &= ~1u; // even sizes for 4:2:0
         h &= ~1u;
-        SCStreamConfiguration *sc = make_config(cfg, w, h);
+        int hdr = 0;
+        SCStreamConfiguration *sc = make_config(cfg, w, h, &hdr);
         MHVideoOut *o = [MHVideoOut new];
         o.cap = c;
         dispatch_queue_t q = dispatch_queue_create(
@@ -341,6 +355,7 @@ int mh_capture_start(mh_capture *c, const mh_capture_config *cfg, uint32_t *widt
         c->height = h;
         c->interval_us = 1000000 / (cfg->fps ? cfg->fps : 60);
         c->stopped = 0;
+        c->hdr = hdr;
         c->err[0] = 0;
         c->last_display_us = INT64_MIN;
         c->acc_known = 0;
@@ -439,6 +454,8 @@ int mh_frame_read_rect(void *pixel_buffer, uint32_t x, uint32_t y, uint32_t w, u
     return base ? MH_OK : mh_fail(MH_ERR, "read_rect: no base address");
 }
 
+int mh_capture_hdr(mh_capture *c) { return c->hdr; }
+
 int mh_capture_update(mh_capture *c, uint32_t width, uint32_t height, uint32_t fps) {
     @autoreleasepool {
         if (!c->stream) return mh_fail(MH_ERR_CLOSED, "capture not started");
@@ -446,7 +463,10 @@ int mh_capture_update(mh_capture *c, uint32_t width, uint32_t height, uint32_t f
         mh_capture_config cfg = c->cfg;
         if (fps) cfg.fps = fps;
         uint32_t w = (width ? width : c->width) & ~1u, h = (height ? height : c->height) & ~1u;
-        SCStreamConfiguration *sc = make_config(&cfg, w, h);
+        cfg.hdr = (uint32_t)c->hdr; // keep the stream's dynamic range
+        int hdr = 0;
+        SCStreamConfiguration *sc = make_config(&cfg, w, h, &hdr);
+        if (hdr != c->hdr) return mh_fail(MH_ERR_DEVICE_LOST, "display left HDR mode"); // restart, capture re-reports colour
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block NSError *err = nil;
         [stream updateConfiguration:sc
