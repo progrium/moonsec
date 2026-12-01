@@ -302,7 +302,9 @@ static SCStreamConfiguration *make_config(const mh_capture_config *cfg, uint32_t
     sc.capturesAudio = NO;
     sc.scalesToFit = YES;
     if (*hdr) {
-        sc.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_2020;
+        // CoreGraphics has no kCGDisplayStreamYCbCrMatrix_ITU_R_2020; the CoreVideo key is the
+        // same string.
+        sc.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_2020;
         sc.colorSpaceName = kCGColorSpaceITUR_2100_PQ;
     } else if (cfg->format == MH_FMT_NV12) {
         sc.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
