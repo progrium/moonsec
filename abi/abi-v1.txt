@@ -80,7 +80,7 @@ struct telecons_frame size 64 align 8
   telecons_frame.reserved offset 44 size 4
   telecons_frame.gpu_texture offset 48 size 8
   telecons_frame.presented_us offset 56 size 8
-struct telecons_client_config size 104 align 8
+struct telecons_client_config size 120 align 8
   telecons_client_config.struct_size offset 0 size 4
   telecons_client_config.backend offset 4 size 4
   telecons_client_config.state_dir offset 8 size 8
@@ -98,6 +98,20 @@ struct telecons_client_config size 104 align 8
   telecons_client_config.notify_ctx offset 80 size 8
   telecons_client_config.on_frame offset 88 size 8
   telecons_client_config.frame_ctx offset 96 size 8
+  telecons_client_config.on_video offset 104 size 8
+  telecons_client_config.video_ctx offset 112 size 8
+struct telecons_access_unit size 72 align 8
+  telecons_access_unit.struct_size offset 0 size 4
+  telecons_access_unit.frame_id offset 4 size 4
+  telecons_access_unit.codec offset 8 size 4
+  telecons_access_unit.keyframe offset 12 size 4
+  telecons_access_unit.data offset 16 size 8
+  telecons_access_unit.len offset 24 size 8
+  telecons_access_unit.width offset 32 size 4
+  telecons_access_unit.height offset 36 size 4
+  telecons_access_unit.format offset 40 size 16
+  telecons_access_unit.capture_us offset 56 size 8
+  telecons_access_unit.received_us offset 64 size 8
 struct telecons_stage_stats size 56 align 8
   telecons_stage_stats.count offset 0 size 4
   telecons_stage_stats.reserved offset 4 size 4
@@ -159,6 +173,7 @@ const TELECONS_FEATURE_SYSTEM_BACKEND 4
 const TELECONS_FEATURE_MULTI_USER 8
 const TELECONS_FEATURE_DISPLAYS 16
 const TELECONS_FEATURE_WINDOWS 32
+const TELECONS_FEATURE_APP_BACKEND 64
 const TELECONS_WINDOW_PICK -1
 const TELECONS_OK 0
 const TELECONS_ERR_INVALID -1
@@ -174,10 +189,14 @@ const TELECONS_ERR_IO -10
 const TELECONS_ERR_INTERNAL -99
 const TELECONS_BACKEND_SYNTHETIC 0
 const TELECONS_BACKEND_SYSTEM 1
+const TELECONS_BACKEND_APP 2
 const TELECONS_CODEC_H264 1
 const TELECONS_CODEC_HEVC 2
 const TELECONS_CODEC_AV1 3
 const TELECONS_CODEC_PASSTHROUGH 250
+const TELECONS_VIDEO_SHOWN 0
+const TELECONS_VIDEO_SKIPPED 1
+const TELECONS_VIDEO_FAILED -1
 const TELECONS_CODECS_H264 1
 const TELECONS_CODECS_HEVC 2
 const TELECONS_CODECS_AV1 4

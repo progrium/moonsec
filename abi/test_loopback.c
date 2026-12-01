@@ -436,12 +436,116 @@ static void test_no_common_codec(void) {
     telecons_loopback_destroy(lb);
 }
 
+/* TELECONS_BACKEND_APP: the app's on_video gets every frame's bitstream in order, and a
+ * frame it fails to decode is recovered from (the stream goes on). */
+typedef struct {
+    int calls;
+    int shown;
+    int keyframes;
+    int out_of_order;
+    int bad;
+    int fail_at; /* return TELECONS_VIDEO_FAILED on this call (0: never) */
+    uint32_t last_id;
+    uint32_t width, height, codec;
+} video_counter;
+
+static int32_t on_video(void *ctx, const telecons_access_unit *au) {
+    video_counter *vc = (video_counter *)ctx;
+    vc->calls++;
+    if (au->struct_size != sizeof(telecons_access_unit) || au->data == NULL || au->len == 0) vc->bad++;
+    if (vc->calls > 1 && au->frame_id <= vc->last_id) vc->out_of_order++;
+    vc->last_id = au->frame_id;
+    vc->width = au->width;
+    vc->height = au->height;
+    vc->codec = au->codec;
+    if (au->keyframe) vc->keyframes++;
+    if (vc->calls == vc->fail_at) return TELECONS_VIDEO_FAILED;
+    vc->shown++;
+    return TELECONS_VIDEO_SHOWN;
+}
+
+static void test_app_backend(void) {
+    CHECK(telecons_features() & TELECONS_FEATURE_APP_BACKEND);
+    telecons_client_config cc;
+    memset(&cc, 0, sizeof cc);
+    cc.struct_size = sizeof cc;
+    cc.state_dir = "";
+    cc.backend = TELECONS_BACKEND_APP;
+    telecons_client *c = NULL;
+    CHECK(telecons_client_create(&cc, &c) == TELECONS_ERR_INVALID); /* no on_video */
+    /* A 1.0-sized config (ends before on_video) is still taken. */
+    cc.backend = TELECONS_BACKEND_SYNTHETIC;
+    cc.struct_size = offsetof(telecons_client_config, on_video);
+    OK(telecons_client_create(&cc, &c));
+    telecons_client_destroy(c);
+    c = NULL;
+    telecons_host_config hc;
+    memset(&hc, 0, sizeof hc);
+    hc.struct_size = sizeof hc;
+    hc.state_dir = "";
+    hc.backend = TELECONS_BACKEND_APP;
+    telecons_host *h = NULL;
+    CHECK(telecons_host_create(&hc, &h) == TELECONS_ERR_INVALID); /* clients only */
+
+    telecons_loopback_config lc;
+    memset(&lc, 0, sizeof lc);
+    lc.struct_size = sizeof lc;
+    lc.profile = TELECONS_PROFILE_LAN;
+    lc.seed = 11;
+    telecons_loopback *lb = NULL;
+    OK(telecons_loopback_create(&lc, &lb));
+    hc.backend = TELECONS_BACKEND_SYNTHETIC;
+    hc.width = 320;
+    hc.height = 180;
+    OK(telecons_host_create(&hc, &h));
+    video_counter vc;
+    memset(&vc, 0, sizeof vc);
+    vc.fail_at = 30;
+    frame_counter fc;
+    memset(&fc, 0, sizeof fc);
+    cc.struct_size = sizeof cc;
+    cc.backend = TELECONS_BACKEND_APP;
+    cc.on_video = on_video;
+    cc.video_ctx = &vc;
+    cc.on_frame = on_frame; /* still called, after on_video, without pixels */
+    cc.frame_ctx = &fc;
+    OK(telecons_client_create(&cc, &c));
+    telecons_session *hs = NULL, *cs = NULL;
+    OK(telecons_host_listen_loopback(h, lb, &hs));
+    OK(telecons_client_connect_loopback(c, lb, &cs));
+    OK(telecons_loopback_advance(lb, 3000000));
+    CHECK(telecons_session_state(cs) == TELECONS_STATE_STREAMING);
+    CHECK(vc.calls > 120);
+    CHECK(vc.bad == 0);
+    CHECK(vc.out_of_order == 0);
+    CHECK(vc.keyframes >= 1);
+    CHECK(vc.codec == TELECONS_CODEC_PASSTHROUGH);
+    CHECK(vc.width == 320 && vc.height == 180);
+    CHECK(vc.shown == vc.calls - 1);
+    CHECK(fc.frames == vc.shown);
+    CHECK(fc.with_pixels == 0);
+    telecons_telemetry t;
+    memset(&t, 0, sizeof t);
+    t.struct_size = sizeof t;
+    OK(telecons_session_telemetry(cs, &t));
+    CHECK(t.frames == (uint64_t)vc.shown);
+    CHECK(t.freezes == 0);
+    /* The failed frame was recovered: frames kept being shown well after it. */
+    CHECK(vc.shown > vc.fail_at + 60);
+    OK(telecons_session_close(cs));
+    OK(telecons_loopback_advance(lb, 200000));
+    telecons_client_destroy(c);
+    telecons_host_destroy(h);
+    telecons_loopback_destroy(lb);
+}
+
 int main(void) {
     test_basics();
     test_stream(TELECONS_PROFILE_CLEAN);
     test_stream(TELECONS_PROFILE_LAN);
     test_stream(TELECONS_PROFILE_WAN);
     test_no_common_codec();
+    test_app_backend();
     if (failures) {
         fprintf(stderr, "abi loopback test: %d failures\n", failures);
         return 1;

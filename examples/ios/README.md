@@ -1,0 +1,148 @@
+# iOS / iPadOS client (sketch)
+
+A minimal telecons client for iPhone and iPad in one Swift file,
+[TeleconsClient.swift](TeleconsClient.swift), on the public C ABI
+([include/telecons.h](../../include/telecons.h)). Status: **draft, not yet built on a Mac**.
+The ABI addition it needs is implemented and tested over the loopback; the Swift side has
+not been compiled.
+
+## Shape
+
+```
+UIKit app (TeleconsClient.swift)                         libtelecons.a + libiroh_shim.a
+---------------------------------                        ------------------------------
+ConnectViewController  ticket + PIN, Pair / Connect  ->  telecons_client_pair / _connect
+StreamView             AVSampleBufferDisplayLayer
+  touches, hover, pan  -> telecons_input (abs move,  ->  telecons_session_send_input
+  presses (HID usages)    buttons, scroll, keys)
+Gamepads               GCController, GCMouse (lock)  ->  telecons_session_send_input
+VideoDecoder           VideoToolbox, synchronous     <-  on_video(access unit), on the
+                       -> enqueue on the layer            library's decode thread
+Telecons               poll thread -> main queue     <-  telecons_client_poll_event
+```
+
+The library already does everything hard: iroh, pairing, the jitter buffer, NACK/FEC,
+LTR recovery, rate control, clock sync and telemetry. What an iOS app has to add is
+decode, present and input, so that is all this file does.
+
+## The one ABI gap, and the fix: `TELECONS_BACKEND_APP`
+
+Before this change a C ABI client could only use `SYNTHETIC` (test pattern) or `SYSTEM`
+(the OS backend opens its own window). iOS has no system client backend, and `on_frame`
+only hands out pictures after the backend decoded them. So the app could not get the
+bitstream. This branch adds, in a 1.x-compatible way (fields appended, a 1.0-sized config
+still accepted):
+
+- `TELECONS_BACKEND_APP` (client only) and `TELECONS_FEATURE_APP_BACKEND`.
+- `telecons_client_config.on_video(ctx, const telecons_access_unit *)` and `video_ctx`.
+  Called on the decode thread with each reassembled frame, in order: codec, Annex B bytes
+  (parameter sets in band on keyframes), keyframe flag, size, format, capture and receive
+  times.
+- It returns `TELECONS_VIDEO_SHOWN`, `TELECONS_VIDEO_SKIPPED`, or a negative value for a
+  failed decode. A failure is the same `CodecFailed` the OS decoders report, so the
+  library's freeze and recovery path (refresh from an acked LTR, or an IDR) runs unchanged.
+- No audio and no OS input on this backend yet. Input goes through
+  `telecons_session_send_input` as it already does.
+
+`abi/test_loopback.c` (`test_app_backend`) streams the synthetic host to an app-backend
+client over the simulated LAN for 3 s. It checks that every frame arrives in order with its
+size and codec, and that a frame the app fails to decode is recovered from, with no
+freezes and frames still flowing. It also checks that a 1.0-sized config is still taken and
+that a host or a missing `on_video` is refused. `zig build test-abi` passes, with the ABI
+dump regenerated (the only layout change is the struct growing at its end).
+
+Why not an iOS `SYSTEM` backend instead (porting `platform/client/macos`)? `macc_decode.m`
+and `macc_present.m` would mostly port, but the window and input code is AppKit. An app
+would also need a way to hand its `CAMetalLayer` or view to the library, which is another
+ABI addition, and the result is a lot of Objective-C, not one Swift file. The app backend
+is smaller, and other embedders can use it too (Android MediaCodec, a game engine, a
+custom renderer). An iOS system backend can still come later for lower present latency
+(Metal, `CAMetalDisplayLink`) and the tile layer.
+
+## What the Swift file does
+
+- **Video**: it splits Annex B into NAL units, rebuilds the `CMVideoFormatDescription`
+  when the SPS/PPS (and the VPS for HEVC) change, and decodes into NV12 IOSurface
+  buffers. `VTDecompressionSessionDecodeFrame` runs without the async flag, so it is
+  synchronous. Each picture is then enqueued on an `AVSampleBufferDisplayLayer` with
+  `DisplayImmediately` (no timebase, no pacing). It offers H.264 always and HEVC where
+  `VTIsHardwareDecodeSupported`. `max_width`/`max_height` are the screen's pixels.
+- **Touch** (direct mode): one finger moves the pointer there and holds the left button,
+  a two-finger tap is a right click, a two-finger drag scrolls (12 units per point, so 10
+  points make a notch), a three-finger tap shows the on-screen keyboard, and a
+  three-finger long press leaves the stream.
+- **iPad pointer**: hover gives absolute moves, clicks are touches of type
+  `.indirectPointer` (secondary button = right), and trackpad or wheel scrolling uses the
+  same pan. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
+  deltas go out as relative motion for games.
+- **Keyboard**: hardware keys come through `pressesBegan`/`Ended`. `UIKey.keyCode` is
+  already a USB HID usage, so it goes out unmapped, modifiers included. The software
+  keyboard (`UIKeyInput`) maps characters back to US-layout key presses with Shift.
+- **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
+  `telecons_input`, for up to 4 pads.
+- **Lifecycle**: it pairs with a QR ticket, or an address ticket plus PIN, and connects
+  with the saved ticket. A background trip suspends the sockets. The session redials for
+  up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
+  `SESSION_ENDED` returns to the connect screen.
+
+## Building it (on a Mac with Xcode)
+
+1. **libtelecons for iOS.** The Zig side cross-compiles. From Linux, with Zig's Darwin
+   headers standing in for the SDK, `zig build abi-sim -Dtarget=aarch64-ios` produces an
+   arm64 Mach-O `libtelecons-sim.a` (platform ios, minos 15.0, all 39 `telecons_*` exports).
+   Only the shared library fails there, because it needs the SDK's `libSystem`. Two small
+   build fixes are in this branch: libopus gets the SDK's headers on iOS (Zig ships no
+   iOS libc headers), and `rustTriple`, `sharedName`, `artifactSuffix` and `linkShim` know
+   `.ios`. On the Mac:
+
+   ```sh
+   rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # inside shim/ (pinned toolchain)
+   zig build abi -Dtarget=aarch64-ios -Doptimize=ReleaseFast \
+       --sysroot "$(xcrun --sdk iphoneos --show-sdk-path)" --prefix out-ios
+   zig build abi -Dtarget=aarch64-ios-simulator -Doptimize=ReleaseFast \
+       --sysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" --prefix out-ios-sim
+   ```
+
+   You only need `libtelecons.a` and `libiroh_shim.a` from each. iOS apps can't load
+   loose dylibs, and the step also builds the shared library, which you can ignore if it
+   fails to link.
+2. **The iroh shim for iOS** is the one unverified piece. `cargo build --target
+   aarch64-apple-ios` gets through Rust but `ring`'s C build needs `xcrun` and the iOS
+   SDK, so it has to run on the Mac. iroh supports iOS (n0 ships Swift bindings), so this
+   is expected to work. The crate also lists `cdylib`, which is useless on iOS but harmless.
+3. **Package** both archives per platform into an XCFramework:
+   `libtool -static -o libtelecons-all.a libtelecons.a libiroh_shim.a`, then
+   `xcodebuild -create-xcframework -library out-ios/lib/libtelecons-all.a -headers include
+   -library out-ios-sim/lib/libtelecons-all.a -headers include -output Telecons.xcframework`.
+4. **Xcode app target** (iOS 15+): add `TeleconsClient.swift`, the XCFramework, and a
+   bridging header with `#include "telecons.h"`. Link `SystemConfiguration`, `Security`,
+   `CoreFoundation` and `libresolv`/`libiconv` (the shim's native deps; check
+   `rustc --print native-static-libs`), plus `VideoToolbox`, `AVFoundation` and
+   `GameController`. Delete the template's scene and storyboard files, since the file
+   has its own `@main`.
+5. **Info.plist**: `NSLocalNetworkUsageDescription` (iroh's direct LAN paths trigger the
+   local network prompt), `UIApplicationSupportsIndirectInputEvents = YES` (pointer clicks
+   as touches), and `UIRequiresFullScreen = YES` on iPad, or handle resizing. No scene
+   manifest. If iroh's mDNS local discovery is enabled, add the multicast entitlement
+   (`com.apple.developer.networking.multicast`) or turn that discovery off for iOS.
+
+## Known gaps and risks
+
+- **Not compiled.** Expect a few Swift and C bridging fixes on the first Xcode build:
+  how the macro constants import (`TELECONS_VIDEO_FAILED` is written as `-1`), and the
+  optionality of the function-pointer fields.
+- **Audio**: the app backend plays none yet. The next ABI step is an `on_audio` PCM callback
+  (or a `queued` query plus write) feeding `AVAudioEngine` or an `AURemoteIO` ring. The
+  macOS `macc_audio.m` is AUHAL-based and doesn't port as is.
+- **AV1** (A17 Pro and M3 or newer) needs an `av1C` built from the sequence header OBU.
+  **10-bit and HDR10** need `x420` output and EDR on the layer.
+- **Present timing**: `presented_us` is when the picture was enqueued, not when it reached
+  the glass. `AVSampleBufferDisplayLayer.enqueue` is deprecated from iOS 18 in favour of
+  its `sampleBufferRenderer`, which works the same way.
+- **Network changes** (Wi-Fi to cellular): the shim has `iroh_endpoint_network_change`,
+  but the C ABI doesn't expose it. An `NWPathMonitor` hook would want a
+  `telecons_client_network_changed`.
+- **Key storage**: the device key is a 0600 file under Application Support. The Keychain
+  store from spec/pairing-v0.md is still to come.
+- **Keyboard edge cases**: iPadOS keeps Cmd-Tab and similar shortcuts. The on-screen
+  keyboard's mapping is US layout only.

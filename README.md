@@ -11,7 +11,7 @@ Zig is pinned to **0.16.0** (`build.zig.zon` `minimum_zig_version`).
 ```
 /include       telecons.h, the public C ABI (spec/c-abi-v1.md)
 /abi           the C ABI's tests, ABI dump and build
-/examples      a small C host and client on the C ABI
+/examples      a small C host and client on the C ABI; a one-file Swift iOS/iPadOS client (examples/ios)
 /core          pure Zig core (sans-I/O)
 /transport     PacketPipe, iroh binding, sim pipe
 /codec         libopus built from source and its Zig binding

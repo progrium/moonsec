@@ -144,6 +144,7 @@ export fn telecons_features() u32 {
     f |= c.TELECONS_FEATURE_DISPLAYS;
     if (system.windows_supported) f |= c.TELECONS_FEATURE_WINDOWS;
     if (system.available) f |= c.TELECONS_FEATURE_SYSTEM_BACKEND;
+    f |= c.TELECONS_FEATURE_APP_BACKEND;
     return f;
 }
 
@@ -363,7 +364,7 @@ fn createError(e: anyerror) Status {
 
 fn checkCommon(backend: u32, clip: u32, relay: u32, relay_url: [*c]const u8) Status {
     if (backend == c.TELECONS_BACKEND_SYSTEM and !system.available) return fail(c.TELECONS_ERR_UNSUPPORTED, "this build has no system backend (TELECONS_FEATURE_SYSTEM_BACKEND)", .{});
-    if (backend != c.TELECONS_BACKEND_SYNTHETIC and backend != c.TELECONS_BACKEND_SYSTEM) return invalid("unknown backend");
+    if (backend != c.TELECONS_BACKEND_SYNTHETIC and backend != c.TELECONS_BACKEND_SYSTEM and backend != c.TELECONS_BACKEND_APP) return invalid("unknown backend");
     if (clip > c.TELECONS_CLIPBOARD_APP) return invalid("unknown clipboard mode");
     if (relay > c.TELECONS_RELAY_CUSTOM) return invalid("unknown relay mode");
     if (relay == c.TELECONS_RELAY_CUSTOM and relay_url == null) return invalid("TELECONS_RELAY_CUSTOM needs relay_url");
@@ -377,6 +378,7 @@ export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*
     const cfg = readInMin(c.telecons_host_config, config, @offsetOf(c.telecons_host_config, "window")) orelse return invalid("config is NULL or struct_size is too small");
     const st = checkCommon(cfg.backend, cfg.clipboard, cfg.relay_mode, cfg.relay_url);
     if (st != ok) return st;
+    if (cfg.backend == c.TELECONS_BACKEND_APP) return invalid("TELECONS_BACKEND_APP is for clients");
     if (cfg.window != 0) {
         if (cfg.backend != c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
         if (system.windowSupport(cfg.window)) |why| return fail(c.TELECONS_ERR_UNSUPPORTED, "{s}", .{why});
@@ -405,9 +407,11 @@ export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*
 export fn telecons_client_create(config: ?*const c.telecons_client_config, out: ?*?*c.telecons_client) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
-    const cfg = readIn(c.telecons_client_config, config) orelse return invalid("config is NULL or struct_size is too small");
+    // 1.0's layout ends at frame_ctx; `on_video` came after.
+    const cfg = readInMin(c.telecons_client_config, config, @offsetOf(c.telecons_client_config, "on_video")) orelse return invalid("config is NULL or struct_size is too small");
     const st = checkCommon(cfg.backend, cfg.clipboard, cfg.relay_mode, cfg.relay_url);
     if (st != ok) return st;
+    if (cfg.backend == c.TELECONS_BACKEND_APP and cfg.on_video == null) return invalid("TELECONS_BACKEND_APP needs on_video");
     if (cfg.flags & c.TELECONS_CLIENT_REQUIRE_PAIRED != 0 and cfg.flags & c.TELECONS_CLIENT_INSECURE_NO_PAIRING != 0)
         return invalid("TELECONS_CLIENT_REQUIRE_PAIRED and TELECONS_CLIENT_INSECURE_NO_PAIRING contradict each other");
     const e = createEndpoint(.client, cfg.state_dir, cfg.name, cfg.relay_url, cfg.relay_ca_pem, cfg.bind_addr) catch |err| return createError(err);
@@ -813,6 +817,82 @@ const NetLink = if (options.iroh) struct {
     }
 } else struct {};
 
+/// TELECONS_BACKEND_APP: the decoder hands each access unit to the app's `on_video`,
+/// which decodes and shows it; the presenter only reports the time.
+const AppVideo = struct {
+    cb: *const fn (?*anyopaque, [*c]const c.telecons_access_unit) callconv(.c) i32,
+    ctx: ?*anyopaque,
+    clock: api.Clock,
+    width: u32 = 0,
+    height: u32 = 0,
+    format: c.telecons_video_format = std.mem.zeroes(c.telecons_video_format),
+
+    const Dec = opaque {
+        fn of(d: *Dec) *AppVideo {
+            return @ptrCast(@alignCast(d));
+        }
+        pub fn caps(_: *Dec) api.DecoderCaps {
+            // What the app can decode is its business: it narrows this with `codecs`.
+            return .{ .codecs = .{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, .gpu_output = true, .cpu_output = true };
+        }
+        pub fn configure(d: *Dec, cfg: api.DecoderConfig) api.Error!void {
+            const v = of(d);
+            v.width = cfg.width;
+            v.height = cfg.height;
+            v.format = .{
+                .codec = codecId(cfg.codec),
+                .chroma = @intFromEnum(cfg.format.chroma),
+                .bit_depth = cfg.format.bit_depth,
+                .color = @intFromEnum(cfg.format.color),
+            };
+        }
+        pub fn decode(d: *Dec, au: *const api.AccessUnit) api.Error!?api.DecodedFrame {
+            const v = of(d);
+            var a = std.mem.zeroes(c.telecons_access_unit);
+            a.struct_size = @sizeOf(c.telecons_access_unit);
+            a.frame_id = au.frame_id;
+            a.codec = codecId(au.codec);
+            a.keyframe = @intFromBool(au.keyframe);
+            a.data = au.data.ptr;
+            a.len = au.data.len;
+            a.width = v.width;
+            a.height = v.height;
+            a.format = v.format;
+            a.format.codec = a.codec;
+            a.capture_us = au.capture_us;
+            a.received_us = au.received_us;
+            const r = v.cb(v.ctx, &a);
+            if (r < 0) return error.CodecFailed;
+            if (r == c.TELECONS_VIDEO_SKIPPED) return null;
+            return .{ .frame_id = au.frame_id, .image = .{ .width = v.width, .height = v.height }, .decoded_us = v.clock.now() };
+        }
+        pub fn release(_: *Dec, _: *const api.DecodedFrame) void {}
+        pub fn deinit(_: *Dec) void {}
+    };
+
+    const Pres = opaque {
+        fn of(p: *Pres) *AppVideo {
+            return @ptrCast(@alignCast(p));
+        }
+        pub fn configure(_: *Pres, _: api.PresenterConfig) api.Error!void {}
+        /// The app showed it inside `on_video`.
+        pub fn present(p: *Pres, _: *const api.DecodedFrame, _: ?*const api.Overlay) api.Error!api.Presented {
+            return .{ .presented_us = of(p).clock.now() };
+        }
+        pub fn deinit(_: *Pres) void {}
+    };
+
+    fn codecId(k: api.Codec) u32 {
+        return switch (k) {
+            .h264 => c.TELECONS_CODEC_H264,
+            .hevc => c.TELECONS_CODEC_HEVC,
+            .av1 => c.TELECONS_CODEC_AV1,
+            .passthrough => c.TELECONS_CODEC_PASSTHROUGH,
+            _ => @intFromEnum(k),
+        };
+    }
+};
+
 const Session = struct {
     magic: u32 = magic,
     ep: *Endpoint,
@@ -829,6 +909,7 @@ const Session = struct {
     syn_client: ?*synthetic.Client = null,
     injector: AppInjector = undefined,
     presenter: FramePresenter = undefined,
+    app_video: AppVideo = undefined,
     clip: clipboard.Memory,
     clip_seen: u64 = 0,
     sys_clip: ?clipboard.System = null,
@@ -1166,6 +1247,8 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
         s.clock = s.side_clock.clock();
     } else s.clock = api.clockFn(wallNow);
     const cfg = e.cc;
+    // An app backend plays no audio (yet): don't ask the host for it.
+    const audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0 and cfg.backend != c.TELECONS_BACKEND_APP;
     var be: api.ClientBackend = undefined;
     if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
         // The OS's decoder, window, audio and input (app/system.zig), on its clock.
@@ -1181,10 +1264,16 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
             .clock = s.clock,
             // No scripted input: the app sends its own with telecons_session_send_input.
             .input_interval_us = 0,
-            .audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0,
+            .audio = audio,
         }) catch return error.OutOfMemory;
         be = sc.backend();
         s.syn_client = sc;
+        if (cfg.backend == c.TELECONS_BACKEND_APP) {
+            // The synthetic bundle's clock and lifetime, the app's decoder and screen.
+            s.app_video = .{ .cb = cfg.on_video.?, .ctx = cfg.video_ctx, .clock = s.clock };
+            be.decoder = api.bind(api.Decoder, AppVideo.Dec, @ptrCast(&s.app_video));
+            be.presenter = api.bind(api.Presenter, AppVideo.Pres, @ptrCast(&s.app_video));
+        }
     }
     errdefer be.deinit();
     if (cfg.flags & c.TELECONS_CLIENT_NO_OS_INPUT != 0) be.input = null;
@@ -1198,7 +1287,7 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
     s.app = .{
         .client = apps.ClientApp.init(gpa, be, .{
             .windowed = cfg.flags & c.TELECONS_CLIENT_FULLSCREEN == 0,
-            .audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0,
+            .audio = audio,
             .session = .{
                 .max_width = cfg.max_width,
                 .max_height = cfg.max_height,
