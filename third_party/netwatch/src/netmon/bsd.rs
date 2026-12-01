@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 use crate::libc_rt::{RTAX_DST, RTAX_IFP};
 use n0_error::stack_error;
 use n0_future::{

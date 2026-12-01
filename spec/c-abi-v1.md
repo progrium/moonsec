@@ -403,7 +403,7 @@ Open questions for that review:
 ## App backend
 
 `TELECONS_BACKEND_APP` is a client backend for apps that bring their own decoder and
-screen: iOS and iPadOS ([ios/](../ios/README.md)), Android, game engines.
+screen: iOS, iPadOS and tvOS ([ios/](../ios/README.md)), Android, game engines.
 It came after 1.0. `telecons_client_config` grew `on_video` and `video_ctx` at its end, and
 a config whose `struct_size` ends before them is still taken, with both NULL.
 

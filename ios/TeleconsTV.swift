@@ -1,0 +1,441 @@
+// TeleconsTV.swift: the telecons client for Apple TV.
+//
+// TeleconsShared.swift has the library wrapper, video, audio and gamepads; this file is
+// the tvOS screens and input. On a TV there is no touch screen and no pointer: input is
+// the Siri Remote, gamepads and (sometimes) a Bluetooth keyboard.
+//
+// - Gamepads go through Gamepads (shared), as on iOS. "Gamepad controls mouse" is on by
+//   default here, since a TV is usually streaming a desktop: the left stick moves the
+//   host's pointer, A / B / X click, the right stick scrolls (the library's mouse mode).
+//   Holding Start + Back switches modes as on iOS. Holding LB + RB + Start for a second
+//   leaves the stream.
+// - The Siri Remote is a trackpad: swipe on the touch surface to move the pointer, click
+//   it to click (hold the click to drag), Play/Pause is a right click, and swiping while
+//   Play/Pause is held scrolls. Back (Menu) is Escape; holding it for a second leaves.
+// - Keyboards come through GCKeyboard: GCKeyCode is a USB HID usage, as UIKey.keyCode
+//   is on iOS. Cmd-G switches the gamepad mode.
+//
+// The stream screen is a GCEventViewController with controllerUserInteractionEnabled off,
+// so the remote's and the pads' presses (Menu above all, which would otherwise dismiss
+// the screen or quit the app) reach GameController and the host, not UIKit.
+//
+// Build: `make tvsim` in ios/ (ios/README.md).
+
+import AVFoundation
+import GameController
+import UIKit
+
+// MARK: - App
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(_ app: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // On a TV the pad usually drives a desktop: mouse mode unless turned off.
+        UserDefaults.standard.register(defaults: [Telecons.gamepadMouseKey: true])
+        let w = UIWindow(frame: UIScreen.main.bounds)
+        w.rootViewController = ConnectViewController()
+        w.makeKeyAndVisible()
+        window = w
+        return true
+    }
+}
+
+// MARK: - Connect screen
+
+/// Ticket, PIN, the gamepad mode and Pair / Connect, navigated with the focus engine (the
+/// remote, or a gamepad: GCSupportsControllerUserInteraction). The text fields open the
+/// TV's full-screen keyboard, which an iPhone nearby can also type into.
+final class ConnectViewController: UIViewController {
+    private let ticket = UITextField()
+    private let pin = UITextField()
+    private let status = UILabel()
+    private var gamepadMouseButton: UIButton!
+    private var connectButton: UIButton!
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // The chord or Cmd-G may have changed it during the last session.
+        updateGamepadMouseTitle()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        ticket.placeholder = "Ticket (TELECONS1:…)"
+        ticket.text = UserDefaults.standard.string(forKey: "ticket")
+        pin.placeholder = "PIN (only with an address ticket)"
+        pin.keyboardType = .numberPad
+        for f in [ticket, pin] {
+            f.autocapitalizationType = .none
+            f.autocorrectionType = .no
+        }
+        status.numberOfLines = 0
+        status.textColor = .secondaryLabel
+        status.textAlignment = .center
+        // tvOS has no UISwitch: a button that flips the setting and says where it is.
+        gamepadMouseButton = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in
+            let d = UserDefaults.standard
+            d.set(!d.bool(forKey: Telecons.gamepadMouseKey), forKey: Telecons.gamepadMouseKey)
+            self?.updateGamepadMouseTitle()
+        })
+        updateGamepadMouseTitle()
+        let pairButton = UIButton(type: .system, primaryAction: UIAction(title: "Pair") { [weak self] _ in self?.pair() })
+        connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in self?.connect() })
+        let buttons = UIStackView(arrangedSubviews: [pairButton, connectButton])
+        buttons.distribution = .fillEqually
+        buttons.spacing = 40
+        let help = UILabel()
+        help.numberOfLines = 0
+        help.textColor = .secondaryLabel
+        help.font = .preferredFont(forTextStyle: .footnote)
+        help.text = "Siri Remote: swipe to move the pointer, click to click, Play/Pause to right click "
+            + "(hold it and swipe to scroll), Back for Escape. Hold Back, or LB + RB + Start on a gamepad, to leave."
+        let stack = UIStackView(arrangedSubviews: [ticket, pin, gamepadMouseButton, buttons, status, help])
+        stack.axis = .vertical
+        stack.spacing = 30
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.widthAnchor.constraint(equalToConstant: 1000),
+        ])
+    }
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        // Straight to Connect when a ticket is already saved.
+        if (ticket.text ?? "").isEmpty { return [ticket] }
+        return connectButton.map { [$0] } ?? []
+    }
+
+    private func updateGamepadMouseTitle() {
+        let on = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+        gamepadMouseButton?.setTitle("Gamepad controls mouse: \(on ? "On" : "Off")", for: .normal)
+    }
+
+    private func pair() {
+        let t = ticket.text ?? "", p = pin.text.flatMap { $0.isEmpty ? nil : $0 }
+        run("Pairing…") { Telecons.shared.pair(ticket: t, pin: p) } done: { [weak self] in self?.status.text = "Paired. Connect when ready." }
+    }
+
+    private func connect() {
+        let t = ticket.text ?? ""
+        UserDefaults.standard.set(t, forKey: "ticket")
+        let stream = StreamViewController()
+        stream.loadViewIfNeeded() // the layer must exist before the first frame
+        run("Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
+            self?.status.text = nil
+            self?.present(stream, animated: true)
+        }
+    }
+
+    private func run(_ what: String, _ work: @escaping () -> String?, done: @escaping () -> Void) {
+        status.text = what
+        DispatchQueue.global(qos: .userInitiated).async {
+            let err = work()
+            DispatchQueue.main.async { [weak self] in
+                if let err { self?.status.text = err } else { done() }
+            }
+        }
+    }
+}
+
+// MARK: - Stream screen and input
+
+final class StreamViewController: GCEventViewController {
+    private var videoView: VideoView { view as! VideoView }
+    private let remote = SiriRemote()
+    private let keyboard = Keyboard()
+    private let mouseBadge = UILabel()
+    private var cursorLink: CADisplayLink?
+    private var leaveTimer: Timer?
+
+    override func loadView() { view = VideoView() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        modalPresentationStyle = .fullScreen
+        // Every controller press goes to GameController (and the host), none to UIKit:
+        // Menu no longer dismisses this screen. Leaving is the remote's long Back, or the
+        // pad's LB + RB + Start.
+        controllerUserInteractionEnabled = false
+        videoView.cursorScale = 2 // seen from across the room
+        Telecons.shared.video.layer = videoView.displayLayer
+        Telecons.shared.onEvent = { [weak self] ev in self?.handle(ev) }
+
+        remote.streamSize = { [weak self] in self?.videoView.streamSize ?? CGSize(width: 16, height: 9) }
+        remote.onLeave = { [weak self] in self?.leave() }
+        Gamepads.shared.onButtons = { [weak self] b in self?.gamepadButtons(b) }
+
+        mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
+        mouseBadge.font = .preferredFont(forTextStyle: .footnote)
+        mouseBadge.textColor = .white
+        mouseBadge.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        mouseBadge.layer.cornerRadius = 12
+        mouseBadge.clipsToBounds = true
+        mouseBadge.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mouseBadge)
+        NSLayoutConstraint.activate([
+            mouseBadge.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            mouseBadge.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            mouseBadge.heightAnchor.constraint(equalToConstant: 48),
+        ])
+        mouseBadge.isHidden = !Telecons.shared.gamepadMouse
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Gamepads.shared.start()
+        remote.start()
+        keyboard.start()
+        // The host's pointer, drawn here: the video from a Mac has no cursor in it.
+        cursorLink = CADisplayLink(target: self, selector: #selector(updateCursor))
+        cursorLink?.add(to: .main, forMode: .common)
+    }
+
+    /// Shown while the remote or a gamepad (in mouse mode) moves the pointer, fading out
+    /// after 1.5 s without either.
+    @objc private func updateCursor() {
+        guard case let (at, padIdle)? = Telecons.shared.pointer() else {
+            return videoView.showCursor(at: nil, alpha: 0)
+        }
+        let idle = min(Telecons.shared.gamepadMouse ? padIdle : UInt32.max, remote.idleMs)
+        guard idle != UInt32.max else { return videoView.showCursor(at: nil, alpha: 0) }
+        let alpha = idle < 1500 ? 1 : max(0, 1 - CGFloat(idle - 1500) / 500)
+        videoView.showCursor(at: alpha > 0 ? at : nil, alpha: alpha)
+    }
+
+    private func handle(_ ev: telecons_event) {
+        switch Int32(ev.type) {
+        case TELECONS_EVENT_SESSION_STARTED, TELECONS_EVENT_FORMAT_CHANGED:
+            videoView.streamSize = CGSize(width: Int(ev.width), height: Int(ev.height))
+        case TELECONS_EVENT_SESSION_ENDED:
+            leave()
+        case TELECONS_EVENT_GAMEPAD_MODE:
+            let mouse = ev.code == TELECONS_GAMEPAD_MOUSE
+            mouseBadge.isHidden = !mouse
+            UserDefaults.standard.set(mouse, forKey: Telecons.gamepadMouseKey)
+        default:
+            break
+        }
+    }
+
+    /// LB + RB + Start held for a second: leave. (Start + Back is the library's mode chord,
+    /// so this one leaves Back out.)
+    private func gamepadButtons(_ b: UInt32) {
+        let chord = Gamepads.lbButton | Gamepads.rbButton | Gamepads.startButton
+        if b & chord == chord {
+            if leaveTimer == nil {
+                leaveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in self?.leave() }
+            }
+        } else {
+            leaveTimer?.invalidate()
+            leaveTimer = nil
+        }
+    }
+
+    private func leave() {
+        guard presentingViewController != nil, !isBeingDismissed else { return }
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        cursorLink?.invalidate()
+        cursorLink = nil
+        remote.stop()
+        keyboard.stop()
+        Gamepads.shared.onButtons = nil
+        Gamepads.shared.stop()
+        Telecons.shared.disconnect()
+        Telecons.shared.video.layer = nil
+        dismiss(animated: true)
+    }
+}
+
+// MARK: - Siri Remote: a trackpad for the host's pointer
+
+/// The Siri Remote (GCMicroGamepad): its touch surface moves the host's pointer like a
+/// trackpad, as absolute positions (TELECONS_INPUT_MOVE_ABS) from wherever the pointer
+/// is, so telecons_session_pointer follows it and the cursor overlay draws it.
+final class SiriRemote {
+    var streamSize: () -> CGSize = { CGSize(width: 16, height: 9) }
+    var onLeave: (() -> Void)?
+    private var observers: [NSObjectProtocol] = []
+    private var lastTouch: CGPoint? // the finger on the touch surface, -1...1 (nil: lifted)
+    private var playHeld = false, scrolled = false
+    private var scrollRest = CGPoint.zero
+    private var backDown: Date?
+    private var backTimer: Timer?
+    private var clickHeld = false
+    private var lastMove: Date?
+
+    /// Milliseconds since the remote last moved the pointer or clicked (UInt32.max: never).
+    var idleMs: UInt32 {
+        guard let t = lastMove else { return UInt32.max }
+        return UInt32(min(Double(UInt32.max - 1), max(0, -t.timeIntervalSinceNow * 1000)))
+    }
+
+    func start() {
+        let nc = NotificationCenter.default
+        observers = [
+            nc.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach() },
+        ]
+        attach()
+    }
+
+    func stop() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+        for c in GCController.controllers() where c.extendedGamepad == nil {
+            c.microGamepad?.valueChangedHandler = nil
+        }
+        backTimer?.invalidate()
+        backTimer = nil
+        if clickHeld { sendButton(1, false) }
+        clickHeld = false
+    }
+
+    private func attach() {
+        // Gamepads also have a micro gamepad profile: only take controllers with nothing more.
+        for c in GCController.controllers() where c.extendedGamepad == nil {
+            guard let m = c.microGamepad else { continue }
+            m.reportsAbsoluteDpadValues = true // where the finger is, not a virtual stick
+            m.allowsRotation = false
+            m.valueChangedHandler = { [weak self] m, element in self?.changed(m, element) }
+        }
+    }
+
+    private func changed(_ m: GCMicroGamepad, _ e: GCControllerElement) {
+        if e === m.dpad {
+            touch(CGPoint(x: CGFloat(m.dpad.xAxis.value), y: CGFloat(m.dpad.yAxis.value)))
+        } else if e === m.buttonA {
+            // Clicking the touch surface: the left button, held as long as the click.
+            guard m.buttonA.isPressed != clickHeld else { return }
+            clickHeld = m.buttonA.isPressed
+            placePointer()
+            sendButton(1, clickHeld)
+        } else if e === m.buttonX {
+            // Play/Pause: a right click on release, unless the finger scrolled meanwhile.
+            if m.buttonX.isPressed {
+                playHeld = true
+                scrolled = false
+                scrollRest = .zero
+            } else if playHeld {
+                playHeld = false
+                if !scrolled {
+                    placePointer()
+                    sendButton(2, true)
+                    sendButton(2, false)
+                }
+            }
+        } else if e === m.buttonMenu {
+            back(m.buttonMenu.isPressed)
+        }
+    }
+
+    /// Back (Menu): Escape on a short press, leave the stream after a second.
+    private func back(_ down: Bool) {
+        if down {
+            backDown = Date()
+            backTimer?.invalidate()
+            backTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+                self?.backDown = nil
+                self?.onLeave?()
+            }
+        } else {
+            backTimer?.invalidate()
+            backTimer = nil
+            guard backDown != nil else { return }
+            backDown = nil
+            sendKey(0x29, true) // Escape
+            sendKey(0x29, false)
+        }
+    }
+
+    /// The finger at `p` (-1...1, up positive). (0, 0) is a lifted finger.
+    private func touch(_ p: CGPoint) {
+        guard p != .zero else { lastTouch = nil; return }
+        defer { lastTouch = p }
+        guard let last = lastTouch else { return }
+        let d = CGPoint(x: p.x - last.x, y: -(p.y - last.y)) // screen: down positive
+        if playHeld {
+            // Scroll: a full swipe is ten notches, the same way round as the iOS client's
+            // two-finger drag (dragging down scrolls up).
+            scrolled = true
+            scrollRest.x -= d.x * 600
+            scrollRest.y += d.y * 600
+            let dx = Int32(scrollRest.x.rounded(.towardZero)), dy = Int32(scrollRest.y.rounded(.towardZero))
+            guard dx != 0 || dy != 0 else { return }
+            scrollRest.x -= CGFloat(dx)
+            scrollRest.y -= CGFloat(dy)
+            var i = telecons_input()
+            i.kind = UInt32(TELECONS_INPUT_SCROLL)
+            i.x = dx
+            i.y = dy
+            Telecons.shared.send(i)
+            return
+        }
+        // Move: a full swipe is about 60% of the stream's width, faster for a quick flick.
+        let speed = hypot(d.x, d.y)
+        let gain = 0.3 * (1 + 4 * speed)
+        let size = streamSize()
+        let aspect = size.height > 0 ? size.width / size.height : 16.0 / 9.0
+        var at = current()
+        at.x = min(max(at.x + d.x * gain, 0), 1)
+        at.y = min(max(at.y + d.y * gain * aspect, 0), 1)
+        move(to: at)
+    }
+
+    /// Where the host's pointer is now (0...1), from the library: the remote's own moves
+    /// and a gamepad's in mouse mode both land there. The middle before any move.
+    private func current() -> CGPoint {
+        Telecons.shared.pointer()?.0 ?? CGPoint(x: 0.5, y: 0.5)
+    }
+
+    /// Before a click with no move yet: put the pointer somewhere the host knows.
+    private func placePointer() {
+        if Telecons.shared.pointer() == nil { move(to: CGPoint(x: 0.5, y: 0.5)) }
+        lastMove = Date()
+    }
+
+    private func move(to p: CGPoint) {
+        var i = telecons_input()
+        i.kind = UInt32(TELECONS_INPUT_MOVE_ABS)
+        i.x = Int32(p.x * 65535)
+        i.y = Int32(p.y * 65535)
+        Telecons.shared.send(i)
+        lastMove = Date()
+    }
+}
+
+// MARK: - Keyboards (GCKeyboard)
+
+/// A Bluetooth keyboard. GCKeyCode is a USB HID usage, so it goes out unmapped,
+/// modifiers included. Cmd-G switches the gamepad mode, as on iOS.
+final class Keyboard {
+    private var observers: [NSObjectProtocol] = []
+
+    func start() {
+        observers = [
+            NotificationCenter.default.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach() },
+        ]
+        attach()
+    }
+
+    func stop() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+        GCKeyboard.coalesced?.keyboardInput?.keyChangedHandler = nil
+    }
+
+    private func attach() {
+        GCKeyboard.coalesced?.keyboardInput?.keyChangedHandler = { kb, _, code, pressed in
+            let cmd = (kb.button(forKeyCode: .leftGUI)?.isPressed ?? false) || (kb.button(forKeyCode: .rightGUI)?.isPressed ?? false)
+            if code == .keyG && cmd {
+                if pressed { Telecons.shared.gamepadMouse.toggle() }
+                return
+            }
+            sendKey(UInt32(code.rawValue), pressed)
+        }
+    }
+}

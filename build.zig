@@ -579,9 +579,15 @@ pub fn addMacosSdkPaths(b: *std.Build, m: *std.Build.Module, target: std.Build.R
     m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
 }
 
-/// Zig 0.17 ships no iOS libc headers for translate-c either: give it the SDK's.
+/// iOS, iPadOS or tvOS (device or simulator): the targets Zig ships no libc headers for,
+/// so they come from the SDK (xcrun or -Dsdk).
+pub fn isAppleMobile(t: std.Target) bool {
+    return t.os.tag == .ios or t.os.tag == .tvos;
+}
+
+/// Zig 0.17 ships no iOS or tvOS libc headers for translate-c either: give it the SDK's.
 pub fn addIosSdkIncludes(b: *std.Build, tc: *std.Build.Step.TranslateC, target: std.Build.ResolvedTarget) void {
-    if (target.result.os.tag != .ios) return;
+    if (!isAppleMobile(target.result)) return;
     const sdk = apple_sdk orelse macosSdk(b, target.result) orelse return;
     tc.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
 }
@@ -792,7 +798,7 @@ fn linkShim(b: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarge
             m.linkSystemLibrary("unwind", .{});
             for ([_][]const u8{ "util", "rt", "pthread", "m", "dl" }) |l| m.linkSystemLibrary(l, .{});
         },
-        .macos, .ios => {
+        .macos, .ios, .tvos => {
             // Zig does not search the macOS SDK on its own; point it at Xcode's SDK.
             if (apple_sdk orelse macosSdk(b, t)) |sdk| {
                 m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
@@ -821,7 +827,7 @@ fn macosSdk(b: *std.Build, t: std.Target) ?[]const u8 {
 fn sharedName(t: std.Target) []const u8 {
     return switch (t.os.tag) {
         .windows => "iroh_shim.dll",
-        .macos, .ios => "libiroh_shim.dylib",
+        .macos, .ios, .tvos => "libiroh_shim.dylib",
         else => "libiroh_shim.so",
     };
 }
@@ -847,6 +853,11 @@ pub fn rustTriple(t: std.Target) []const u8 {
             .x86_64 => "x86_64-apple-ios",
             else => @panic("unsupported ios arch"),
         },
+        // tvOS: the Apple TV, or the simulator (-Dtarget=aarch64-tvos-simulator).
+        .tvos => switch (arch) {
+            .aarch64 => if (t.abi == .simulator) "aarch64-apple-tvos-sim" else "aarch64-apple-tvos",
+            else => @panic("unsupported tvos arch"),
+        },
         .windows => switch (arch) {
             .x86_64 => if (t.abi == .msvc) "x86_64-pc-windows-msvc" else "x86_64-pc-windows-gnullvm",
             .aarch64 => if (t.abi == .msvc) "aarch64-pc-windows-msvc" else "aarch64-pc-windows-gnullvm",
@@ -861,6 +872,7 @@ fn artifactSuffix(t: std.Target) []const u8 {
     return switch (t.os.tag) {
         .macos => "macos_universal",
         .ios => if (t.abi == .simulator) "ios_simulator" else "ios_arm64",
+        .tvos => if (t.abi == .simulator) "tvos_simulator" else "tvos_arm64",
         .linux => if (t.cpu.arch == .aarch64) "linux_aarch64" else "linux_x86_64",
         .windows => if (t.cpu.arch == .aarch64) "windows_aarch64" else "windows_x86_64",
         else => @panic("unsupported os for the iroh shim"),
@@ -895,8 +907,8 @@ fn fuzzOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.
 fn addOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) Opus {
     const src = b.dependency("opus", .{});
     const lib = @import("codec/opus/libopus.zig").library(b, src, target, optimize);
-    // Zig ships no iOS libc headers: they come from the SDK (xcrun or -Dsdk, see ios/README.md).
-    if (target.result.os.tag == .ios) addMacosSdkPaths(b, lib.root_module, target);
+    // Zig ships no iOS or tvOS libc headers: they come from the SDK (xcrun or -Dsdk, see ios/README.md).
+    if (isAppleMobile(target.result)) addMacosSdkPaths(b, lib.root_module, target);
     const translate = b.addTranslateC(.{ .root_source_file = b.path("codec/opus/ctl.h"), .target = target, .optimize = optimize });
     translate.addIncludePath(src.path("include"));
     addIosSdkIncludes(b, translate, target);
