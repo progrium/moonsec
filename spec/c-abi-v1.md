@@ -221,7 +221,11 @@ side and blocks until it is done. Both ends save the other to their allowlists i
   off). Every change, by the chord or the call, is a `GAMEPAD_MODE` event with the new
   mode in `code`, for the app's indicator. Buttons held across a change are ignored
   until released, so the chord or a held A doesn't leak into the new mode.
-  `telecons_session_gamepad_mode` reads it.
+  `telecons_session_gamepad_mode` reads it. Once the stream's size is known, the pointer
+  moves as absolute positions from wherever the app's own absolute moves left it, so
+  `telecons_session_pointer` can tell the app where the host's pointer is (with how long
+  the pad has been idle) for a cursor it draws: the video from some hosts, macOS among
+  them, has none.
 - **Clipboard** ([control-v0.md](control-v0.md)): `TELECONS_CLIPBOARD_SYSTEM` syncs the OS
   clipboard; `TELECONS_CLIPBOARD_APP` gives the app `telecons_session_clipboard_set` (its
   copy, sent to the peer) and `telecons_session_clipboard_get` (the peer's latest), with a

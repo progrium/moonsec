@@ -109,6 +109,16 @@ final class Telecons {
     /// either way TELECONS_EVENT_GAMEPAD_MODE follows.
     static let gamepadMouseKey = "gamepadMouse"
 
+    /// Where this client last put the host's pointer (0...1 across the stream), and the
+    /// milliseconds since a gamepad last moved it or clicked (UInt32.max: never).
+    func pointer() -> (CGPoint, UInt32)? {
+        guard let s = session else { return nil }
+        var x: Int32 = 0, y: Int32 = 0
+        var idle: UInt32 = 0
+        guard telecons_session_pointer(s, &x, &y, &idle) == TELECONS_OK else { return nil }
+        return (CGPoint(x: CGFloat(x) / 65535, y: CGFloat(y) / 65535), idle)
+    }
+
     var gamepadMouse: Bool {
         get { session.map { telecons_session_gamepad_mode($0) == TELECONS_GAMEPAD_MOUSE } ?? false }
         set {
@@ -440,10 +450,24 @@ final class StreamViewController: UIViewController {
     }
 
     private let mouseBadge = UILabel()
+    private var cursorLink: CADisplayLink?
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         streamView.becomeFirstResponder()
+        // The host's pointer, drawn here: the video from a Mac has no cursor in it, and in
+        // mouse mode nothing else shows where the gamepad has put it.
+        cursorLink = CADisplayLink(target: self, selector: #selector(updateCursor))
+        cursorLink?.add(to: .main, forMode: .common)
+    }
+
+    /// Shown while the gamepad drives the pointer, fading out after 1.5 s without pad input.
+    @objc private func updateCursor() {
+        guard Telecons.shared.gamepadMouse, case let (at, idle)? = Telecons.shared.pointer(), idle != UInt32.max else {
+            return streamView.showCursor(at: nil, alpha: 0)
+        }
+        let alpha = idle < 1500 ? 1 : max(0, 1 - CGFloat(idle - 1500) / 500)
+        streamView.showCursor(at: alpha > 0 ? at : nil, alpha: alpha)
     }
 
     private func handle(_ ev: telecons_event) {
@@ -468,6 +492,8 @@ final class StreamViewController: UIViewController {
     }
 
     @objc private func leave() {
+        cursorLink?.invalidate()
+        cursorLink = nil
         Gamepads.shared.stop()
         Telecons.shared.disconnect()
         Telecons.shared.video.layer = nil
@@ -480,12 +506,49 @@ final class StreamView: UIView, UIKeyInput {
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
     var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
     var streamSize = CGSize(width: 16, height: 9)
+    /// The host's pointer (StreamViewController.updateCursor): an arrow with its tip at the
+    /// layer's origin.
+    private let cursor: CAShapeLayer = {
+        let l = CAShapeLayer()
+        let p = UIBezierPath()
+        for (i, pt) in [(0, 0), (0, 17), (4, 13), (7, 20), (10, 19), (7, 12), (12, 12)].enumerated() {
+            let q = CGPoint(x: pt.0, y: pt.1)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.close()
+        l.path = p.cgPath
+        l.bounds = CGRect(x: 0, y: 0, width: 12, height: 20)
+        l.anchorPoint = .zero
+        l.fillColor = UIColor.black.cgColor
+        l.strokeColor = UIColor.white.cgColor
+        l.lineWidth = 1.5
+        l.lineJoin = .round
+        l.shadowOpacity = 0.4
+        l.shadowRadius = 1.5
+        l.shadowOffset = CGSize(width: 0, height: 1)
+        l.isHidden = true
+        return l
+    }()
+
+    /// Draw the host's pointer at `at` (0...1 across the stream), or hide it (nil).
+    func showCursor(at: CGPoint?, alpha: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let at else { cursor.isHidden = true; return }
+        let r = AVMakeRect(aspectRatio: streamSize, insideRect: bounds)
+        cursor.position = CGPoint(x: r.minX + at.x * r.width, y: r.minY + at.y * r.height)
+        cursor.opacity = Float(alpha)
+        cursor.isHidden = false
+    }
     private var softKeyboard = false
     private var held: UInt32 = 0 // the button a touch is holding down (0: none)
 
     init() {
         super.init(frame: .zero)
         backgroundColor = .black
+        cursor.zPosition = 1
+        layer.addSublayer(cursor)
         displayLayer.videoGravity = .resizeAspect
         isMultipleTouchEnabled = true
 

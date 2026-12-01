@@ -419,7 +419,10 @@ pub const ClientSession = struct {
             }
             s.next_report = now + s.cfg.report_interval_us;
         }
-        if (s.state == .streaming) s.pads.tick(&s.sender, now);
+        if (s.state == .streaming) {
+            if (s.config) |c| s.pads.setScreen(c.width, c.height);
+            s.pads.tick(&s.sender, now);
+        }
         if (s.sender.shouldSend(now)) {
             var ibuf: [core.input.maxPacketLen(32)]u8 = undefined;
             const pkt = s.sender.build(now, &ibuf);
@@ -829,6 +832,12 @@ pub const ClientSession = struct {
 
     pub fn gamepadMode(s: *const ClientSession) core.input.PadMode {
         return s.pads.mode;
+    }
+
+    /// Where the client last put the host's pointer (absolute moves: the gamepad in mouse
+    /// mode, touches), for an app that draws it; null before any.
+    pub fn pointer(s: *const ClientSession) ?core.input.PadMouse.Pointer {
+        return s.pads.pointer(&s.sender);
     }
 
     pub fn gamepadModeChanges(s: *const ClientSession) u32 {

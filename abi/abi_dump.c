@@ -355,6 +355,7 @@ static void dump(void) {
     FN(telecons_session_request_input);
     FN(telecons_session_set_gamepad_mode);
     FN(telecons_session_gamepad_mode);
+    FN(telecons_session_pointer);
     FN(telecons_session_clipboard_set);
     FN(telecons_session_clipboard_get);
     FN(telecons_session_format);

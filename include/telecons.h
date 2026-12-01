@@ -440,6 +440,14 @@ TELECONS_API telecons_status telecons_session_request_input(telecons_session *se
 TELECONS_API telecons_status telecons_session_set_gamepad_mode(telecons_session *session, uint32_t mode);
 /* TELECONS_GAMEPAD_*, or <0 (a telecons_status) */
 TELECONS_API int32_t telecons_session_gamepad_mode(telecons_session *session);
+/* Client: where this client last put the host's pointer, for an app that draws a cursor
+ * (the video from some hosts, macOS among them, has none). In MOUSE mode, once streaming,
+ * the gamepad moves the pointer as absolute positions from wherever the app's own absolute
+ * moves (touches) left it, so this follows it. x, y: 0..65535 across the stream, as
+ * TELECONS_INPUT_MOVE_ABS. gamepad_idle_ms: since a gamepad last moved it, clicked or
+ * scrolled (UINT32_MAX: never). Any pointer may be NULL. TELECONS_ERR_STATE before any
+ * absolute position was sent. */
+TELECONS_API telecons_status telecons_session_pointer(telecons_session *session, int32_t *x, int32_t *y, uint32_t *gamepad_idle_ms);
 
 /* Clipboard (TELECONS_CLIPBOARD_APP): set this side's text (sent to the peer),
  * get the peer's latest text. */
