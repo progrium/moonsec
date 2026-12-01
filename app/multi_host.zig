@@ -40,6 +40,7 @@ const HostSession = host_session.HostSession;
 const multi = core.multi;
 const recovery = core.recovery;
 const rate = core.rate;
+const ratelog = @import("ratelog.zig");
 const Micros = i64;
 
 pub const Config = struct {
@@ -453,7 +454,9 @@ pub const MultiHost = struct {
             }
         }
         const shared = multi.rate.combine(m.cfg.rate, est[0..n]) orelse return;
+        const from = m.ladder.current();
         const req = m.ladder.update(now, @floatFromInt(shared), lim);
+        if (req.reconfigure != null) ratelog.ladderStep(from, req, lim, null);
         if (req.bitrate_bps != 0) {
             m.bitrate_bps = req.bitrate_bps;
             m.pending_bitrate = req.bitrate_bps;

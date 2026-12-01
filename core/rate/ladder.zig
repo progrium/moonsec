@@ -85,6 +85,17 @@ pub const Request = struct {
     /// New size and frame rate (`Encoder.configure`), null = unchanged.
     /// Expect a keyframe.
     reconfigure: ?Rung = null,
+    /// Why `reconfigure` is set (for logs): a new cap, too few bits per pixel on the
+    /// current rung, or bits to spare on the next one up.
+    reason: Reason = .none,
+    /// The encoder budget this update decided on (bits/s, after caps and FEC).
+    budget_bps: f64 = 0,
+    /// Bits per pixel the budget gives the rung it left (for `up`: the rung above it), and
+    /// the threshold that decided.
+    bpp: f64 = 0,
+    threshold_bpp: f64 = 0,
+
+    pub const Reason = enum { none, cap, down, up };
 };
 
 pub const max_rungs = 16;
@@ -159,17 +170,22 @@ pub const Ladder = struct {
         const b = l.budget(encoder_bps, lim);
         const top = l.topAllowed(lim);
         var next = l.cur;
+        var why: Request.Reason = .none;
 
         if (l.cur < top) {
             // A cap came in: move under it now, no hold.
             next = l.fitFrom(top, b);
+            why = .cap;
         } else {
             const r = l.rungs[l.cur];
             const spaced = l.last_change_us == std.math.minInt(i64) or now_us - l.last_change_us >= l.cfg.min_gap_us;
             // Down: too few bits here.
             if (l.cur + 1 < l.n and l.bpp(b, r) < l.cfg.down_bpp) {
                 if (l.down_since_us < 0) l.down_since_us = now_us;
-                if (spaced and now_us - l.down_since_us >= l.cfg.hold_down_us) next = l.fitFrom(l.cur + 1, b);
+                if (spaced and now_us - l.down_since_us >= l.cfg.hold_down_us) {
+                    next = l.fitFrom(l.cur + 1, b);
+                    why = .down;
+                }
             } else l.down_since_us = -1;
             // Up: the next rung up would still have bits to spare. After the hold, go
             // straight to the highest rung that would (frame rate first, as the rungs
@@ -177,11 +193,21 @@ pub const Ladder = struct {
             // hold, not one per rung.
             if (l.cur > top and l.bpp(b, l.rungs[l.cur - 1]) >= l.cfg.up_bpp) {
                 if (l.up_since_us < 0) l.up_since_us = now_us;
-                if (spaced and now_us - l.up_since_us >= l.cfg.hold_up_us) next = l.climbTo(top, b);
+                if (spaced and now_us - l.up_since_us >= l.cfg.hold_up_us) {
+                    next = l.climbTo(top, b);
+                    why = .up;
+                }
             } else l.up_since_us = -1;
         }
 
+        req.budget_bps = b;
         if (next != l.cur) {
+            req.reason = why;
+            req.bpp = l.bpp(b, l.rungs[if (why == .up) l.cur - 1 else l.cur]);
+            req.threshold_bpp = switch (why) {
+                .up => l.cfg.up_bpp,
+                else => l.cfg.down_bpp,
+            };
             if (next > l.cur) l.steps_down += 1 else l.steps_up += 1;
             l.cur = next;
             l.last_change_us = now_us;
@@ -264,6 +290,9 @@ test "a halving steps resolution down once, after the hold" {
     try testing.expect(r.reconfigure.?.eql(.{ .width = 1280, .height = 720, .fps = 60 }));
     try testing.expectEqual(@as(u64, 3_000_000), r.bitrate_bps);
     try testing.expectEqual(@as(u32, 1), l.steps_down);
+    try testing.expectEqual(Request.Reason.down, r.reason);
+    try testing.expect(r.bpp < r.threshold_bpp);
+    try testing.expectEqual(@as(f64, 3e6), r.budget_bps);
 }
 
 test "frame rate goes only after the lowest resolution" {

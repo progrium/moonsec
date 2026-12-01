@@ -2835,6 +2835,7 @@ dependencies = [
  "n0-future",
  "rustls-pki-types",
  "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -22,6 +22,8 @@ bytes = "1.11"
 n0-future = "0.3"
 # PEM parsing for relay_ca_pem (already in the tree through iroh/rustls).
 rustls-pki-types = { version = "1.15", default-features = false, features = ["alloc"] }
+# iroh's logs on stderr when TELECONS_IROH_LOG or TELECONS_LOG=iroh=LEVEL asks (already in the tree).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 
 [profile.release]
 opt-level = "s"

@@ -55,6 +55,7 @@ const pathlog = @import("pathlog.zig");
 
 const proto = core.proto;
 const media = core.media;
+const ratelog = @import("ratelog.zig");
 const rate = core.rate;
 const recovery = core.recovery;
 const telemetry = core.telemetry;
@@ -257,6 +258,8 @@ pub const HostSession = struct {
     bitrate_bps: u64,
     pending_bitrate: u64 = 0,
     pending_reconfigure: ?rate.ladder.Rung = null,
+    /// Logs the controller's rate cuts by cause (app/ratelog.zig).
+    cut_watch: ratelog.CutWatch = .{},
     /// The codec and format being streamed (and named in config), and a change the
     /// encoder has not been configured with yet.
     codec: api.Codec,
@@ -485,6 +488,11 @@ pub const HostSession = struct {
     /// the next frame on, which is an IDR, sent to the client until it acks.
     pub fn onReconfigured(s: *HostSession, r: Reconfigured, now: Micros) void {
         const switched = r.display != s.cfg.display;
+        ratelog.reconfigured(s.cfg.width, s.cfg.height, s.cfg.fps, r.width, r.height, r.fps, switch (r.why) {
+            .select => if (switched) "the client switched display" else "the client's size or rate cap",
+            .ladder => "rate ladder step",
+            .mode => "captured frames changed size (display mode change)",
+        }, r.rebase_ladder);
         s.cfg.width = r.width;
         s.cfg.height = r.height;
         s.cfg.fps = r.fps;
@@ -567,6 +575,7 @@ pub const HostSession = struct {
             s.stats.reconnects += 1;
             s.path_changed_at = now;
             s.log.add(now, .reconnect, p.relayed);
+            ratelog.pathChange("reconnected", p.relayed, s.restartBps(p));
             s.ctl.onPathChange(s.restartBps(p));
             s.last_pacing = 0;
             s.applyPacing(now);
@@ -576,6 +585,7 @@ pub const HostSession = struct {
             s.stats.path_changes += 1;
             s.path_changed_at = now;
             s.log.add(now, .path, p.relayed);
+            ratelog.pathChange("path changed", p.relayed, s.restartBps(p));
             s.ctl.onPathChange(s.restartBps(p));
             // A path closed under a stall: what we sent since is lost.
             if (s.paused_at != null) s.resumeVideo(now, false);
@@ -640,6 +650,7 @@ pub const HostSession = struct {
         switch (m) {
             .feedback => |f| {
                 s.ctl.onFeedbackMsg(now, f.feedback);
+                s.cut_watch.check(s.ctl.telemetry(now));
                 s.policy.onCounts(@intCast(now), f.feedback.count, f.feedback.count - f.feedback.received);
                 s.stats.feedback += 1;
                 if (s.cfg.rate_control and !s.cfg.shared) s.updateLadder(now);
@@ -675,7 +686,9 @@ pub const HostSession = struct {
             .fec_overhead = d.overhead,
         };
         s.ladder.cfg.codec_factor = codecFactor(s.codec);
+        const from = s.ladder.current();
         const req = s.ladder.update(now, s.ctl.encoderBps(), s.limits);
+        if (req.reconfigure != null) ratelog.ladderStep(from, req, s.limits, s.ctl.telemetry(now));
         if (req.bitrate_bps != 0) {
             s.bitrate_bps = req.bitrate_bps;
             s.pending_bitrate = req.bitrate_bps;
@@ -963,11 +976,13 @@ pub const HostSession = struct {
             return false;
         }
         if (s.cfg.loss_policy) {
+            const prev = s.decision;
             s.decision = s.policy.update(@intCast(now), .{
                 .rtt_us = @intCast(@max(s.path.rtt_us, 0)),
                 .frame_interval_us = 1_000_000 / @max(s.cfg.fps, 1),
                 .relayed = s.path.relayed,
             });
+            if (s.decision) |d| ratelog.decision(prev, d);
             s.packetizer.parity = s.policy.parity;
         }
         if (s.cfg.rate_control) {

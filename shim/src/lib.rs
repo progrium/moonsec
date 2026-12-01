@@ -122,8 +122,25 @@ static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 /// The shim runs iroh on one dedicated thread with a current-thread tokio runtime.
 /// S4 measured a shared multi-thread runtime at 1-4 ms p99 handoff under CPU load;
 /// one pinned, high-priority shim thread stayed at 100-400 us.
+/// iroh's logs (tracing) on stderr, when `TELECONS_IROH_LOG` (a tracing EnvFilter, such as
+/// `iroh=debug`) or an `iroh=LEVEL` item in `TELECONS_LOG` (as `telecons` reads it) asks.
+fn init_logs() {
+    let filter = std::env::var("TELECONS_IROH_LOG").ok().or_else(|| {
+        let v = std::env::var("TELECONS_LOG").ok()?;
+        v.split(',').find_map(|i| i.trim().strip_prefix("iroh=").map(|l| format!("iroh={l}")))
+    });
+    let Some(f) = filter else { return };
+    match tracing_subscriber::EnvFilter::try_new(&f) {
+        Ok(ef) => {
+            let _ = tracing_subscriber::fmt().with_env_filter(ef).with_writer(std::io::stderr).try_init();
+        }
+        Err(e) => eprintln!("iroh-shim: bad log filter {f:?}: {e}"),
+    }
+}
+
 fn runtime() -> &'static tokio::runtime::Handle {
     RUNTIME.get_or_init(|| {
+        init_logs();
         apprate::epoch();
         let hook = THREAD_HOOK.lock().unwrap().take();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);

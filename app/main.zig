@@ -61,6 +61,10 @@ const cli = if (cli_enabled) @import("cli.zig") else struct {};
 test {
     if (cli_enabled) _ = cli;
 }
+
+/// In the `telecons` build, every log level is compiled in and cli.zig filters at run time
+/// (-v, TELECONS_LOG).
+pub const std_options: std.Options = if (cli_enabled) .{ .log_level = .debug, .logFn = cli.logs.logFn } else .{};
 /// The Linux client backend (platform/client/linux), in `telecons-linux` builds.
 const client_linux = if (options.linux_client) @import("client_linux") else struct {};
 const UinputDevice = if (options.linux_client) client_linux.uinput.Device else void;
@@ -328,6 +332,8 @@ pub fn main(init: std.process.Init) !void {
     if (comptime cli_enabled) {
         if (try cli.run(gpa, io, init.environ_map, all_argv)) |code| std.process.exit(code);
     }
+    // The lab commands' logs follow TELECONS_LOG too (rate=info: why the stream changes).
+    if (comptime cli_enabled) cli.logs.setup(io, 0, false, init.environ_map.get("TELECONS_LOG"));
     // `telecons dev CMD ...` is `telecons CMD ...`: the lab commands below.
     const argv = if (all_argv.len >= 2 and std.mem.eql(u8, all_argv[1], "dev")) all_argv[1..] else all_argv;
     const a = try parseArgs(argv);

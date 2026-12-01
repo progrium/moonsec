@@ -52,6 +52,13 @@ pub const help_text =
     \\  --relay-ca PEM-FILE       extra CA for a self-hosted relay
     \\  --bind IP:PORT            local address to bind
     \\  --backend system|synthetic  the OS's capture/encode/decode (default), or the test pattern
+    \\  -v, -vv                   share/connect: why the stream changes (rate ladder steps, rate cuts,
+    \\                            loss policy, reconfigures) and full stats every 2 s; -vv: debug logs
+    \\  --json                    share/connect: events and stats as one JSON object per line on stdout,
+    \\                            logs as JSON lines on stderr
+    \\
+    \\Logs: TELECONS_LOG=LEVEL[,SCOPE=LEVEL...] (error, warn, info, debug), like rate=debug or
+    \\iroh=debug (the network layer's own logs); -v is TELECONS_LOG=rate=info.
     \\
     \\share:
     \\  --pair                    also open a pairing window while sharing (see pair)
@@ -133,11 +140,17 @@ const Opts = struct {
     max_width: u32 = 0,
     max_height: u32 = 0,
     timeout_s: u32 = 30,
+    // logging (share, connect)
+    /// -v: why the stream changes (rate ladder, cuts, loss policy) and fuller stats;
+    /// -vv: debug logs too.
+    verbose: u8 = 0,
+    /// One JSON object per line for events and stats on stdout, logs as JSON on stderr.
+    json: bool = false,
 };
 
 /// Options that take no value; `--no-NAME` sets them false, and config.toml says
 /// `name = true|false`.
-const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only" };
+const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json" };
 
 fn isBool(key: []const u8) bool {
     for (bool_opts) |b| if (eq(u8, b, key)) return true;
@@ -212,6 +225,8 @@ fn apply(o: *Opts, raw_key: []const u8, value: ?[]const u8) !void {
     } else if (eq(u8, key, "bitrate")) o.bitrate = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, key, "max-clients")) o.max_clients = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "seconds")) o.seconds = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "pairings")) o.pairings = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "allow")) {
         if (pair.allowlist.Perms.parse(v) == null) return usageError("--allow is view, full, or a list of input and clipboard", .{});
         o.allow = v;
+    } else if (eq(u8, key, "verbose")) {
+        o.verbose = std.fmt.parseInt(u8, v, 10) catch @intFromBool(try boolValue(v));
     } else if (eq(u8, key, "ticket-file")) o.ticket_file = v else if (eq(u8, key, "qr-svg")) o.qr_svg = v else if (eq(u8, key, "pin")) o.pin = v else if (eq(u8, key, "timeout")) o.timeout_s = try std.fmt.parseInt(u32, v, 10) else return usageError("unknown option --{s}", .{key});
 }
 
@@ -243,6 +258,10 @@ const Cli = struct {
             const s: []const u8 = args[i];
             if (eq(u8, s, "-h") or eq(u8, s, "--help")) {
                 r.help = true;
+            } else if (s.len >= 2 and s[0] == '-' and s[1] == 'v' and std.mem.allEqual(u8, s[1..], 'v')) {
+                try r.kvs.append(gpa, .{ .key = "verbose", .value = try gpa.print("{d}", .{s.len - 1}) });
+            } else if (eq(u8, s, "--verbose")) {
+                try r.kvs.append(gpa, .{ .key = "verbose", .value = "1" });
             } else if (std.mem.startsWith(u8, s, "--") and s.len > 2) {
                 var key = s[2..];
                 var value: ?[]const u8 = null;
@@ -483,6 +502,7 @@ fn runCommand(ctx: *Ctx, cmd: []const u8) !bool {
     if (ctx.env.get("TELECONS_RELAY")) |r| ctx.o.relay = r;
     for (ctx.cli.kvs.items) |kv| try apply(&ctx.o, kv.key, kv.value);
     ctx.o.state_dir = ctx.state_dir;
+    logs.setup(ctx.io, ctx.o.verbose, ctx.o.json, ctx.env.get("TELECONS_LOG"));
 
     if (eq(u8, cmd, "share")) return share(ctx, .share);
     if (eq(u8, cmd, "connect")) return connect(ctx, target.?);
@@ -496,6 +516,91 @@ fn runCommand(ctx: *Ctx, cmd: []const u8) !bool {
     if (eq(u8, cmd, "windows")) return listCapture(ctx, .windows);
     if (eq(u8, cmd, "status")) return status(ctx);
     unreachable;
+}
+
+// --- logs and events ---------------------------------------------------------------------
+
+/// Runtime log levels for `std.log` (app/main.zig routes `std_options.logFn` here): a
+/// default and per-scope overrides, from -v / -vv and `TELECONS_LOG` (`debug`, or
+/// `info,rate=debug,mac_host=warn`; `iroh=LEVEL` is the shim's, see shim/src/lib.rs).
+/// Without -v the `.rate` scope (app/ratelog.zig: why the stream changes) stays quiet.
+pub const logs = struct {
+    const max_scopes = 16;
+    var default_level: std.log.Level = .info;
+    var scope_names: [max_scopes][32]u8 = undefined;
+    var scope_lens: [max_scopes]usize = @splat(0);
+    var scope_levels: [max_scopes]std.log.Level = undefined;
+    var n_scopes: usize = 0;
+    var json: bool = false;
+    var io: ?Io = null;
+    var quiet_rate = true;
+
+    pub fn setup(io_: Io, verbose: u8, as_json: bool, env: ?[]const u8) void {
+        io = io_;
+        json = as_json;
+        if (verbose >= 1) quiet_rate = false;
+        if (verbose >= 2) default_level = .debug;
+        const spec = env orelse return;
+        var it = std.mem.tokenizeScalar(u8, spec, ',');
+        while (it.next()) |raw| {
+            const item = std.mem.trim(u8, raw, " ");
+            if (std.mem.indexOfScalar(u8, item, '=')) |e| {
+                const lvl = parseLevel(item[e + 1 ..]) orelse continue;
+                const name = item[0..e];
+                if (n_scopes == max_scopes or name.len > 32) continue;
+                @memcpy(scope_names[n_scopes][0..name.len], name);
+                scope_lens[n_scopes] = name.len;
+                scope_levels[n_scopes] = lvl;
+                n_scopes += 1;
+            } else if (parseLevel(item)) |lvl| {
+                default_level = lvl;
+                quiet_rate = false;
+            }
+        }
+    }
+
+    fn parseLevel(t: []const u8) ?std.log.Level {
+        if (eq(u8, t, "error") or eq(u8, t, "err")) return .err;
+        if (eq(u8, t, "warn") or eq(u8, t, "warning")) return .warn;
+        if (eq(u8, t, "info")) return .info;
+        if (eq(u8, t, "debug") or eq(u8, t, "trace")) return .debug;
+        return null;
+    }
+
+    fn levelFor(scope: []const u8) std.log.Level {
+        for (0..n_scopes) |i| if (eq(u8, scope_names[i][0..scope_lens[i]], scope)) return scope_levels[i];
+        if (quiet_rate and eq(u8, scope, "rate")) return .warn;
+        return default_level;
+    }
+
+    fn seconds() f64 {
+        const i = io orelse return 0;
+        return @as(f64, @floatFromInt(Io.Clock.real.now(i).toMilliseconds())) / 1000.0;
+    }
+
+    pub fn logFn(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
+        if (@backingInt(level) > @backingInt(levelFor(@tagName(scope)))) return;
+        var buf: [4096]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, format, args) catch buf[0..];
+        if (json) {
+            var line: [4608]u8 = undefined;
+            const text = std.fmt.bufPrint(&line, "{{\"t\":{d:.3},\"log\":\"{s}\",\"scope\":\"{s}\",\"msg\":{f}}}", .{ seconds(), level.asText(), @tagName(scope), std.json.fmt(msg, .{}) }) catch return;
+            std.debug.print("{s}\n", .{text});
+        } else if (scope == .default) {
+            std.debug.print("{s}: {s}\n", .{ level.asText(), msg });
+        } else std.debug.print("{s}({s}): {s}\n", .{ level.asText(), @tagName(scope), msg });
+    }
+};
+
+/// An event on stdout: the `human` line, or with --json one object with `fields`.
+fn emit(ctx: *Ctx, name: []const u8, fields: anytype, comptime human: []const u8, hargs: anytype) !void {
+    const w = ctx.w;
+    if (!ctx.o.json) return w.print(human ++ "\n", hargs);
+    try w.print("{{\"t\":{d:.3},\"event\":\"{s}\"", .{ logs.seconds(), name });
+    inline for (@typeInfo(@TypeOf(fields)).@"struct".field_names) |f_name| {
+        try w.print(",\"{s}\":{f}", .{ f_name, std.json.fmt(@field(fields, f_name), .{}) });
+    }
+    try w.writeAll("}\n");
 }
 
 // --- stopping on Ctrl-C -------------------------------------------------------------------
@@ -584,11 +689,11 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     clients.deinit();
 
     if (mode == .share) {
-        try w.print("Sharing {s} ({s})", .{ name, id[0..@min(8, id.len)] });
-        if (o.window == c.TELECONS_WINDOW_PICK) try w.writeAll(": the window you pick") else if (o.window != 0) try w.print(": window {d}", .{o.window}) else try w.print(": display {d}", .{o.display});
-        if (o.backend == .synthetic) try w.writeAll(", test pattern");
-        try w.print(". {d} paired client(s) may connect: telecons connect {s}\n", .{ n_clients, name });
-        if (n_clients == 0 and !o.pair) try w.writeAll("No paired clients yet: run `telecons share --pair`, or `telecons pair` before sharing.\n");
+        var sb: [64]u8 = undefined;
+        const what = if (o.window == c.TELECONS_WINDOW_PICK) "the window you pick" else if (o.window != 0) try std.fmt.bufPrint(&sb, "window {d}", .{o.window}) else try std.fmt.bufPrint(&sb, "display {d}", .{o.display});
+        try emit(ctx, "sharing", .{ .name = name, .id = id, .source = what, .backend = @tagName(o.backend), .paired_clients = n_clients }, "Sharing {s} ({s}): {s}{s}. {d} paired client(s) may connect: telecons connect {s}", .{ name, id[0..@min(8, id.len)], what, if (o.backend == .synthetic) ", test pattern" else "", n_clients, name });
+        if (n_clients == 0 and !o.pair and !o.json) try w.writeAll("No paired clients yet: run `telecons share --pair`, or `telecons pair` before sharing.\n");
+        if (o.verbose > 0 and !o.json) try w.writeAll("Logging why the stream changes (-v): rate ladder steps, rate cuts, loss policy, reconfigures.\n");
     }
     var pairing_open = false;
     var paired: usize = 0;
@@ -618,21 +723,24 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                         continue;
                     }
                     try sessions.append(ctx.gpa, ev.session.?);
-                    try w.print("{f} connected: {s} {d}x{d}\n", .{ Peer{ .name = peer, .short = short }, codecName(ev.format.codec), ev.width, ev.height });
+                    try emit(ctx, "connected", .{ .peer = peer, .peer_id = pid, .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "{f} connected: {s} {d}x{d}", .{ Peer{ .name = peer, .short = short }, codecName(ev.format.codec), ev.width, ev.height });
                 },
                 c.TELECONS_EVENT_SESSION_ENDED => {
-                    if (mode == .share) try w.print("{f} disconnected ({s})\n", .{ Peer{ .name = peer, .short = short }, endReason(ev.code) });
+                    if (mode == .share) {
+                        if (o.stats or o.verbose > 0) try hostStats(ctx, ev.session.?);
+                        try emit(ctx, "disconnected", .{ .peer = peer, .peer_id = pid, .reason = endReason(ev.code) }, "{f} disconnected ({s})", .{ Peer{ .name = peer, .short = short }, endReason(ev.code) });
+                    }
                     for (sessions.items, 0..) |s, i| if (s == ev.session.?) {
                         _ = sessions.swapRemove(i);
                         break;
                     };
                     abi.telecons_session_release(ev.session);
                 },
-                c.TELECONS_EVENT_FORMAT_CHANGED => if (mode == .share) try w.print("stream now {s} {d}x{d}\n", .{ codecName(ev.format.codec), ev.width, ev.height }),
-                c.TELECONS_EVENT_PATH_CHANGED => if (mode == .share) try w.print("path: {s}\n", .{if (ev.code != 0) "relayed" else "direct"}),
+                c.TELECONS_EVENT_FORMAT_CHANGED => if (mode == .share) try emit(ctx, "format", .{ .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "stream now {s} {d}x{d}", .{ codecName(ev.format.codec), ev.width, ev.height }),
+                c.TELECONS_EVENT_PATH_CHANGED => if (mode == .share) try emit(ctx, "path", .{ .relayed = ev.code != 0 }, "path: {s}", .{if (ev.code != 0) "relayed" else "direct"}),
                 c.TELECONS_EVENT_PAIRED => {
                     paired += 1;
-                    try w.print("paired with {s} ({s})\n", .{ peer, short });
+                    try emit(ctx, "paired", .{ .peer = peer, .peer_id = pid }, "paired with {s} ({s})", .{ peer, short });
                     if (o.allow) |a| {
                         const p = pair.allowlist.Perms.parse(a).?;
                         var bits: u32 = 0;
@@ -643,28 +751,31 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                         if (ps != c.TELECONS_OK) libError("cannot set its permissions", ps) else try w.print("  allowed: {f}\n", .{p});
                     }
                 },
-                c.TELECONS_EVENT_PAIR_FAILED => try w.print("pairing with {s} failed: {s}\n", .{ short, switch (ev.code) {
-                    c.TELECONS_PAIR_FAIL_BAD_PROOF => "wrong PIN or ticket",
-                    c.TELECONS_PAIR_FAIL_EXPIRED => "the window had closed",
-                    else => "error",
-                } }),
+                c.TELECONS_EVENT_PAIR_FAILED => {
+                    const why = switch (ev.code) {
+                        c.TELECONS_PAIR_FAIL_BAD_PROOF => "wrong PIN or ticket",
+                        c.TELECONS_PAIR_FAIL_EXPIRED => "the window had closed",
+                        else => "error",
+                    };
+                    try emit(ctx, "pair_failed", .{ .peer_id = pid, .reason = why }, "pairing with {s} failed: {s}", .{ short, why });
+                },
                 c.TELECONS_EVENT_PAIR_CLOSED => {
                     pairing_open = false;
-                    try w.print("pairing window closed: {d} device(s) paired\n", .{paired});
+                    try emit(ctx, "pair_closed", .{ .paired = paired }, "pairing window closed: {d} device(s) paired", .{paired});
                 },
-                c.TELECONS_EVENT_REFUSED => if (mode == .share) try w.print("refused {s}: not paired (pair it with `telecons share --pair` or `telecons pair`)\n", .{short}),
+                c.TELECONS_EVENT_REFUSED => if (mode == .share) try emit(ctx, "refused", .{ .peer_id = pid }, "refused {s}: not paired (pair it with `telecons share --pair` or `telecons pair`)", .{short}),
                 else => {},
             }
         }
-        if (o.stats and nowS(ctx.io) >= next_stats) {
-            for (sessions.items) |s| try hostStats(w, s);
+        if ((o.stats or o.verbose > 0) and nowS(ctx.io) >= next_stats) {
+            for (sessions.items) |s| try hostStats(ctx, s);
             next_stats = nowS(ctx.io) + 2;
         }
         try w.flush();
     }
     for (sessions.items) |s| abi.telecons_session_release(s);
     if (mode == .pair_only) {
-        if (paired > 0) try w.writeAll("Paired. Run `telecons share` here to let it connect.\n");
+        if (paired > 0 and !o.json) try w.writeAll("Paired. Run `telecons share` here to let it connect.\n");
         return paired > 0;
     }
     return true;
@@ -710,19 +821,23 @@ fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []cons
     const addr = std.mem.sliceTo(&pi.addr_ticket, 0);
     const pin = std.mem.sliceTo(&pi.pin, 0);
     const w = ctx.w;
-    try w.print("Pairing {s} ({s}) for {d} s; up to {d} device(s).\n\n", .{ name, id[0..@min(8, id.len)], pi.seconds, o.pairings });
-    if (qr.len > 0) {
+    if (o.json) {
+        try emit(ctx, "pairing", .{ .name = name, .id = id, .seconds = pi.seconds, .pairings = o.pairings, .qr_ticket = qr, .addr_ticket = addr, .pin = pin }, "", .{});
+    } else try w.print("Pairing {s} ({s}) for {d} s; up to {d} device(s).\n\n", .{ name, id[0..@min(8, id.len)], pi.seconds, o.pairings });
+    if (qr.len > 0 and !o.json) {
         var code: pair.qr.Code = undefined;
         try code.encode(qr, .{ .ecc = .low });
         try code.writeText(w, 2);
         try w.print("\nScan the code, or on the other device run:\n  telecons pair {s}\n\n", .{qr});
-        if (o.qr_svg) |path| {
-            var aw: Io.Writer.Allocating = .init(ctx.gpa);
-            try code.writeSvg(&aw.writer, 4);
-            try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = aw.written() });
-        }
     }
-    if (pin.len > 0) {
+    if (qr.len > 0) if (o.qr_svg) |path| {
+        var code: pair.qr.Code = undefined;
+        try code.encode(qr, .{ .ecc = .low });
+        var aw: Io.Writer.Allocating = .init(ctx.gpa);
+        try code.writeSvg(&aw.writer, 4);
+        try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = aw.written() });
+    };
+    if (pin.len > 0 and !o.json) {
         var p: pair.pin.Pin = undefined;
         @memcpy(&p, pin[0..p.len]);
         try w.print("PIN: {s}\n  telecons pair {s}   (then type the PIN)\n\n", .{ &pair.pin.display(&p), addr });
@@ -765,19 +880,109 @@ fn ms(us: i64) f64 {
     return @as(f64, @floatFromInt(us)) / 1000.0;
 }
 
-fn hostStats(w: *Io.Writer, s: *c.telecons_session) !void {
-    const t = telemetry(s) orelse return;
-    try w.print("  sent {d} frames at {d} kbit/s, rtt {d:.1} ms, encode p50 {d:.2} ms{s}\n", .{ t.frames, t.bitrate_bps / 1000, ms(t.rtt_us), ms(t.stages[c.TELECONS_STAGE_ENCODE].p50_us), if (t.flags & c.TELECONS_TELEMETRY_RELAYED != 0) ", relayed" else "" });
+/// One stage's p50 and p95 in ms (JSON).
+const StageJson = struct { p50_ms: f64, p95_ms: f64, count: u32 };
+
+fn stageJson(t: *const c.telecons_telemetry, i: usize) StageJson {
+    const sg = t.stages[i];
+    return .{ .p50_ms = ms(sg.p50_us), .p95_ms = ms(sg.p95_us), .count = sg.count };
 }
 
-fn clientStats(w: *Io.Writer, s: *c.telecons_session) !void {
-    const t = telemetry(s) orelse return;
-    try w.print("  {d} frames, {d} lost, {d} freezes, rtt {d:.1} ms", .{ t.frames, t.frames_lost, t.freezes, ms(t.rtt_us) });
-    const names = [_]struct { []const u8, usize }{ .{ "network", c.TELECONS_STAGE_NETWORK }, .{ "decode", c.TELECONS_STAGE_DECODE }, .{ "present", c.TELECONS_STAGE_PRESENT }, .{ "glass to glass", c.TELECONS_STAGE_TOTAL } };
+fn statsJson(t: *const c.telecons_telemetry) struct {
+    width: u32,
+    height: u32,
+    fps: u32,
+    codec: []const u8,
+    bitrate_kbps: u64,
+    pacing_kbps: u64,
+    rtt_ms: f64,
+    relayed: bool,
+    frames: u64,
+    frames_lost: u64,
+    keyframes: u64,
+    refreshes: u64,
+    freezes: u64,
+    longest_gap_ms: f64,
+    retransmits: u64,
+    parity_shards: u64,
+    input_events: u64,
+    path_changes: u64,
+    reconnects: u64,
+    capture: StageJson,
+    encode: StageJson,
+    network: StageJson,
+    decode: StageJson,
+    present: StageJson,
+    total: StageJson,
+    input: StageJson,
+} {
+    return .{
+        .width = t.width,
+        .height = t.height,
+        .fps = t.fps,
+        .codec = codecName(t.format.codec),
+        .bitrate_kbps = t.bitrate_bps / 1000,
+        .pacing_kbps = t.pacing_bps / 1000,
+        .rtt_ms = ms(t.rtt_us),
+        .relayed = t.flags & c.TELECONS_TELEMETRY_RELAYED != 0,
+        .frames = t.frames,
+        .frames_lost = t.frames_lost,
+        .keyframes = t.keyframes,
+        .refreshes = t.refreshes,
+        .freezes = t.freezes,
+        .longest_gap_ms = ms(t.longest_gap_us),
+        .retransmits = t.retransmits,
+        .parity_shards = t.parity_shards,
+        .input_events = t.input_events,
+        .path_changes = t.path_changes,
+        .reconnects = t.reconnects,
+        .capture = stageJson(t, c.TELECONS_STAGE_CAPTURE),
+        .encode = stageJson(t, c.TELECONS_STAGE_ENCODE),
+        .network = stageJson(t, c.TELECONS_STAGE_NETWORK),
+        .decode = stageJson(t, c.TELECONS_STAGE_DECODE),
+        .present = stageJson(t, c.TELECONS_STAGE_PRESENT),
+        .total = stageJson(t, c.TELECONS_STAGE_TOTAL),
+        .input = stageJson(t, c.TELECONS_STAGE_INPUT),
+    };
+}
+
+fn stagesLine(w: *Io.Writer, t: *const c.telecons_telemetry, names: []const struct { []const u8, usize }, p95: bool) !void {
     for (names) |n| {
         const sg = t.stages[n[1]];
-        if (sg.count > 0) try w.print(", {s} p50 {d:.1} ms", .{ n[0], ms(sg.p50_us) });
+        if (sg.count == 0) continue;
+        try w.print(", {s} {d:.1}", .{ n[0], ms(sg.p50_us) });
+        if (p95) try w.print("/{d:.1}", .{ms(sg.p95_us)});
+        try w.writeAll(" ms");
     }
+}
+
+fn hostStats(ctx: *Ctx, s: *c.telecons_session) !void {
+    const t = telemetry(s) orelse return;
+    const w = ctx.w;
+    if (ctx.o.json) return emit(ctx, "stats", statsJson(&t), "", .{});
+    const relayed = if (t.flags & c.TELECONS_TELEMETRY_RELAYED != 0) ", relayed" else "";
+    if (ctx.o.verbose == 0) return w.print("  sent {d} frames at {d} kbit/s, rtt {d:.1} ms, encode p50 {d:.2} ms{s}\n", .{ t.frames, t.bitrate_bps / 1000, ms(t.rtt_us), ms(t.stages[c.TELECONS_STAGE_ENCODE].p50_us), relayed });
+    try w.print("  {s} {d}x{d}@{d}: {d} kbit/s (pacing {d}), rtt {d:.1} ms{s}; {d} frames, {d} keyframes, {d} refreshes, {d} retransmits, {d} FEC parity, {d} inputs, {d} path changes, {d} reconnects", .{
+        codecName(t.format.codec), t.width, t.height, t.fps, t.bitrate_bps / 1000, t.pacing_bps / 1000, ms(t.rtt_us), relayed, t.frames, t.keyframes, t.refreshes, t.retransmits, t.parity_shards, t.input_events, t.path_changes, t.reconnects,
+    });
+    try stagesLine(w, &t, &.{ .{ "capture", c.TELECONS_STAGE_CAPTURE }, .{ "encode", c.TELECONS_STAGE_ENCODE }, .{ "input", c.TELECONS_STAGE_INPUT } }, true);
+    try w.writeByte('\n');
+}
+
+fn clientStats(ctx: *Ctx, s: *c.telecons_session) !void {
+    const t = telemetry(s) orelse return;
+    const w = ctx.w;
+    if (ctx.o.json) return emit(ctx, "stats", statsJson(&t), "", .{});
+    const names = [_]struct { []const u8, usize }{ .{ "network", c.TELECONS_STAGE_NETWORK }, .{ "decode", c.TELECONS_STAGE_DECODE }, .{ "present", c.TELECONS_STAGE_PRESENT }, .{ "glass to glass", c.TELECONS_STAGE_TOTAL } };
+    if (ctx.o.verbose == 0) {
+        try w.print("  {d} frames, {d} lost, {d} freezes, rtt {d:.1} ms", .{ t.frames, t.frames_lost, t.freezes, ms(t.rtt_us) });
+        try stagesLine(w, &t, &names, false);
+        return w.writeByte('\n');
+    }
+    try w.print("  {s} {d}x{d}@{d}{s}: {d} frames, {d} lost, {d} freezes (longest gap {d:.0} ms), rtt {d:.1} ms, {d} path changes, {d} reconnects; p50/p95", .{
+        codecName(t.format.codec), t.width, t.height, t.fps, if (t.flags & c.TELECONS_TELEMETRY_RELAYED != 0) ", relayed" else "", t.frames, t.frames_lost, t.freezes, ms(t.longest_gap_us), ms(t.rtt_us), t.path_changes, t.reconnects,
+    });
+    try stagesLine(w, &t, &names, true);
     try w.writeByte('\n');
 }
 
@@ -938,7 +1143,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     defer abi.telecons_client_destroy(client);
     const w = ctx.w;
     const label = if (t.name.len > 0) t.name else &pair.id.short(&t.id);
-    try w.print("Connecting to {s}...\n", .{label});
+    try emit(ctx, "connecting", .{ .host = label, .host_id = &pair.id.toHex(&t.id) }, "Connecting to {s}...", .{label});
     try w.flush();
     var session: ?*c.telecons_session = null;
     const tz = try ctx.gpa.dupeSentinel(u8, t.ticket, 0);
@@ -969,27 +1174,27 @@ fn connect(ctx: *Ctx, t: Target) !bool {
             c.TELECONS_EVENT_SESSION_STARTED => {
                 streaming = true;
                 if (o.seconds) |s| end = nowS(ctx.io) + s;
-                try w.print("Streaming from {s}: {s} {d}x{d}, {d}-bit{s}\n", .{ label, codecName(ev.format.codec), ev.width, ev.height, ev.format.bit_depth, if (o.view_only) ", view only" else "" });
+                try emit(ctx, "streaming", .{ .host = label, .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth, .view_only = o.view_only }, "Streaming from {s}: {s} {d}x{d}, {d}-bit{s}", .{ label, codecName(ev.format.codec), ev.width, ev.height, ev.format.bit_depth, if (o.view_only) ", view only" else "" });
             },
-            c.TELECONS_EVENT_FORMAT_CHANGED => try w.print("stream now {s} {d}x{d}\n", .{ codecName(ev.format.codec), ev.width, ev.height }),
-            c.TELECONS_EVENT_PATH_CHANGED => try w.print("path: {s}\n", .{if (ev.code != 0) "relayed" else "direct"}),
+            c.TELECONS_EVENT_FORMAT_CHANGED => try emit(ctx, "format", .{ .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "stream now {s} {d}x{d}", .{ codecName(ev.format.codec), ev.width, ev.height }),
+            c.TELECONS_EVENT_PATH_CHANGED => try emit(ctx, "path", .{ .relayed = ev.code != 0 }, "path: {s}", .{if (ev.code != 0) "relayed" else "direct"}),
             c.TELECONS_EVENT_SESSION_ENDED => ended = ev.code,
             else => {},
         };
-        if (o.stats and streaming and nowS(ctx.io) >= next_stats) {
-            try clientStats(w, session.?);
+        if ((o.stats or o.verbose > 0) and streaming and nowS(ctx.io) >= next_stats) {
+            try clientStats(ctx, session.?);
             next_stats = nowS(ctx.io) + 2;
         }
         try w.flush();
     }
     if (ended) |code| {
-        try w.print("Session ended: {s}\n", .{endReason(code)});
-        if (o.stats) try clientStats(w, session.?);
+        if (o.stats or o.verbose > 0) try clientStats(ctx, session.?);
+        try emit(ctx, "ended", .{ .reason = endReason(code) }, "Session ended: {s}", .{endReason(code)});
         return streaming and (code == c.TELECONS_END_PEER_CLOSED or code == c.TELECONS_END_CLOSED);
     }
-    if (o.stats) try clientStats(w, session.?);
+    if (o.stats or o.verbose > 0) try clientStats(ctx, session.?);
     _ = abi.telecons_session_close(session);
-    try w.writeAll("Disconnected.\n");
+    try emit(ctx, "disconnected", .{}, "Disconnected.", .{});
     return streaming;
 }
 
