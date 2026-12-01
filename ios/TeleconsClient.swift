@@ -8,8 +8,8 @@
 // on_video, which decodes it synchronously and returns whether it worked, so the
 // library's loss recovery stays exact.
 //
-// Build: see ios/README.md (an Xcode app target, this file, a bridging header
-// that includes telecons.h, and libtelecons.a + libiroh_shim.a built for iOS).
+// Build: `make sim` in ios/ (ios/README.md). No Xcode project: swiftc with telecons.h
+// as the bridging header, linked against libtelecons.a and libiroh_shim.a for iOS.
 //
 // Not here yet: audio (the app backend plays none), AV1 (VideoToolbox needs an av1C
 // from the sequence header), 10-bit/HDR, the tile layer, QR scanning, Keychain keys.

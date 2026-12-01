@@ -97,6 +97,11 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.O
     abi.dependOn(&b.addInstallArtifact(full.static, .{}).step);
     abi.dependOn(&b.addInstallArtifact(full.shared, .{}).step);
     if (deps.shim_archive) |a| abi.dependOn(&b.addInstallLibFile(a, "libiroh_shim.a").step);
+    // Static only: what an iOS app links (ios/Makefile). No shared library to link.
+    const abi_static = b.step("abi-static", "Install the C ABI's static library, the shim archive and telecons.h (builds the shim)");
+    abi_static.dependOn(&install_header.step);
+    abi_static.dependOn(&b.addInstallArtifact(full.static, .{}).step);
+    if (deps.shim_archive) |a| abi_static.dependOn(&b.addInstallLibFile(a, "libiroh_shim.a").step);
 
     // --- tests (no shim) ---
     const test_abi = b.step("test-abi", "C ABI: C test over the in-process sim, C++ include check, ABI dump check (no Rust needed)");
@@ -208,6 +213,9 @@ fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
         }
         if (system) addSystem(b, target, optimize, deps, m);
         if (target.result.os.tag == .windows) m.linkSystemLibrary("winmm", .{});
+        // iOS: the SDK's libSystem and frameworks (xcrun or -Dsdk). Don't pass --sysroot
+        // as well: the linker puts it in front of these paths again.
+        if (target.result.os.tag == .ios) root.addMacosSdkPaths(b, m, target);
         const lib = b.addLibrary(.{ .name = name, .linkage = linkage, .root_module = m });
         if (linkage == .static) out.static = lib else out.shared = lib;
     }
