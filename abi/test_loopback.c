@@ -341,18 +341,28 @@ static void test_stream(uint32_t profile) {
     nh = drain_host(h, hev, 256);
     int clicks = 0, idle_pads = 0, pressed_pads = 0;
     long moved_x = 0, moved_y = 0;
+    int abs_x = -1, abs_y = -1;
     for (int i = 0; i < nh; i++) {
         if (hev[i].type != TELECONS_EVENT_INPUT) continue;
         const telecons_input *x = &hev[i].input;
         if (x->kind == TELECONS_INPUT_BUTTON && x->code == 1 && x->down) clicks++;
         if (x->kind == TELECONS_INPUT_MOVE_REL) moved_x += x->x, moved_y += x->y;
+        if (x->kind == TELECONS_INPUT_MOVE_ABS) abs_x = x->x, abs_y = x->y;
         if (x->kind == TELECONS_INPUT_GAMEPAD && x->code == 1) {
             if (x->down && x->pad_buttons == 0 && x->pad_lx == 0) idle_pads++;
             else pressed_pads++;
         }
     }
     CHECK(clicks == 1);
-    CHECK(moved_x > 100 && moved_y == 0);
+    /* Absolute moves (the stream's size is known), from where the client's MOVE_ABS left it. */
+    CHECK(moved_x == 0 && moved_y == 0);
+    CHECK(abs_x > 40000 && abs_y == 100);
+    int32_t px = -1, py = -1;
+    uint32_t idle = 0;
+    OK(telecons_session_pointer(cs, &px, &py, &idle));
+    CHECK(px == abs_x && py == abs_y && idle < 1000);
+    CHECK(telecons_session_pointer(hs, &px, &py, &idle) == TELECONS_ERR_STATE);
+    OK(telecons_session_pointer(cs, NULL, NULL, NULL));
     CHECK(idle_pads >= 1 && pressed_pads == 0);
     nc = drain_client(c, cev, 256);
     const telecons_event *gm = find_type(cev, nc, TELECONS_EVENT_GAMEPAD_MODE);

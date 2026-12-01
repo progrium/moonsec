@@ -14,6 +14,12 @@
 //!
 //! Hosts need no change: what they get is the same input a mouse and keyboard send.
 //!
+//! With the stream's size known (`setScreen`), the pointer moves as absolute positions
+//! (0..65535 across the stream, like a touch), starting from wherever the client last put
+//! it. The client then knows where the host's pointer is (`pointer`) and can draw it, which
+//! matters when the video has no cursor in it (macOS hosts capture without one). Without
+//! a size it sends relative motion.
+//!
 //! The app switches with `setMode`; the user can also hold the chord (Start + Back by
 //! default) to flip between the two. After any switch, buttons held at that moment are
 //! ignored until released, so the chord (or a held A) does not leak into the new mode.
@@ -113,9 +119,40 @@ pub const PadMouse = struct {
     last_tick: ?Micros = null,
     /// Bumped on every mode change (the app's side compares it to report changes).
     changes: u32 = 0,
+    /// The stream's size in pixels (0: unknown; motion goes out relative).
+    screen_w: u32 = 0,
+    screen_h: u32 = 0,
+    /// The pointer as an absolute position (0..65535), while moving it that way.
+    abs_x: f32 = 32768,
+    abs_y: f32 = 32768,
+    /// The last absolute position sent, to notice the client moving it meanwhile (a touch).
+    sent_abs: ?[2]u16 = null,
+    /// When a pad last moved the pointer, clicked or scrolled (null: never).
+    last_active: ?Micros = null,
 
     pub fn init(cfg: Config) PadMouse {
         return .{ .cfg = cfg };
+    }
+
+    /// The stream's picture size, which absolute pointer motion is scaled to.
+    pub fn setScreen(m: *PadMouse, width: u32, height: u32) void {
+        m.screen_w = width;
+        m.screen_h = height;
+    }
+
+    pub const Pointer = struct {
+        /// 0..65535 across the stream.
+        x: u16,
+        y: u16,
+        /// When a pad last moved it or clicked (client time; null: never).
+        active: ?Micros,
+    };
+
+    /// Where the client last put the host's pointer (pads, touches, any absolute move);
+    /// null before any absolute position was sent.
+    pub fn pointer(m: *const PadMouse, s: *const Sender) ?Pointer {
+        const p = s.abs orelse return null;
+        return .{ .x = p.x, .y = p.y, .active = m.last_active };
     }
 
     /// A pad's new state (null: disconnected), at client time `now`.
@@ -194,17 +231,40 @@ pub const PadMouse = struct {
             sy += r.uy * r.out * m.cfg.scroll_speed;
         }
         // Stick up is positive; screen y grows downwards. Scroll: positive is up / right.
-        m.rem_x += vx * dt;
-        m.rem_y -= vy * dt;
-        const dx = takeWhole(&m.rem_x, 1);
-        const dy = takeWhole(&m.rem_y, 1);
-        s.moveRel(dx, dy);
+        if (vx != 0 or vy != 0) m.last_active = now;
+        if (m.screen_w > 0 and m.screen_h > 0) {
+            // Absolute: pick up where the client last put the pointer.
+            if (s.abs) |a| {
+                const moved_elsewhere = if (m.sent_abs) |sa| sa[0] != a.x or sa[1] != a.y else true;
+                if (moved_elsewhere) {
+                    m.abs_x = @floatFromInt(a.x);
+                    m.abs_y = @floatFromInt(a.y);
+                }
+            }
+            m.abs_x = std.math.clamp(m.abs_x + vx * dt * 65535 / @as(f32, @floatFromInt(m.screen_w)), 0, 65535);
+            m.abs_y = std.math.clamp(m.abs_y - vy * dt * 65535 / @as(f32, @floatFromInt(m.screen_h)), 0, 65535);
+            const ax: u16 = @intFromFloat(@round(m.abs_x));
+            const ay: u16 = @intFromFloat(@round(m.abs_y));
+            if (vx != 0 or vy != 0) {
+                s.moveAbs(ax, ay);
+                m.sent_abs = .{ ax, ay };
+            }
+        } else {
+            m.rem_x += vx * dt;
+            m.rem_y -= vy * dt;
+            const dx = takeWhole(&m.rem_x, 1);
+            const dy = takeWhole(&m.rem_y, 1);
+            s.moveRel(dx, dy);
+        }
         m.rem_sx += sx * dt;
         m.rem_sy += sy * dt;
         const step = @max(1, m.cfg.scroll_step);
         const wx = takeWhole(&m.rem_sx, step);
         const wy = takeWhole(&m.rem_sy, step);
-        if (wx != 0 or wy != 0) s.scroll(wx, wy, now);
+        if (wx != 0 or wy != 0) {
+            s.scroll(wx, wy, now);
+            m.last_active = now;
+        }
 
         if (m.anyDeflected()) {
             m.last_tick = now;
@@ -293,6 +353,7 @@ pub const PadMouse = struct {
             const bit = @as(u8, 1) << @intCast(i);
             if ((want_k ^ m.keys_down) & bit != 0) s.key(e.key, want_k & bit != 0, now);
         }
+        if (want_b != m.buttons_down or want_k != m.keys_down) m.last_active = now;
         m.buttons_down = want_b;
         m.keys_down = want_k;
     }
@@ -352,6 +413,7 @@ const Host = struct {
     n_keys: usize = 0,
     pad: ?Gamepad = null,
     clicks: u32 = 0,
+    abs: ?[2]u16 = null,
 
     fn pump(h: *Host, s: *Sender, now: Micros) !void {
         if (!s.shouldSend(now)) return;
@@ -387,7 +449,7 @@ const Host = struct {
             .pad => |p| if (p.index == 0) {
                 h.pad = if (p.connected) p.state else null;
             },
-            .abs => {},
+            .abs => |p| h.abs = .{ p.x, p.y },
         };
         s.onAck(h.rx.nextExpected());
     }
@@ -548,4 +610,41 @@ test "no chord when disabled; disconnect in mouse mode" {
     const x0 = h.mx;
     try run(&m, &s, &h, &t, t + 100_000);
     try testing.expectEqual(x0, h.mx);
+}
+
+test "with the stream size: absolute moves from where the client left the pointer" {
+    var s = Sender.init(.{});
+    var m = PadMouse.init(.{});
+    var h: Host = .{};
+    var t: Micros = 0;
+    m.setScreen(1000, 500);
+    m.setMode(&s, .mouse, t);
+    try testing.expectEqual(@as(?PadMouse.Pointer, null), m.pointer(&s));
+    s.moveAbs(10000, 20000); // a touch put it here
+    try run(&m, &s, &h, &t, 10_000);
+    // Full right for 0.2 s: about 300 px of a 1000 px stream, no relative motion.
+    m.pad(&s, 0, .{ .lx = 32767 }, t);
+    try run(&m, &s, &h, &t, t + 200_000);
+    m.pad(&s, 0, .{}, t);
+    try run(&m, &s, &h, &t, t + 20_000);
+    const p = m.pointer(&s).?;
+    try testing.expect(p.x > 10000 + 15000 and p.x < 10000 + 30000);
+    try testing.expectEqual(@as(u16, 20000), p.y);
+    try testing.expectEqual(@as(i64, 0), h.mx);
+    try testing.expectEqual([2]u16{ p.x, p.y }, h.abs.?);
+    try testing.expect(p.active != null);
+    // Pinned at the edge.
+    m.pad(&s, 0, .{ .lx = 32767, .ly = 32767 }, t);
+    try run(&m, &s, &h, &t, t + 3_000_000);
+    try testing.expectEqual(@as(u16, 65535), m.pointer(&s).?.x);
+    try testing.expectEqual(@as(u16, 0), m.pointer(&s).?.y);
+    // A touch elsewhere: the stick continues from there.
+    m.pad(&s, 0, .{}, t);
+    try run(&m, &s, &h, &t, t + 20_000);
+    s.moveAbs(30000, 30000);
+    m.pad(&s, 0, .{ .ly = -32767 }, t);
+    try run(&m, &s, &h, &t, t + 100_000);
+    const q = m.pointer(&s).?;
+    try testing.expectEqual(@as(u16, 30000), q.x);
+    try testing.expect(q.y > 30000 and q.y < 50000);
 }

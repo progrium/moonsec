@@ -85,7 +85,9 @@ custom renderer). An iOS system backend can still come later for lower present l
   left / right / middle, LB / RB are back / forward. The connect screen's "Gamepad
   controls mouse" switch sets it for the next session. During a session, holding Start
   (Menu) + Back (Options) for half a second switches modes, and so does Cmd-G; a badge at
-  the top shows while mouse mode is on, and the switch follows the last choice. The app
+  the top shows while mouse mode is on, and the switch follows the last choice. The video from a Mac has no cursor in it, so in
+  mouse mode the app draws an arrow where the gamepad put the host's pointer
+  (`telecons_session_pointer`), and fades it out 1.5 s after the pad goes idle. The app
   turns off iOS's own gestures on Menu, Options and Home (`preferredSystemGestureState`),
   which otherwise hold back those presses (screenshots, recording) so the chord never
   arrives.

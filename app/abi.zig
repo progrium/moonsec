@@ -1511,6 +1511,21 @@ pub export fn telecons_session_gamepad_mode(p: ?*c.telecons_session) i32 {
     };
 }
 
+pub export fn telecons_session_pointer(p: ?*c.telecons_session, x: ?*i32, y: ?*i32, idle_ms: ?*u32) Status {
+    const s = sessionOf(p) orelse return invalid("not a session");
+    s.ep.lock();
+    defer s.ep.unlock();
+    const a = switch (s.app) {
+        .client => |*a| a,
+        else => return fail(c.TELECONS_ERR_STATE, "the pointer is the client's", .{}),
+    };
+    const ptr = a.s.pointer() orelse return fail(c.TELECONS_ERR_STATE, "no absolute pointer position sent yet", .{});
+    if (x) |o| o.* = ptr.x;
+    if (y) |o| o.* = ptr.y;
+    if (idle_ms) |o| o.* = if (ptr.active) |t| @intCast(std.math.clamp(@divTrunc(s.clock.now() - t, 1000), 0, std.math.maxInt(u32) - 1)) else std.math.maxInt(u32);
+    return ok;
+}
+
 pub export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]const u8, len: usize) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     if (text == null and len > 0) return invalid("text is NULL");
