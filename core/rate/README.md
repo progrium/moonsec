@@ -14,6 +14,15 @@ one-way delays, with burst grouping, plus two additions:
   above the 10 s minimum for 150 ms, the rate is cut to drain the queue in
   about 200 ms. If the queue doesn't fall within 1.5 s, a loss-based flow is
   filling it, and the drain switches off for 10 s.
+- **Cuts while under-sending.** Delay-based cuts (the drain and trendline
+  overuse) scale from the acked rate divided by the measured send share
+  (bytes sent over the last 500 ms / target), not from the acked rate alone,
+  so an app-limited or stalled stream isn't cut to its own trickle. When the
+  sender is putting out under 0.67x its usual share and the transport RTT
+  hasn't risen by at least half the apparent queue (over a two-window 10 s
+  minimum), the delay is taken as late stamps from a capture or encode
+  stall, not a queue, and the cut is skipped (logged as "no cut: delay rose
+  but the RTT didn't"). A real queue shows in the RTT and still cuts.
 
 S11b's real-qdisc runs added three more (all on by default; see
 [the rerun](../../spikes/s11b-kernel-bottlenecks/README.md#rerun-with-the-follow-ups)):

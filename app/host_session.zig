@@ -572,6 +572,7 @@ pub const HostSession = struct {
         }
         if (s.state == .ended) return;
         s.path = s.pipe.stats();
+        if (s.cfg.rate_control) s.ctl.onRtt(now, s.path.rtt_us);
         s.onPathState(now);
         s.pumpTiles(now);
         if (s.byes_left > 0 and now >= s.next_bye) {

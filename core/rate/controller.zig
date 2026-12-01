@@ -75,6 +75,8 @@ pub const Telemetry = struct {
     drain_enabled: bool,
     overuses: u32,
     drains: u32,
+    /// Standing queues the drain let pass while under-sending with a flat RTT.
+    queue_skips: u32,
     jumps: u32,
     drain_giveups: u32,
     competing: bool,
@@ -267,6 +269,11 @@ pub const Controller = struct {
         self.capacity = null;
     }
 
+    /// The transport's RTT for the path (optional; see `Gcc.onRtt`).
+    pub fn onRtt(self: *Controller, now_us: i64, rtt_us: i64) void {
+        self.gcc.onRtt(now_us, rtt_us);
+    }
+
     /// The rate the path can take from us, bits per second.
     pub fn targetBps(self: *const Controller) f64 {
         return self.gcc.target();
@@ -312,6 +319,7 @@ pub const Controller = struct {
             .drain_enabled = g.cfg.drain_us > 0 and now_us >= g.drain_off_until_us,
             .overuses = g.overuse_events,
             .drains = g.drains,
+            .queue_skips = g.queue_skips,
             .jumps = g.jumps,
             .drain_giveups = g.drain_giveups,
             .competing = g.competing,

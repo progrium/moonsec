@@ -140,6 +140,7 @@ pub const Layer = struct {
     }
 
     pub fn deinit(l: *Layer) void {
+        l.dropReady();
         l.freeGrid();
         l.ready.deinit(l.gpa);
         l.unions.deinit(l.gpa);
