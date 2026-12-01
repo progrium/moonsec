@@ -144,7 +144,7 @@ pub export fn telecons_features() u32 {
     f |= c.TELECONS_FEATURE_DISPLAYS;
     if (system.windows_supported) f |= c.TELECONS_FEATURE_WINDOWS;
     if (system.available) f |= c.TELECONS_FEATURE_SYSTEM_BACKEND;
-    f |= c.TELECONS_FEATURE_APP_BACKEND;
+    f |= c.TELECONS_FEATURE_APP_BACKEND | c.TELECONS_FEATURE_APP_AUDIO;
     return f;
 }
 
@@ -893,6 +893,61 @@ const AppVideo = struct {
     }
 };
 
+/// TELECONS_CLIENT_APP_AUDIO: the client's audio sink is a ring that the app drains with
+/// telecons_session_read_audio from its own audio callback. One writer (the session's
+/// network thread, through ClientAudio.render) and one reader (the app's audio thread),
+/// so it takes no lock. `queued` leaves out the app's period: the library keeps the
+/// jitter buffer's low water (10 ms) queued beyond what the next callback takes.
+const AppAudio = struct {
+    const cap = 16384; // frames, about 340 ms; a power of two
+    const channels = 2;
+    /// A reader that falls this far behind (it started late, or the app paused) skips
+    /// ahead to the newest audio instead of playing stale audio late.
+    const max_lag = api.audio_rate / 10;
+
+    ring: [cap * channels]f32 = undefined,
+    written: std.atomic.Value(usize) = .init(0), // frames, total
+    read: std.atomic.Value(usize) = .init(0),
+    period: std.atomic.Value(usize) = .init(0), // the app's last read, in frames
+
+    pub fn start(_: *AppAudio, _: api.AudioFormat) api.Error!api.AudioFormat {
+        return .{ .rate = api.audio_rate, .channels = channels };
+    }
+    pub fn write(a: *AppAudio, pcm: []const f32) api.Error!usize {
+        const w = a.written.load(.monotonic);
+        const room = cap - (w - a.read.load(.acquire));
+        const n = @min(room, pcm.len / channels);
+        for (0..n) |i| {
+            const at = ((w + i) % cap) * channels;
+            @memcpy(a.ring[at..][0..channels], pcm[i * channels ..][0..channels]);
+        }
+        a.written.store(w + n, .release);
+        return n;
+    }
+    pub fn queued(a: *AppAudio) usize {
+        const fill = a.written.load(.acquire) - a.read.load(.acquire);
+        return fill -| a.period.load(.monotonic);
+    }
+    pub fn stop(_: *AppAudio) void {}
+
+    /// The reader: up to out.len / 2 frames, silence for the rest.
+    fn pull(a: *AppAudio, out: []f32) usize {
+        const frames = out.len / channels;
+        a.period.store(frames, .monotonic);
+        const w = a.written.load(.acquire);
+        var r = a.read.load(.monotonic);
+        if (w - r > frames + max_lag) r = w - frames - apps.ClientAudio.low_water;
+        const n = @min(frames, w - r);
+        for (0..n) |i| {
+            const at = ((r + i) % cap) * channels;
+            @memcpy(out[i * channels ..][0..channels], a.ring[at..][0..channels]);
+        }
+        @memset(out[n * channels ..], 0);
+        a.read.store(r + n, .release);
+        return n;
+    }
+};
+
 const Session = struct {
     magic: u32 = magic,
     ep: *Endpoint,
@@ -910,6 +965,8 @@ const Session = struct {
     injector: AppInjector = undefined,
     presenter: FramePresenter = undefined,
     app_video: AppVideo = undefined,
+    /// TELECONS_CLIENT_APP_AUDIO only (null otherwise); read without the session lock.
+    app_audio: ?*AppAudio = null,
     clip: clipboard.Memory,
     clip_seen: u64 = 0,
     sys_clip: ?clipboard.System = null,
@@ -1056,6 +1113,7 @@ const Session = struct {
         };
         s.clip.deinit();
         if (s.sys_clip) |*y| y.close();
+        if (s.app_audio) |aa| gpa.destroy(aa);
         s.magic = 0;
         gpa.destroy(s);
     }
@@ -1260,8 +1318,10 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
         s.clock = s.side_clock.clock();
     } else s.clock = api.clockFn(wallNow);
     const cfg = e.cc;
-    // An app backend plays no audio (yet): don't ask the host for it.
-    const audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0 and cfg.backend != c.TELECONS_BACKEND_APP;
+    // An app backend plays no audio itself: ask the host for it only when the app pulls
+    // it (TELECONS_CLIENT_APP_AUDIO).
+    const app_audio = cfg.backend == c.TELECONS_BACKEND_APP and cfg.flags & c.TELECONS_CLIENT_APP_AUDIO != 0;
+    const audio = cfg.flags & c.TELECONS_CLIENT_NO_AUDIO == 0 and (cfg.backend != c.TELECONS_BACKEND_APP or app_audio);
     var be: api.ClientBackend = undefined;
     if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
         // The OS's decoder, window, audio and input (app/system.zig), on its clock.
@@ -1286,9 +1346,19 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
             s.app_video = .{ .cb = cfg.on_video.?, .ctx = cfg.video_ctx, .clock = s.clock };
             be.decoder = api.bind(api.Decoder, AppVideo.Dec, @ptrCast(&s.app_video));
             be.presenter = api.bind(api.Presenter, AppVideo.Pres, @ptrCast(&s.app_video));
+            if (audio) {
+                const aa = gpa.create(AppAudio) catch {
+                    be.deinit();
+                    return error.OutOfMemory;
+                };
+                aa.* = .{};
+                s.app_audio = aa;
+                be.audio = api.bind(api.AudioSink, AppAudio, aa);
+            }
         }
     }
     errdefer be.deinit();
+    errdefer if (s.app_audio) |aa| gpa.destroy(aa);
     if (cfg.flags & c.TELECONS_CLIENT_NO_OS_INPUT != 0) be.input = null;
     if (cfg.on_frame) |cb| {
         s.presenter = .{ .inner = be.presenter, .cb = cb, .ctx = cfg.frame_ctx };
@@ -1428,6 +1498,16 @@ pub export fn telecons_session_close(p: ?*c.telecons_session) Status {
     defer s.ep.unlock();
     s.close();
     return ok;
+}
+
+pub export fn telecons_session_read_audio(p: ?*c.telecons_session, out: ?[*]f32, frames: usize) usize {
+    const s = sessionOf(p) orelse return 0;
+    const buf = (out orelse return 0)[0 .. frames * AppAudio.channels];
+    const aa = s.app_audio orelse {
+        @memset(buf, 0);
+        return 0;
+    };
+    return aa.pull(buf);
 }
 
 pub export fn telecons_session_release(p: ?*c.telecons_session) void {

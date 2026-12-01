@@ -34,6 +34,7 @@ SIG(telecons_client_pair, telecons_status, (telecons_client*, const char*, const
 SIG(telecons_client_connect_loopback, telecons_status, (telecons_client*, telecons_loopback*, telecons_session**));
 SIG(telecons_session_state, int32_t, (telecons_session*));
 SIG(telecons_session_close, telecons_status, (telecons_session*));
+SIG(telecons_session_read_audio, size_t, (telecons_session*, float*, size_t));
 SIG(telecons_session_release, void, (telecons_session*));
 SIG(telecons_session_send_input, telecons_status, (telecons_session*, const telecons_input*));
 SIG(telecons_session_request_input, telecons_status, (telecons_session*));

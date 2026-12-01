@@ -216,6 +216,7 @@ static void dump(void) {
     K(TELECONS_FEATURE_DISPLAYS);
     K(TELECONS_FEATURE_WINDOWS);
     K(TELECONS_FEATURE_APP_BACKEND);
+    K(TELECONS_FEATURE_APP_AUDIO);
     K(TELECONS_WINDOW_PICK);
     K(TELECONS_OK);
     K(TELECONS_ERR_INVALID);
@@ -284,6 +285,7 @@ static void dump(void) {
     K(TELECONS_CLIENT_INSECURE_NO_PAIRING);
     K(TELECONS_CLIENT_TILES);
     K(TELECONS_CLIENT_NO_GAMEPAD_CHORD);
+    K(TELECONS_CLIENT_APP_AUDIO);
     K(TELECONS_GAMEPAD_PASSTHROUGH);
     K(TELECONS_GAMEPAD_MOUSE);
     K(TELECONS_STATE_CONNECTING);
@@ -350,6 +352,7 @@ static void dump(void) {
     FN(telecons_client_connect_loopback);
     FN(telecons_session_state);
     FN(telecons_session_close);
+    FN(telecons_session_read_audio);
     FN(telecons_session_release);
     FN(telecons_session_send_input);
     FN(telecons_session_request_input);
