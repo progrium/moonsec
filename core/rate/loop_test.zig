@@ -12,6 +12,10 @@ const Link = struct {
     one_way_us: i64 = 10_000,
     qlimit: u32 = 500_000,
     clock_offset: i64 = 987_000_000,
+    /// The sender's content, not the link: from this time on the screen is still and
+    /// the encoder sends at most `still_bps`, whatever its budget (app-limited).
+    still_from_us: i64 = std.math.maxInt(i64),
+    still_bps: f64 = 150_000,
 
     fn cap(l: Link, t: i64) f64 {
         var c = l.steps[0][1];
@@ -67,8 +71,9 @@ fn run(gpa: std.mem.Allocator, link: Link, cfg: Config, dur_us: i64, samples: *s
             try samples.append(gpa, .{ .t = next_sample, .target = c.targetBps(), .pacing = c.pacingBps(), .queue_us = last_queue });
         }
         // One frame: lognormal size, 4x scene change every 3 s.
-        var bytes = c.encoderBps() / 8.0 / 60.0 * @exp(0.25 * r.floatNorm(f64) - 0.03);
-        if (frame % 180 == 0 and frame > 0) bytes *= 4;
+        const enc = if (t >= link.still_from_us) @min(c.encoderBps(), link.still_bps) else c.encoderBps();
+        var bytes = enc / 8.0 / 60.0 * @exp(0.25 * r.floatNorm(f64) - 0.03);
+        if (frame % 180 == 0 and frame > 0 and t < link.still_from_us) bytes *= 4;
         const n: u32 = @max(1, @as(u32, @intFromFloat(@ceil(bytes / 1200))));
         var left: u32 = @intFromFloat(@max(bytes, 100));
         const pace = c.pacingBps();
@@ -140,6 +145,32 @@ test "app_share scales the encoder rate without spiralling down" {
     // Target still tracks the link though the encoder sends 60% of it.
     const tgt = at(s.items, 9_000_000).target;
     try std.testing.expect(tgt > 0.7 * 50e6);
+}
+
+test "an app-limited rate cut on a dip grows back to the ceiling on a still screen" {
+    const gpa = std.testing.allocator;
+    // 50 Mbit/s with a 2 s dip to 1 Mbit/s; the screen goes still as the link comes back.
+    const link = Link{ .steps = &.{ .{ 0, 50e6 }, .{ 4e6, 1e6 }, .{ 6e6, 50e6 } }, .still_from_us = 6_000_000 };
+    var cfg: Config = .{};
+    cfg.gcc.start_bps = 20e6;
+
+    // Without the ceiling, the acked cap (1.5x a still screen's rate) holds the cut rate
+    // (here at about the train floor, 2.9 Mbit/s, which the 50 Mbit/s reading keeps on).
+    var s0: std.ArrayList(Sample) = .empty;
+    defer s0.deinit(gpa);
+    try run(gpa, link, cfg, 30_000_000, &s0);
+    const cut = at(s0.items, 6_000_000).target;
+    try std.testing.expect(cut < 4e6);
+    try std.testing.expect(at(s0.items, 29_000_000).target < 4e6);
+
+    // With it, the rate climbs back to the ceiling (the start rate) and stops there.
+    var s1: std.ArrayList(Sample) = .empty;
+    defer s1.deinit(gpa);
+    cfg.gcc.app_limited_ceil_bps = 20e6;
+    try run(gpa, link, cfg, 30_000_000, &s1);
+    try std.testing.expect(at(s1.items, 6_000_000).target < 4e6);
+    try std.testing.expect(at(s1.items, 22_000_000).target > 18e6);
+    try std.testing.expect(at(s1.items, 29_000_000).target <= 20e6);
 }
 
 test "proto feedback message drives the controller" {

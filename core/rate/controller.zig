@@ -259,8 +259,10 @@ pub const Controller = struct {
     /// The transport switched paths (direct <-> relay) or connections. Delay and capacity
     /// estimates start over on the new path; the target and the send history stay, so
     /// feedback for packets sent before the switch still joins (lost ones count as lost).
-    pub fn onPathChange(self: *Controller) void {
-        self.gcc.onPathChange();
+    /// `restart_bps` (0 = none) raises the target to at least that: the host passes its
+    /// start rate on a move to a direct path, so cuts made on a relay don't carry over.
+    pub fn onPathChange(self: *Controller, restart_bps: f64) void {
+        self.gcc.onPathChange(restart_bps);
         self.train = .{};
         self.capacity = null;
     }
@@ -362,10 +364,22 @@ test "onPathChange keeps the target and drops the path estimates" {
     c.gcc.link_cap = 30_000;
     c.gcc.smoothed = 3;
     c.gcc.num_deltas = 50;
-    c.onPathChange();
+    c.onPathChange(0);
     try std.testing.expectEqual(@as(f64, 7e6), c.targetBps());
     try std.testing.expectEqual(@as(?f64, null), c.capacityBps());
     try std.testing.expectEqual(@as(?f64, null), c.gcc.link_cap);
     try std.testing.expectEqual(@as(u32, 0), c.gcc.num_deltas);
     try std.testing.expectEqual(@as(f64, 2.5 * 7e6), c.pacingBps());
+}
+
+test "onPathChange with a restart rate lifts the target, never lowers it" {
+    const c = try std.testing.allocator.create(Controller);
+    defer std.testing.allocator.destroy(c);
+    c.reset(.{});
+    c.gcc.bitrate = 600e3;
+    c.onPathChange(10e6);
+    try std.testing.expectEqual(@as(f64, 10e6), c.targetBps());
+    c.gcc.bitrate = 20e6;
+    c.onPathChange(10e6);
+    try std.testing.expectEqual(@as(f64, 20e6), c.targetBps());
 }

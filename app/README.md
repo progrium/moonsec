@@ -100,7 +100,9 @@ connection once it delivers.
   dead path), and when acks resume or the path changes, the next frame is a recovery frame
   (LTR refresh, else IDR). A stall within 250 ms of a path change is ignored.
 - **Path change**: the rate controller restarts its delay and capacity estimates for the new
-  path (`Controller.onPathChange`); the shim has already moved the pacing target.
+  path (`Controller.onPathChange`); the shim has already moved the pacing target. On a
+  direct path the target also goes back to at least the start bitrate, so a slow relay's
+  cuts don't hold the stream low after the hole punch.
 - **New connection**: the host sets the pacing rate again and sends a recovery frame; the
   client says hello until it hears from the host.
 - **Drop**: with a pipe that can reconnect, the client asks for a new connection after 2 s
