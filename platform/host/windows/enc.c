@@ -15,10 +15,32 @@ msw_hr msw_enc_create(msw_d3d *d, msw_enc_kind kind, msw_enc **out) {
 void msw_enc_caps_get(const msw_enc *e, msw_enc_caps *out) {
     memset(out, 0, sizeof *out);
     e->ops->caps(e, out);
+    const uint32_t has[4] = {0, out->h264, out->hevc, out->av1};
+    for (int c = 1; c < 4; c++) {
+        if (!has[c]) out->formats[c] = 0, out->ltr_codec[c] = 0;
+        else if (!out->formats[c]) out->formats[c] = MSW_FMT_420_8;
+    }
+    /* Backends without per-codec flags: the global LTR flag for H.264 and HEVC. */
+    if (out->ltr && !out->ltr_codec[1] && !out->ltr_codec[2]) out->ltr_codec[1] = out->h264, out->ltr_codec[2] = out->hevc;
+}
+
+/* The MSW_FMT_* bits a config needs. */
+static uint32_t format_bits(const msw_enc_config *cfg) {
+    const int ten = cfg->bit_depth == 10;
+    uint32_t f = cfg->yuv444 ? (ten ? MSW_FMT_444_10 : MSW_FMT_444_8) : (ten ? MSW_FMT_420_10 : MSW_FMT_420_8);
+    if (cfg->hdr10) f |= MSW_FMT_HDR10;
+    return f;
 }
 
 msw_hr msw_enc_configure(msw_enc *e, const msw_enc_config *cfg) {
     if (cfg->width == 0 || cfg->height == 0 || cfg->fps == 0 || cfg->bitrate_bps == 0) return E_INVALIDARG;
+    if (cfg->bit_depth != 0 && cfg->bit_depth != 8 && cfg->bit_depth != 10) return E_INVALIDARG;
+    if (cfg->hdr10 && cfg->bit_depth != 10) return E_INVALIDARG;
+    if (cfg->codec < 1 || cfg->codec > 3) return MSW_DXGI_ERROR_UNSUPPORTED;
+    msw_enc_caps caps;
+    msw_enc_caps_get(e, &caps);
+    const uint32_t need = format_bits(cfg);
+    if ((caps.formats[cfg->codec] & need) != need) return MSW_DXGI_ERROR_UNSUPPORTED;
     HRESULT hr = e->ops->configure(e, cfg);
     if (SUCCEEDED(hr)) {
         e->cfg = *cfg;

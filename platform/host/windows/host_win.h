@@ -14,9 +14,10 @@ extern "C" {
 typedef struct msw_dup msw_dup;
 
 typedef struct msw_dup_frame {
-    /* ID3D11Texture2D* (BGRA) owned by the msw_dup: a copy of the desktop image,
-     * valid until the next acquire. */
+    /* ID3D11Texture2D* owned by the msw_dup: a copy of the desktop image, valid until
+     * the next acquire. BGRA, or with `hdr` R10G10B10A2 holding PQ-coded BT.2020. */
     void *texture;
+    uint32_t hdr;
     uint32_t width, height;
     /* QPC time (ns) of the most recent present in this frame; 0 when only the
      * pointer moved. */
@@ -44,6 +45,20 @@ typedef struct msw_dup_frame {
  * hardware device on the adapter that owns the output (WARP has no outputs:
  * MSW_DXGI_ERROR_NOT_FOUND). */
 msw_hr msw_dup_create(msw_d3d *d, uint32_t output_index, msw_dup **out);
+/* The output's HDR mode: SMPTE ST 2086 primaries and white in 0.00002, luminances in
+ * 0.0001 cd/m2 and the frame-average light level in cd/m2 (IDXGIOutput6::GetDesc1). */
+typedef struct msw_hdr_info {
+    uint16_t primaries[3][2]; /* R, G, B */
+    uint16_t white[2];
+    uint32_t max_luminance, min_luminance;
+    uint16_t max_fall;
+    uint32_t has_metadata;
+} msw_hdr_info;
+/* With `hdr`, an output in an HDR mode is captured in HDR (frames are R10G10B10A2, PQ
+ * BT.2020; see capture.c); otherwise, or when that fails, as msw_dup_create. */
+msw_hr msw_dup_create_hdr(msw_d3d *d, uint32_t output_index, int hdr, msw_dup **out);
+/* 1 and the output's HDR info when this duplication captures in HDR. */
+int msw_dup_hdr(const msw_dup *dup, msw_hdr_info *out);
 void msw_dup_destroy(msw_dup *dup);
 void msw_dup_size(const msw_dup *dup, uint32_t *w, uint32_t *h);
 /* The output's rectangle in virtual-desktop pixels. */
@@ -93,7 +108,9 @@ typedef enum msw_enc_kind {
     MSW_ENC_MF_SOFTWARE = 2,
 } msw_enc_kind;
 
-enum { MSW_CODEC_H264 = 1, MSW_CODEC_HEVC = 2 };
+enum { MSW_CODEC_H264 = 1, MSW_CODEC_HEVC = 2, MSW_CODEC_AV1 = 3 };
+/* Coded formats, as platform/format.zig's Formats bits. */
+enum { MSW_FMT_420_8 = 0x01, MSW_FMT_420_10 = 0x02, MSW_FMT_444_8 = 0x04, MSW_FMT_444_10 = 0x08, MSW_FMT_HDR10 = 0x10 };
 enum { MSW_FORCE_NONE = 0, MSW_FORCE_LTR_REFRESH = 1, MSW_FORCE_IDR = 2 };
 
 typedef struct msw_enc_caps {
@@ -104,7 +121,21 @@ typedef struct msw_enc_caps {
     /* Regional refine: the QP map block edge for the configured codec; 0 = no QP maps. */
     uint32_t qp_map_block;
     uint32_t refine; /* takes msw_enc_params.refine_qp (idle refinement) */
+    uint32_t av1;
+    /* MSW_FMT_* per codec, indexed by MSW_CODEC_*; 0 for a supported codec means 8-bit
+     * 4:2:0 only (msw_enc_caps_get fills that in). */
+    uint32_t formats[4];
+    /* Long-term references per codec (NVENC 12.0 has none for AV1). */
+    uint32_t ltr_codec[4];
 } msw_enc_caps;
+
+/* SMPTE ST 2086 + CTA-861.3, in the units of HEVC's SEI (platform/format.zig HdrMetadata). */
+typedef struct msw_hdr_metadata {
+    uint16_t primaries[3][2]; /* R, G, B (x, y), 0.00002 */
+    uint16_t white[2];
+    uint32_t max_luminance, min_luminance; /* 0.0001 cd/m2 */
+    uint16_t max_cll, max_fall;           /* cd/m2 */
+} msw_hdr_metadata;
 
 typedef struct msw_enc_config {
     uint32_t codec;
@@ -112,6 +143,12 @@ typedef struct msw_enc_config {
     uint64_t bitrate_bps;
     uint32_t slices;
     uint32_t ltr;
+    /* Coded format (api.VideoFormat): 4:4:4, 10-bit, HDR10 (BT.2020 + PQ), its metadata. */
+    uint32_t yuv444;
+    uint32_t bit_depth; /* 0 or 8: 8-bit */
+    uint32_t hdr10;
+    uint32_t has_hdr_metadata;
+    msw_hdr_metadata hdr;
 } msw_enc_config;
 
 typedef struct msw_enc_params {

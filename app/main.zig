@@ -97,6 +97,8 @@ const Args = struct {
     ticket_file: []const u8 = "",
     relay: bool = false,
     rate_control: bool = false,
+    game: bool = false,
+    encoder_share: ?f64 = null,
     loss_policy: bool = false,
     out: []const u8 = "",
     time_us: u64 = 0,
@@ -185,7 +187,7 @@ fn usage() error{Usage} {
         \\       (peer iroh uses the device key in --state-dir or the default state directory: the host
         \\        admits only paired clients, the client connects only to paired hosts, on every
         \\        reconnect too; --insecure-no-pairing turns that off for lab runs)
-        \\opts:  --fps N --bitrate BPS --size WxH --slices N --rate-control
+        \\opts:  --fps N --bitrate BPS --size WxH --slices N --rate-control --game --encoder-share F
         \\       --yuv444 --ten-bit (host: prefer 4:4:4 / 10-bit when the client decodes it)
         \\       --loss-policy (sim, soak: NACK/FEC/relay chosen per path)
         \\       --tiles (lossless tiles of still screen areas over the video; sim: with a text panel)
@@ -214,6 +216,10 @@ fn parseArgs(args: []const [:0]const u8) !Args {
         }
         if (std.mem.eql(u8, s, "--rate-control")) {
             a.rate_control = true;
+            continue;
+        }
+        if (std.mem.eql(u8, s, "--game")) {
+            a.game = true;
             continue;
         }
         if (std.mem.eql(u8, s, "--loss-policy")) {
@@ -275,7 +281,7 @@ fn parseArgs(args: []const [:0]const u8) !Args {
             const eq = std.mem.eql;
             if (eq(u8, s, "--seed")) a.seed = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, s, "--seconds")) a.seconds = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, s, "--profile")) {
                 a.profile = std.meta.stringToEnum(simrun.Profile, v) orelse return usage();
-            } else if (eq(u8, s, "--fps")) a.fps = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, s, "--bitrate")) a.bitrate = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, s, "--slices")) a.slices = try std.fmt.parseInt(u8, v, 10) else if (eq(u8, s, "--hub")) a.hub_port = try std.fmt.parseInt(u16, v, 10) else if (eq(u8, s, "--fixture")) a.fixture = v else if (eq(u8, s, "--ticket-file")) a.ticket_file = v else if (eq(u8, s, "--out")) a.out = v else if (eq(u8, s, "--time-us")) a.time_us = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, s, "--frame")) a.frame = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, s, "--outage-at-ms")) a.outage_at_ms = try std.fmt.parseInt(i64, v, 10) else if (eq(u8, s, "--outage-ms")) a.outage_ms = try std.fmt.parseInt(i64, v, 10) else if (eq(u8, s, "--flaps")) {
+            } else if (eq(u8, s, "--fps")) a.fps = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, s, "--bitrate")) a.bitrate = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, s, "--slices")) a.slices = try std.fmt.parseInt(u8, v, 10) else if (eq(u8, s, "--encoder-share")) a.encoder_share = try std.fmt.parseFloat(f64, v) else if (eq(u8, s, "--hub")) a.hub_port = try std.fmt.parseInt(u16, v, 10) else if (eq(u8, s, "--fixture")) a.fixture = v else if (eq(u8, s, "--ticket-file")) a.ticket_file = v else if (eq(u8, s, "--out")) a.out = v else if (eq(u8, s, "--time-us")) a.time_us = try std.fmt.parseInt(u64, v, 10) else if (eq(u8, s, "--frame")) a.frame = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, s, "--outage-at-ms")) a.outage_at_ms = try std.fmt.parseInt(i64, v, 10) else if (eq(u8, s, "--outage-ms")) a.outage_ms = try std.fmt.parseInt(i64, v, 10) else if (eq(u8, s, "--flaps")) {
                 a.n_flaps = try parseOutages(v, &a.flaps);
             } else if (eq(u8, s, "--displays")) {
                 a.displays_arg = v;
@@ -785,7 +791,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
                 fx = .init(clock, codec, fixture_data, split);
                 hb.encoder = api.bind(api.Encoder, synthetic.fixture.Encoder, &fx);
             }
-            var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .codec = codec, .pause_on_stall = !a.no_stall_pause, .yuv444 = a.yuv444, .ten_bit = a.ten_bit, .tiles = a.tiles, .session = .{ .rate_control = a.rate_control }, .control_stream = ctl_stream, .clipboard = clip_opt, .perms = perms }, p);
+            var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .codec = codec, .pause_on_stall = !a.no_stall_pause, .yuv444 = a.yuv444, .ten_bit = a.ten_bit, .tiles = a.tiles, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .control_stream = ctl_stream, .clipboard = clip_opt, .perms = perms }, p);
             defer app.deinit();
             try app.runThreaded(io);
             try app.s.report(&w);
@@ -889,7 +895,7 @@ fn peerLinuxHost(gpa: std.mem.Allocator, io: Io, a: Args, p: pipe_mod.PacketPipe
         };
     }
     defer if (check.reader) |r| r.close();
-    var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .pause_on_stall = !a.no_stall_pause, .tiles = a.tiles, .session = .{ .rate_control = a.rate_control }, .perms = perms }, p);
+    var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .pause_on_stall = !a.no_stall_pause, .tiles = a.tiles, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .perms = perms }, p);
     defer app.deinit();
     var reading: ?Io.Future(Io.Cancelable!void) = if (check.reader != null) try io.concurrent(KeyCheck.run, .{ &check, io }) else null;
     defer if (reading) |*f| f.cancel(io) catch {};

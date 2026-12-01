@@ -70,6 +70,7 @@ pub const help_text =
     \\  --yuv444  --ten-bit  --no-hdr        format preferences when the client decodes them
     \\  --no-sharp-text           no lossless tiles for still text
     \\  --no-adapt                fixed bitrate and loss handling instead of adapting to the link
+    \\  --game                    latency first: ~30% less bitrate for ~40% less frame delay
     \\  --no-audio  --no-clipboard
     \\  --max-clients N           clients at once (default: 1; up to 32)
     \\  --stats                   print each session's telemetry every 2 s
@@ -120,6 +121,7 @@ const Opts = struct {
     hdr: bool = true,
     sharp_text: bool = true,
     adapt: bool = true,
+    game: bool = false,
     audio: bool = true,
     clipboard: bool = true,
     max_clients: u32 = 1,
@@ -150,7 +152,7 @@ const Opts = struct {
 
 /// Options that take no value; `--no-NAME` sets them false, and config.toml says
 /// `name = true|false`.
-const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json" };
+const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "game", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json" };
 
 fn isBool(key: []const u8) bool {
     for (bool_opts) |b| if (eq(u8, b, key)) return true;
@@ -638,6 +640,7 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     if (!o.audio) flags |= c.TELECONS_HOST_NO_AUDIO;
     if (o.sharp_text) flags |= c.TELECONS_HOST_TILES;
     if (o.focus) flags |= c.TELECONS_HOST_FOCUS_WINDOW;
+    if (o.game) flags |= c.TELECONS_HOST_GAME;
     // pair: no session streams (a paired client that connects is closed again), so the
     // test pattern serves when this build has no OS backends.
     const backend: u32 = if (mode == .pair_only and abi.telecons_features() & c.TELECONS_FEATURE_SYSTEM_BACKEND == 0) c.TELECONS_BACKEND_SYNTHETIC else ctx.backend();

@@ -1,5 +1,7 @@
 /* NVENC through nvEncodeAPI64.dll, loaded at run time (no link-time NVIDIA dependency).
- * Takes the BGRA D3D11 texture directly (NV_ENC_BUFFER_FORMAT_ARGB). The session,
+ * Takes the BGRA D3D11 texture directly (NV_ENC_BUFFER_FORMAT_ARGB), or R10G10B10A2 as
+ * ABGR10 for HDR10 and 10-bit HEVC (nvc_input_format). AV1, 4:4:4, 10-bit and HDR10 are
+ * the core's (nvenc_core.h, "Formats"). The session,
  * low-latency configuration and long-term references are platform/nvenc/nvenc_core.c,
  * shared with the Linux host; this file is the DLL, the D3D11 device and textures, and
  * NVENCSTATUS as HRESULTs.
@@ -11,6 +13,8 @@
 #include <string.h>
 
 #include "nvenc_core.h"
+
+_Static_assert(sizeof(msw_hdr_metadata) == sizeof(nvc_hdr_metadata), "msw_hdr_metadata and nvc_hdr_metadata differ");
 
 typedef struct nv_enc {
     msw_enc base;
@@ -34,7 +38,10 @@ static void nv_caps(const msw_enc *e, msw_enc_caps *out) {
     const nv_enc *n = (const nv_enc *)e;
     out->h264 = (uint32_t)n->core.h264;
     out->hevc = (uint32_t)n->core.hevc;
+    out->av1 = (uint32_t)n->core.av1;
     out->ltr = (uint32_t)n->core.ltr_supported;
+    memcpy(out->formats, n->core.formats, sizeof out->formats);
+    memcpy(out->ltr_codec, n->core.ltr_codec, sizeof out->ltr_codec);
     out->max_slices = 4;
     out->gpu_input = 1;
     out->qp_map_block = nvc_qp_map_block(n->core.initialized ? n->core.cfg.codec : NVC_CODEC_H264);
@@ -43,16 +50,22 @@ static void nv_caps(const msw_enc *e, msw_enc_caps *out) {
 
 static HRESULT nv_configure(msw_enc *e, const msw_enc_config *cfg) {
     nv_enc *n = (nv_enc *)e;
-    if (cfg->codec != MSW_CODEC_H264 && cfg->codec != MSW_CODEC_HEVC) return MSW_DXGI_ERROR_UNSUPPORTED;
-    const nvc_config c = {
-        .codec = cfg->codec == MSW_CODEC_HEVC ? NVC_CODEC_HEVC : NVC_CODEC_H264,
+    if (cfg->codec != MSW_CODEC_H264 && cfg->codec != MSW_CODEC_HEVC && cfg->codec != MSW_CODEC_AV1)
+        return MSW_DXGI_ERROR_UNSUPPORTED;
+    nvc_config c = {
+        .codec = cfg->codec == MSW_CODEC_AV1 ? NVC_CODEC_AV1 : cfg->codec == MSW_CODEC_HEVC ? NVC_CODEC_HEVC : NVC_CODEC_H264,
         .width = cfg->width,
         .height = cfg->height,
         .fps = cfg->fps,
         .bitrate_bps = cfg->bitrate_bps,
         .slices = cfg->slices,
         .ltr = cfg->ltr,
+        .yuv444 = cfg->yuv444,
+        .bit_depth = cfg->bit_depth,
+        .hdr10 = cfg->hdr10,
+        .has_hdr_metadata = cfg->has_hdr_metadata,
     };
+    memcpy(&c.hdr, &cfg->hdr, sizeof c.hdr); /* same layout (msw_hdr_metadata) */
     return nv_hr(nvc_configure(&n->core, &c));
 }
 
@@ -62,7 +75,7 @@ static HRESULT nv_encode(msw_enc *e, ID3D11Texture2D *tex, UINT index, uint64_t 
                          msw_enc_output *out) {
     nv_enc *n = (nv_enc *)e;
     NV_ENC_REGISTERED_PTR reg;
-    HRESULT hr = nv_hr(nvc_register(&n->core, NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX, tex, index, 0, NV_ENC_BUFFER_FORMAT_ARGB, &reg));
+    HRESULT hr = nv_hr(nvc_register(&n->core, NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX, tex, index, 0, nvc_input_format(&n->core.cfg), &reg));
     if (FAILED(hr)) return hr;
     const nvc_params np = {
         .force = p->force == MSW_FORCE_IDR ? NVC_FORCE_IDR : p->force == MSW_FORCE_LTR_REFRESH ? NVC_FORCE_LTR_REFRESH : NVC_FORCE_NONE,

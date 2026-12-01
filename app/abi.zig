@@ -1227,6 +1227,7 @@ fn hostOptions(cfg: c.telecons_host_config, codec: api.Codec, ctl: ?pipe_mod.Byt
         .height = cfg.height,
         .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
         .tiles = cfg.flags & c.TELECONS_HOST_TILES != 0,
+        .content = if (cfg.flags & c.TELECONS_HOST_GAME != 0) .game else .desktop,
         .session = .{
             .rate_control = cfg.flags & c.TELECONS_HOST_RATE_CONTROL != 0,
             .loss_policy = cfg.flags & c.TELECONS_HOST_LOSS_POLICY != 0,

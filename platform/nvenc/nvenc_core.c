@@ -36,6 +36,42 @@ static NVENCSTATUS open_session(nvc *n) {
     return n->fn.nvEncOpenEncodeSessionEx(&op, &n->enc);
 }
 
+static const GUID *codec_guid(uint32_t codec) {
+    return codec == NVC_CODEC_AV1    ? &NV_ENC_CODEC_AV1_GUID
+           : codec == NVC_CODEC_HEVC ? &NV_ENC_CODEC_HEVC_GUID
+                                     : &NV_ENC_CODEC_H264_GUID;
+}
+
+/* What the GPU encodes per codec (NVC_FMT_*), and long-term references, from its caps.
+ * 10-bit implies HDR10 is possible (the metadata is ours to write). */
+static void probe_formats(nvc *n) {
+    const int has[4] = {0, n->h264, n->hevc, n->av1};
+    for (uint32_t c = 1; c < 4; c++) {
+        if (!has[c]) continue;
+        const GUID *g = codec_guid(c);
+        const int yuv444 = c != NVC_CODEC_AV1 && cap(n, g, NV_ENC_CAPS_SUPPORT_YUV444_ENCODE);
+        const int ten = c != NVC_CODEC_H264 && cap(n, g, NV_ENC_CAPS_SUPPORT_10BIT_ENCODE);
+        uint32_t f = NVC_FMT_420_8;
+        if (yuv444) f |= NVC_FMT_444_8;
+        if (ten) f |= NVC_FMT_420_10 | NVC_FMT_HDR10;
+        if (ten && yuv444) f |= NVC_FMT_444_10;
+        n->formats[c] = f;
+        n->ltr_codec[c] = c != NVC_CODEC_AV1 && cap(n, g, NV_ENC_CAPS_NUM_MAX_LTR_FRAMES) >= NVC_LTR_SLOTS;
+    }
+}
+
+uint32_t nvc_format_bits(const nvc_config *cfg) {
+    const int ten = cfg->bit_depth == 10;
+    uint32_t f = cfg->yuv444 ? (ten ? NVC_FMT_444_10 : NVC_FMT_444_8) : (ten ? NVC_FMT_420_10 : NVC_FMT_420_8);
+    if (cfg->hdr10) f |= NVC_FMT_HDR10;
+    return f;
+}
+
+NV_ENC_BUFFER_FORMAT nvc_input_format(const nvc_config *cfg) {
+    const int ten_in = cfg->hdr10 || (cfg->codec == NVC_CODEC_HEVC && cfg->bit_depth == 10);
+    return ten_in ? NV_ENC_BUFFER_FORMAT_ABGR10 : NV_ENC_BUFFER_FORMAT_ARGB;
+}
+
 NVENCSTATUS nvc_open(nvc *n, nvc_pfn_max_version maxver, nvc_pfn_create_instance create, void *device,
                      NV_ENC_DEVICE_TYPE type) {
     memset(n, 0, sizeof *n);
@@ -54,7 +90,9 @@ NVENCSTATUS nvc_open(nvc *n, nvc_pfn_max_version maxver, nvc_pfn_create_instance
     }
     n->h264 = has_guid(n, &NV_ENC_CODEC_H264_GUID);
     n->hevc = has_guid(n, &NV_ENC_CODEC_HEVC_GUID);
+    n->av1 = has_guid(n, &NV_ENC_CODEC_AV1_GUID);
     if (!n->h264 && !n->hevc) return NV_ENC_ERR_UNSUPPORTED_DEVICE;
+    probe_formats(n);
     n->ltr_supported =
         cap(n, n->h264 ? &NV_ENC_CODEC_H264_GUID : &NV_ENC_CODEC_HEVC_GUID, NV_ENC_CAPS_NUM_MAX_LTR_FRAMES) >= NVC_LTR_SLOTS;
     return NV_ENC_SUCCESS;
@@ -67,11 +105,74 @@ static void unregister_all(nvc *n) {
     }
 }
 
+static void put16be(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+static void put32be(uint8_t *p, uint32_t v) {
+    put16be(p, v >> 16);
+    put16be(p + 2, v);
+}
+
+/* HDR10 static metadata in each codec's syntax:
+ *   HEVC SEI 137 mastering_display_colour_volume: primaries in G, B, R order, units of
+ *   0.00002 and 0.0001 cd/m2 (ours as they are); SEI 144 content_light_level_info.
+ *   AV1 metadata OBUs, metadata_type 2 (HDR_MDCV: R, G, B in 0.16 fixed point, max
+ *   luminance 24.8, min 18.14) and 1 (HDR_CLL). The payload type is the metadata_type and
+ *   NVENC writes the OBU header and size (as FFmpeg's nvenc reads the SDK; untested on
+ *   hardware). */
+static void build_hdr(nvc *n, const nvc_config *cfg) {
+    n->mdcv_len = n->cll_len = 0;
+    if (!cfg->hdr10 || !cfg->has_hdr_metadata) return;
+    const nvc_hdr_metadata *m = &cfg->hdr;
+    uint8_t *p = n->mdcv;
+    if (cfg->codec == NVC_CODEC_HEVC) {
+        const int order[3] = {1, 2, 0}; /* G, B, R */
+        for (int i = 0; i < 3; i++, p += 4) {
+            put16be(p, m->primaries[order[i]][0]);
+            put16be(p + 2, m->primaries[order[i]][1]);
+        }
+        put16be(p, m->white[0]);
+        put16be(p + 2, m->white[1]);
+        put32be(p + 4, m->max_luminance);
+        put32be(p + 8, m->min_luminance);
+    } else if (cfg->codec == NVC_CODEC_AV1) {
+        for (int i = 0; i < 3; i++, p += 4) {
+            put16be(p, (uint32_t)(m->primaries[i][0] * 1.31072 + 0.5)); /* 0.00002 -> 1/65536 */
+            put16be(p + 2, (uint32_t)(m->primaries[i][1] * 1.31072 + 0.5));
+        }
+        put16be(p, (uint32_t)(m->white[0] * 1.31072 + 0.5));
+        put16be(p + 2, (uint32_t)(m->white[1] * 1.31072 + 0.5));
+        put32be(p + 4, (uint32_t)(m->max_luminance * 0.0256 + 0.5)); /* 0.0001 cd/m2 -> 1/256 */
+        put32be(p + 8, (uint32_t)(m->min_luminance * 1.6384 + 0.5)); /* -> 1/16384 */
+    } else {
+        return; /* H.264: no HDR10 here */
+    }
+    n->mdcv_len = 24;
+    put16be(n->cll, m->max_cll);
+    put16be(n->cll + 2, m->max_fall);
+    n->cll_len = 4;
+}
+
+static void set_vui(NV_ENC_CONFIG_H264_VUI_PARAMETERS *v, int hdr10) {
+    v->videoSignalTypePresentFlag = 1;
+    v->videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
+    v->videoFullRangeFlag = 0;
+    v->colourDescriptionPresentFlag = 1;
+    v->colourPrimaries = hdr10 ? NV_ENC_VUI_COLOR_PRIMARIES_BT2020 : NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+    v->transferCharacteristics = hdr10 ? NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084 : NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+    v->colourMatrix = hdr10 ? NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL : NV_ENC_VUI_MATRIX_COEFFS_BT709;
+}
+
 NVENCSTATUS nvc_configure(nvc *n, const nvc_config *cfg) {
-    const GUID *codec = cfg->codec == NVC_CODEC_HEVC ? &NV_ENC_CODEC_HEVC_GUID : &NV_ENC_CODEC_H264_GUID;
-    if ((cfg->codec == NVC_CODEC_HEVC && !n->hevc) || (cfg->codec == NVC_CODEC_H264 && !n->h264) ||
-        (cfg->codec != NVC_CODEC_H264 && cfg->codec != NVC_CODEC_HEVC))
-        return NV_ENC_ERR_UNSUPPORTED_PARAM;
+    const int has[4] = {0, n->h264, n->hevc, n->av1};
+    if (cfg->codec < NVC_CODEC_H264 || cfg->codec > NVC_CODEC_AV1 || !has[cfg->codec]) return NV_ENC_ERR_UNSUPPORTED_PARAM;
+    if (cfg->bit_depth != 0 && cfg->bit_depth != 8 && cfg->bit_depth != 10) return NV_ENC_ERR_INVALID_PARAM;
+    if (cfg->hdr10 && cfg->bit_depth != 10) return NV_ENC_ERR_INVALID_PARAM;
+    const uint32_t need = nvc_format_bits(cfg);
+    if ((n->formats[cfg->codec] & need) != need) return NV_ENC_ERR_UNSUPPORTED_PARAM;
+    const GUID *codec = codec_guid(cfg->codec);
+    const int ten = cfg->bit_depth == 10, yuv444 = cfg->yuv444 != 0, hdr10 = cfg->hdr10 != 0;
 
     if (n->initialized) {
         unregister_all(n);
@@ -104,11 +205,33 @@ NVENCSTATUS nvc_configure(nvc *n, const nvc_config *cfg) {
     c->rcParams.vbvBufferSize = (uint32_t)(cfg->bitrate_bps / cfg->fps);
     c->rcParams.vbvInitialDelay = c->rcParams.vbvBufferSize;
     c->rcParams.enableLookahead = 0;
-    c->rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA; /* regional refine (nvc_params.qp_map) */
-    const int ltr = cfg->ltr && n->ltr_supported;
+    /* Regional refine (nvc_params.qp_map); not for AV1, whose map would be per superblock. */
+    c->rcParams.qpMapMode = cfg->codec == NVC_CODEC_AV1 ? NV_ENC_QP_MAP_DISABLED : NV_ENC_QP_MAP_DELTA;
+    const int ltr = cfg->ltr && n->ltr_codec[cfg->codec];
     const uint32_t slices = cfg->slices ? cfg->slices : 1;
-    if (cfg->codec == NVC_CODEC_HEVC) {
+    if (cfg->codec == NVC_CODEC_AV1) {
+        /* One tile: AV1 tiles are not separately decodable slices, so the temporal unit
+         * goes out whole. */
+        NV_ENC_CONFIG_AV1 *a = &c->encodeCodecConfig.av1Config;
+        c->profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
+        a->idrPeriod = NVENC_INFINITE_GOPLENGTH;
+        a->repeatSeqHdr = 1;
+        a->enableIntraRefresh = 0;
+        a->chromaFormatIDC = 1;
+        /* 8-bit BGRA in, 10-bit out: NVENC converts. 10-bit ABGR10 input with HDR capture. */
+        a->inputPixelBitDepthMinus8 = hdr10 ? 2 : 0;
+        a->pixelBitDepthMinus8 = ten ? 2 : 0;
+        a->numTileColumns = a->numTileRows = 1;
+        a->colorPrimaries = hdr10 ? NV_ENC_VUI_COLOR_PRIMARIES_BT2020 : NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+        a->transferCharacteristics = hdr10 ? NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084 : NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+        a->matrixCoefficients = hdr10 ? NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL : NV_ENC_VUI_MATRIX_COEFFS_BT709;
+        a->colorRange = 0;
+    } else if (cfg->codec == NVC_CODEC_HEVC) {
         NV_ENC_CONFIG_HEVC *h = &c->encodeCodecConfig.hevcConfig;
+        c->profileGUID = yuv444 ? NV_ENC_HEVC_PROFILE_FREXT_GUID : ten ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        h->chromaFormatIDC = yuv444 ? 3 : 1;
+        h->pixelBitDepthMinus8 = ten ? 2 : 0;
+        set_vui(&h->hevcVUIParameters, hdr10);
         h->idrPeriod = NVENC_INFINITE_GOPLENGTH;
         h->repeatSPSPPS = 1;
         h->sliceMode = 3;
@@ -119,6 +242,9 @@ NVENCSTATUS nvc_configure(nvc *n, const nvc_config *cfg) {
         h->enableIntraRefresh = 0;
     } else {
         NV_ENC_CONFIG_H264 *h = &c->encodeCodecConfig.h264Config;
+        if (yuv444) c->profileGUID = NV_ENC_H264_PROFILE_HIGH_444_GUID;
+        h->chromaFormatIDC = yuv444 ? 3 : 1;
+        set_vui(&h->h264VUIParameters, 0);
         h->idrPeriod = NVENC_INFINITE_GOPLENGTH;
         h->repeatSPSPPS = 1;
         h->sliceMode = 3;
@@ -128,6 +254,7 @@ NVENCSTATUS nvc_configure(nvc *n, const nvc_config *cfg) {
         h->ltrTrustMode = 0;
         h->enableIntraRefresh = 0;
     }
+    build_hdr(n, cfg);
 
     memset(&n->init, 0, sizeof n->init);
     n->init.version = NV_ENC_INITIALIZE_PARAMS_VER;
@@ -202,12 +329,12 @@ void nvc_forget(nvc *n, void *resource) {
         }
 }
 
-uint32_t nvc_qp_map_block(uint32_t codec) { return codec == NVC_CODEC_HEVC ? 32 : 16; }
+uint32_t nvc_qp_map_block(uint32_t codec) { return codec == NVC_CODEC_AV1 ? 0 : codec == NVC_CODEC_HEVC ? 32 : 16; }
 
 /* Regional refine: the frame's QP delta map, when it covers the picture block for block. */
 static void apply_qp_map(const nvc *n, const nvc_params *p, NV_ENC_PIC_PARAMS *pp) {
-    if (!p->qp_map) return;
     const uint32_t b = nvc_qp_map_block(n->cfg.codec);
+    if (!p->qp_map || b == 0) return;
     const uint32_t cols = (n->cfg.width + b - 1) / b, rows = (n->cfg.height + b - 1) / b;
     if (p->qp_map_cols != cols || p->qp_map_rows != rows) return;
     pp->qpDeltaMap = (int8_t *)p->qp_map; /* read during the (synchronous) encode call */
@@ -228,10 +355,13 @@ static NVENCSTATUS reconfigure(nvc *n) {
 /* Idle refinement: reconfigure to the QP cap `qp` (0: back to normal CBR), with a VBV of a
  * few frame budgets while capped so the refine frame has room. Only when it changes. */
 static NVENCSTATUS apply_refine(nvc *n, uint32_t qp) {
+    const uint32_t want = qp;
     if (qp == n->refine_qp) return NV_ENC_SUCCESS;
     NV_ENC_RC_PARAMS *rc = &n->config.rcParams;
     const uint32_t budget = rc->averageBitRate / (n->cfg.fps ? n->cfg.fps : 60);
     if (qp) {
+        /* AV1 caps the qindex (0-255), about 5x the H.264/HEVC QP scale. */
+        if (n->cfg.codec == NVC_CODEC_AV1) qp = qp * 5 > 255 ? 255 : qp * 5;
         rc->enableMaxQP = 1;
         rc->maxQP.qpInterP = rc->maxQP.qpInterB = rc->maxQP.qpIntra = qp;
         rc->vbvBufferSize = budget * NVC_REFINE_VBV_FRAMES;
@@ -242,7 +372,7 @@ static NVENCSTATUS apply_refine(nvc *n, uint32_t qp) {
     }
     rc->vbvInitialDelay = rc->vbvBufferSize;
     NVENCSTATUS s = reconfigure(n);
-    if (s == NV_ENC_SUCCESS) n->refine_qp = qp;
+    if (s == NV_ENC_SUCCESS) n->refine_qp = want;
     return s;
 }
 
@@ -251,7 +381,8 @@ NVENCSTATUS nvc_encode(nvc *n, NV_ENC_REGISTERED_PTR reg, uint64_t time_us, cons
     memset(out, 0, sizeof *out);
     NVENCSTATUS s;
     const int hevc = n->cfg.codec == NVC_CODEC_HEVC;
-    const int ltr = n->cfg.ltr && n->ltr_supported;
+    const int av1 = n->cfg.codec == NVC_CODEC_AV1;
+    const int ltr = n->cfg.ltr && n->ltr_codec[n->cfg.codec];
 
     if (p->bitrate_bps && p->bitrate_bps != n->config.rcParams.averageBitRate) {
         n->config.rcParams.averageBitRate = (uint32_t)p->bitrate_bps;
@@ -324,8 +455,30 @@ NVENCSTATUS nvc_encode(nvc *n, NV_ENC_REGISTERED_PTR reg, uint64_t time_us, cons
         }
         if (mark_slot == keep) mark_slot = -1;
     }
-    if (hevc) {
+    NV_ENC_SEI_PAYLOAD hdr_payloads[2];
+    uint32_t n_hdr = 0;
+    if (idr && n->mdcv_len) {
+        /* HEVC SEI payload types; AV1 metadata types (HDR_MDCV 2, HDR_CLL 1). */
+        hdr_payloads[n_hdr].payloadSize = n->mdcv_len;
+        hdr_payloads[n_hdr].payloadType = hevc ? 137 : 2;
+        hdr_payloads[n_hdr++].payload = n->mdcv;
+        hdr_payloads[n_hdr].payloadSize = n->cll_len;
+        hdr_payloads[n_hdr].payloadType = hevc ? 144 : 1;
+        hdr_payloads[n_hdr++].payload = n->cll;
+    }
+    if (av1) {
+        /* No long-term references in SDK 12.0's AV1 (ltr is off): recovery is an IDR. */
+        NV_ENC_PIC_PARAMS_AV1 *a = &pp.codecPicParams.av1PicParams;
+        if (n_hdr) {
+            a->obuPayloadArrayCnt = n_hdr;
+            a->obuPayloadArray = hdr_payloads;
+        }
+    } else if (hevc) {
         NV_ENC_PIC_PARAMS_HEVC *h = &pp.codecPicParams.hevcPicParams;
+        if (n_hdr) {
+            h->seiPayloadArrayCnt = n_hdr;
+            h->seiPayloadArray = hdr_payloads;
+        }
         if (mark_slot >= 0) {
             h->ltrMarkFrame = 1;
             h->ltrMarkFrameIdx = (uint32_t)mark_slot;
@@ -357,7 +510,7 @@ NVENCSTATUS nvc_encode(nvc *n, NV_ENC_REGISTERED_PTR reg, uint64_t time_us, cons
         s = n->fn.nvEncLockBitstream(n->enc, &lb);
         if (s == NV_ENC_SUCCESS) {
             if (append(ctx, lb.bitstreamBufferPtr, lb.bitstreamSizeInBytes)) s = NV_ENC_ERR_OUT_OF_MEMORY;
-            out->keyframe = lb.pictureType == NV_ENC_PIC_TYPE_IDR;
+            out->keyframe = lb.pictureType == NV_ENC_PIC_TYPE_IDR || (av1 && idr);
             n->fn.nvEncUnlockBitstream(n->enc, n->bitstream);
         }
     } else if (st == NV_ENC_ERR_NEED_MORE_INPUT) {
