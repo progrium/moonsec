@@ -44,7 +44,7 @@ pub const Error = error{ Unsupported, Backend, OutOfMemory };
 
 pub fn openHost(gpa: std.mem.Allocator, cfg: HostConfig) Error!api.HostBackend {
     if (!available) return error.Unsupported;
-    switch (builtin.os.tag) {
+    switch (builtin.target.os.tag) {
         .linux => {
             const token = if (cfg.state_dir) |d| host_mod.tokenPath(gpa, d) catch return error.OutOfMemory else null;
             defer if (token) |t| gpa.free(t);
@@ -75,7 +75,7 @@ pub fn openHost(gpa: std.mem.Allocator, cfg: HostConfig) Error!api.HostBackend {
 /// ScreenCast portal session starts (the user picks the monitors there): `Unsupported`.
 pub fn hostDisplays(out: []api.DisplayInfo) Error!usize {
     if (!available) return error.Unsupported;
-    const r: api.Error!usize = switch (builtin.os.tag) {
+    const r: api.Error!usize = switch (builtin.target.os.tag) {
         .windows => host_mod.listDisplays(null, 0, out),
         .macos => host_mod.listDisplays(out),
         else => error.Unsupported,
@@ -88,7 +88,7 @@ pub fn hostDisplays(out: []api.DisplayInfo) Error!usize {
 /// Linux has the user pick one in the ScreenCast portal's dialog (`pick_window`).
 pub fn windowSupport(window: u64) ?[]const u8 {
     if (!available) return "this build has no system backend";
-    return switch (builtin.os.tag) {
+    return switch (builtin.target.os.tag) {
         .macos => if (window == api.CaptureConfig.pick_window) "macOS shares a window by its id from the window list; there is no picker yet" else null,
         .linux => if (window == api.CaptureConfig.pick_window) null else "on Linux the user picks the window in the ScreenCast portal's dialog: use the picker",
         else => "this OS's host shares whole displays only",
@@ -96,13 +96,13 @@ pub fn windowSupport(window: u64) ?[]const u8 {
 }
 
 /// Whether `windowSupport` accepts some window on this OS.
-pub const windows_supported = available and (builtin.os.tag == .macos or builtin.os.tag == .linux);
+pub const windows_supported = available and (builtin.target.os.tag == .macos or builtin.target.os.tag == .linux);
 
 /// The windows `openHost`'s capture can share, front to back, without opening a bundle.
 /// macOS only (needs Screen Recording permission); `Unsupported` elsewhere.
 pub fn hostWindows(out: []api.WindowInfo) Error!usize {
     if (!available) return error.Unsupported;
-    const r: api.Error!usize = switch (builtin.os.tag) {
+    const r: api.Error!usize = switch (builtin.target.os.tag) {
         .macos => host_mod.listWindows(out),
         else => error.Unsupported,
     };
@@ -111,7 +111,7 @@ pub fn hostWindows(out: []api.WindowInfo) Error!usize {
 
 pub fn openClient(gpa: std.mem.Allocator, cfg: ClientConfig) Error!api.ClientBackend {
     if (!available) return error.Unsupported;
-    switch (builtin.os.tag) {
+    switch (builtin.target.os.tag) {
         .linux => {
             const cl = client_mod.open(gpa, .{ .width = cfg.width, .height = cfg.height, .title = cfg.title, .evdev = cfg.input, .gamepads = cfg.input }) catch |e| return mapErr(e);
             var be = cl.backend();
@@ -132,7 +132,7 @@ pub fn openClient(gpa: std.mem.Allocator, cfg: ClientConfig) Error!api.ClientBac
 /// runs the main run loop once, so the client window shows and draws, and work queued
 /// for the main thread runs. Does nothing on another thread or another OS.
 pub fn pumpMain() void {
-    if (available and builtin.os.tag == .macos) client_mod.pumpEvents();
+    if (available and builtin.target.os.tag == .macos) client_mod.pumpEvents();
 }
 
 fn mapErr(e: anyerror) Error {

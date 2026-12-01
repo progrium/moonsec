@@ -128,7 +128,7 @@ pub const Receiver = struct {
     /// the arrival time on the client clock (`PacketPipe` `Received.recv_us`).
     pub fn onMessage(r: *Receiver, env: proto.Envelope, body: []const u8, recv_us: i64) void {
         std.debug.assert(env.stream == .audio);
-        switch (@as(wire.Kind, @enumFromInt(env.kind))) {
+        switch (@as(wire.Kind, @fromBackingInt(@intCast(env.kind)))) {
             .frame => r.pushFrame(body, recv_us, false),
             .parity => r.pushParity(body),
             _ => {},

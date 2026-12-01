@@ -189,7 +189,7 @@ test "base32 matches RFC 4648 vectors" {
 
 test "QR and address tickets round trip, survive case and wrapping" {
     const addr = "endpointaaaabbbbccccddddeeee";
-    const qr: Ticket = .{ .host_id = testId(3), .secret = [_]u8{0xA5} ** secret_len, .expires_unix_s = 1_800_000_000, .addr = addr };
+    const qr: Ticket = .{ .host_id = testId(3), .secret = @as([secret_len]u8, @splat(0xA5)), .expires_unix_s = 1_800_000_000, .addr = addr };
     var buf: [max_text]u8 = undefined;
     const text = try qr.encode(&buf);
     try testing.expectEqual(qr.textLen(), text.len);
@@ -226,7 +226,7 @@ test "QR and address tickets round trip, survive case and wrapping" {
 }
 
 test "ticket decode rejects typos, truncation, bad prefix and versions" {
-    const t: Ticket = .{ .host_id = testId(1), .secret = [_]u8{7} ** secret_len, .addr = "endpointxyz" };
+    const t: Ticket = .{ .host_id = testId(1), .secret = @as([secret_len]u8, @splat(7)), .addr = "endpointxyz" };
     var buf: [max_text]u8 = undefined;
     const text = try t.encode(&buf);
     var scratch: [max_binary]u8 = undefined;
@@ -242,7 +242,7 @@ test "ticket decode rejects typos, truncation, bad prefix and versions" {
     try testing.expect(std.meta.isError(Ticket.decode(text[0 .. text.len - 3], &scratch)));
     try testing.expectError(error.Malformed, Ticket.decode(prefix ++ "AAAA", &scratch));
 
-    const long = [_]u8{'x'} ** (max_addr + 1);
+    const long = @as([(max_addr + 1)]u8, @splat('x'));
     const too_long: Ticket = .{ .host_id = testId(1), .addr = &long };
     var big: [max_text + 8]u8 = undefined;
     try testing.expectError(error.AddrTooLong, too_long.encode(&big));

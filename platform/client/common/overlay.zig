@@ -83,7 +83,7 @@ const glyph_table = [_]struct { u8, Glyph }{
 };
 
 const glyphs: [128]?Glyph = blk: {
-    var t: [128]?Glyph = .{null} ** 128;
+    var t: [128]?Glyph = @splat(null);
     for (glyph_table) |e| t[e[0]] = e[1];
     break :blk t;
 };
@@ -162,7 +162,7 @@ pub const max_lines = 12;
 
 pub const Lines = struct {
     buf: [max_lines][max_cols]u8 = undefined,
-    lens: [max_lines]u8 = .{0} ** max_lines,
+    lens: [max_lines]u8 = @splat(0),
     n: usize = 0,
 
     pub fn get(l: *const Lines, i: usize) []const u8 {
@@ -171,7 +171,7 @@ pub const Lines = struct {
 
     fn add(l: *Lines, comptime fmt: []const u8, args: anytype) void {
         if (l.n == max_lines) return;
-        const s = std.fmt.bufPrint(&l.buf[l.n], fmt, args) catch blk: {
+        const s = std.mem.print(&l.buf[l.n], fmt, args) catch blk: {
             // Truncate rather than drop a line that ran long.
             break :blk l.buf[l.n][0..max_cols];
         };
@@ -206,7 +206,7 @@ const Ms = struct {
         const neg = tenths < 0;
         const a: u64 = @abs(tenths);
         var tmp: [24]u8 = undefined;
-        const s = std.fmt.bufPrint(&tmp, "{s}{d}.{d}", .{ if (neg) "-" else "", a / 10, a % 10 }) catch unreachable;
+        const s = std.mem.print(&tmp, "{s}{d}.{d}", .{ if (neg) "-" else "", a / 10, a % 10 }) catch unreachable;
         if (s.len < 6) try w.splatByteAll(' ', 6 - s.len);
         try w.writeAll(s);
     }
@@ -217,9 +217,9 @@ pub fn lines(snap: *const telemetry.Snapshot, status: Status) Lines {
     var l: Lines = .{};
     var fps_buf: [12]u8 = undefined;
     var rate_buf: [16]u8 = undefined;
-    const fps: []const u8 = if (status.fps) |f| std.fmt.bufPrint(&fps_buf, "{d:.0} FPS", .{f}) catch "" else "- FPS";
+    const fps: []const u8 = if (status.fps) |f| std.mem.print(&fps_buf, "{d:.0} FPS", .{f}) catch "" else "- FPS";
     const kbps = status.bitrate_bps / 1000;
-    const rate: []const u8 = if (status.bitrate_bps > 0) std.fmt.bufPrint(&rate_buf, "{d}.{d} MBPS", .{ kbps / 1000, (kbps % 1000) / 100 }) catch "" else "- MBPS";
+    const rate: []const u8 = if (status.bitrate_bps > 0) std.mem.print(&rate_buf, "{d}.{d} MBPS", .{ kbps / 1000, (kbps % 1000) / 100 }) catch "" else "- MBPS";
     l.add("TELECONS  {s}  {s}  {s}", .{ fps, rate, if (status.relayed) "RELAY" else "DIRECT" });
     const loss_tenths: u32 = @intFromFloat(@round(std.math.clamp(status.loss, 0, 1) * 1000));
     if (status.clock_synced) {
@@ -329,7 +329,7 @@ test "lines: header, stage rows and unknowns" {
 }
 
 test "render draws inside its rectangle and clips to the canvas" {
-    var px: [200 * 60]u32 = .{0} ** (200 * 60);
+    var px: [200 * 60]u32 = @splat(0);
     const c: Canvas = .{ .pixels = &px, .width = 200, .height = 60, .stride = 200 };
     const snap: telemetry.Snapshot = .{};
     const r = render(c, &snap, .{}, .{});
@@ -344,7 +344,7 @@ test "render draws inside its rectangle and clips to the canvas" {
 }
 
 test "text: glyph pixels land where the bitmap says" {
-    var px: [12 * 9]u32 = .{0} ** (12 * 9);
+    var px: [12 * 9]u32 = @splat(0);
     const c: Canvas = .{ .pixels = &px, .width = 12, .height = 9, .stride = 12 };
     c.text(0, 0, "1", 1, 1);
     // "1": row 0 is ..#.., row 6 is .###.

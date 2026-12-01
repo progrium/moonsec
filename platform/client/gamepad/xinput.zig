@@ -60,10 +60,10 @@ const error_success: u32 = 0;
 pub const recheck_us: api.Micros = 500_000;
 
 /// WINAPI on Windows; elsewhere (tests with a fake XInput) the C convention.
-const winapi: std.builtin.CallingConvention = if (builtin.os.tag == .windows) .winapi else .c;
+const winapi: std.lang.CallingConvention = if (builtin.target.os.tag == .windows) .winapi else .c;
 const GetStateFn = *const fn (user: u32, state: *XState) callconv(winapi) u32;
 
-const win = if (builtin.os.tag == .windows) struct {
+const win = if (builtin.target.os.tag == .windows) struct {
     extern "kernel32" fn LoadLibraryA(name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
     extern "kernel32" fn GetProcAddress(module: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*const anyopaque;
 } else struct {};
@@ -74,14 +74,14 @@ pub const Source = struct {
     /// Which DLL `get_state` came from, for logs and tests.
     dll: []const u8 = "",
     slots: pads.Slots = .{},
-    connected: [user_count]bool = .{false} ** user_count,
-    packet: [user_count]u32 = .{0} ** user_count,
-    next_check: [user_count]api.Micros = .{0} ** user_count,
+    connected: [user_count]bool = @splat(false),
+    packet: [user_count]u32 = @splat(0),
+    next_check: [user_count]api.Micros = @splat(0),
 
     /// Loads XInput. Never fails: without XInput the source reports no pads.
     pub fn open(clock: api.Clock) Source {
         var s: Source = .{ .clock = clock };
-        if (builtin.os.tag != .windows) return s;
+        if (builtin.target.os.tag != .windows) return s;
         const names = [_][:0]const u8{ "xinput1_4.dll", "xinput9_1_0.dll" };
         for (names) |name| {
             const m = win.LoadLibraryA(name) orelse continue;
@@ -165,7 +165,7 @@ test "xinput: struct layout matches the SDK" {
 }
 
 var fake_now: api.Micros = 0;
-var fake_states: [user_count]?XState = .{null} ** user_count;
+var fake_states: [user_count]?XState = @splat(null);
 var fake_calls: usize = 0;
 
 fn fakeNow(_: ?*anyopaque) api.Micros {
@@ -183,7 +183,7 @@ fn fakeGetState(user: u32, state: *XState) callconv(winapi) u32 {
 
 test "xinput: source with a fake XInput" {
     fake_now = 1000;
-    fake_states = .{null} ** user_count;
+    fake_states = @splat(null);
     fake_calls = 0;
     var s: Source = .{ .clock = .{ .nowFn = fakeNow }, .get_state = &fakeGetState };
     var out: [8]api.InputEvent = undefined;
@@ -220,7 +220,7 @@ test "xinput: source with a fake XInput" {
 
 test "xinput: open never fails" {
     var s = Source.open(.{ .nowFn = fakeNow });
-    if (builtin.os.tag != .windows) try testing.expect(!s.available());
+    if (builtin.target.os.tag != .windows) try testing.expect(!s.available());
     var out: [8]api.InputEvent = undefined;
     _ = try s.poll(&out);
     s.close();

@@ -18,8 +18,8 @@ pub const Button = Gamepad.Button;
 pub const max_pads = core.input.max_pads;
 
 pub const Slots = struct {
-    ids: [max_pads]?u64 = .{null} ** max_pads,
-    last: [max_pads]Gamepad = .{Gamepad{}} ** max_pads,
+    ids: [max_pads]?u64 = @splat(null),
+    last: [max_pads]Gamepad = @splat(Gamepad{}),
     queue: [queue_len]api.InputEvent = undefined,
     head: usize = 0,
     len: usize = 0,

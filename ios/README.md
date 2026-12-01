@@ -88,7 +88,8 @@ custom renderer). An iOS system backend can still come later for lower present l
 ## Building it (on a Mac with Xcode)
 
 1. **libtelecons for iOS.** The Zig side cross-compiles. From Linux, with Zig's Darwin
-   headers standing in for the SDK, `zig build abi-sim -Dtarget=aarch64-ios` produces an
+   headers standing in for the SDK (`-Dsdk=DIR`, where `DIR/usr/include` is Zig's
+   `lib/libc/include/any-darwin-any`), `zig build abi-sim -Dtarget=aarch64-ios` produces an
    arm64 Mach-O `libtelecons-sim.a` (platform ios, minos 15.0, all 39 `telecons_*` exports).
    Only the shared library fails there, because it needs the SDK's `libSystem`. Two small
    build fixes are in this branch: libopus gets the SDK's headers on iOS (Zig ships no
@@ -97,13 +98,15 @@ custom renderer). An iOS system backend can still come later for lower present l
 
    ```sh
    rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # inside shim/ (pinned toolchain)
-   zig build abi -Dtarget=aarch64-ios -Doptimize=ReleaseFast \
+   zig build abi -Dtarget=aarch64-ios -Doptimize=fast \
        --sysroot "$(xcrun --sdk iphoneos --show-sdk-path)" --prefix out-ios
-   zig build abi -Dtarget=aarch64-ios-simulator -Doptimize=ReleaseFast \
+   zig build abi -Dtarget=aarch64-ios-simulator -Doptimize=fast \
        --sysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" --prefix out-ios-sim
    ```
 
-   You only need `libtelecons.a` and `libiroh_shim.a` from each. iOS apps can't load
+   build.zig finds the SDK's headers and libraries with `xcrun` on a Mac; `-Dsdk=PATH`
+   picks another SDK (since Zig 0.17 a build script can't read `--sysroot`, which still
+   goes to the compiler and linker). You only need `libtelecons.a` and `libiroh_shim.a` from each. iOS apps can't load
    loose dylibs, and the step also builds the shared library, which you can ignore if it
    fails to link.
 2. **The iroh shim for iOS** is the one unverified piece. `cargo build --target

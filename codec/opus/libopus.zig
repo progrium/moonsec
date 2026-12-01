@@ -15,7 +15,7 @@ pub fn library(
     b: *std.Build,
     src: *std.Build.Dependency,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
 ) *std.Build.Step.Compile {
     const m = b.createModule(.{
         .target = target,

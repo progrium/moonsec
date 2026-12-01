@@ -245,7 +245,7 @@ pub const Sender = struct {
     keys_held: [max_held_keys]u16 = undefined,
     n_keys_held: usize = 0,
     keys_overflow: bool = false,
-    pads: [max_pads]?Gamepad = .{null} ** max_pads,
+    pads: [max_pads]?Gamepad = @splat(null),
 
     dirty: bool = false,
     repeats_left: u8 = 0,
@@ -433,7 +433,7 @@ pub const Sender = struct {
         var i: u32 = 0;
         while (i < count) : (i += 1) {
             const e = s.ring[(first +% i) % ring_cap];
-            w.int(u8, @intFromEnum(e.kind));
+            w.int(u8, @backingInt(e.kind));
             w.int(u8, @intFromBool(e.down));
             w.int(u16, e.code);
             w.int(i32, e.a);
@@ -476,7 +476,7 @@ pub const Receiver = struct {
     buttons_down: u8 = 0,
     keys_down: [max_held_keys]u16 = undefined,
     n_keys_down: usize = 0,
-    pads: [max_pads]?Gamepad = .{null} ** max_pads,
+    pads: [max_pads]?Gamepad = @splat(null),
     stats: Stats = .{},
 
     /// Room `out` needs for any packet.
@@ -513,7 +513,7 @@ pub const Receiver = struct {
         for (keys[0..n_keys]) |*k| k.* = try rd.int(u16);
         const mask = try rd.int(u8);
         if (mask >> max_pads != 0) return error.InvalidMessage;
-        var pads: [max_pads]?Gamepad = .{null} ** max_pads;
+        var pads: [max_pads]?Gamepad = @splat(null);
         for (&pads, 0..) |*p, i| {
             if (mask & (@as(u8, 1) << @intCast(i)) == 0) continue;
             p.* = .{
@@ -557,7 +557,7 @@ pub const Receiver = struct {
         var i: u32 = 0;
         while (i < n_events) : (i += 1) {
             const seq = first +% i;
-            const kind: EventKind = @enumFromInt(try rd.int(u8));
+            const kind: EventKind = @fromBackingInt(@intCast(try rd.int(u8)));
             const ev_flags = try rd.int(u8);
             const code = try rd.int(u16);
             const a = try rd.int(i32);

@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -78,8 +78,9 @@ jobs:
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      # The native aarch64-windows Zig 0.16.0 build segfaults on start on windows-11-arm;
-      # run the x86_64 build under Windows' x64 emulation instead (targets stay explicit).
+      # The native aarch64-windows Zig 0.16.0 build segfaulted on start on windows-11-arm (not
+      # rechecked on 0.17.1); run the x86_64 build under Windows' x64 emulation instead
+      # (targets stay explicit).
       - name: Zig (x86_64 under emulation)
         if: matrix.name == 'windows-aarch64'
         shell: bash
@@ -156,12 +157,12 @@ jobs:
       - name: Link into Zig (static) and run echo
         shell: bash
         run: |
-          zig build -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe -p out-static
+          zig build -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=safe -p out-static
           out-static/bin/shim-echo selftest -n 500
 
       - name: Shim ABI tests and Phase 1 gate (loopback; gate over iroh and the sim)
         shell: bash
-        run: zig build test-shim -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe --summary all
+        run: zig build test-shim -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=safe --summary all
 
       - name: iroh-relay for the netns tests
         if: matrix.name == 'linux-x86_64'
@@ -175,7 +176,7 @@ jobs:
         shell: bash
         run: |
           command -v iroh-relay || (cd shim && cargo install iroh-relay@1.4.1 --features server --locked)
-          zig build netns-test -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe
+          zig build netns-test -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=safe
           sudo SHIM_ECHO=zig-out/bin/shim-echo IROH_RELAY="$(command -v iroh-relay)" zig-out/bin/iroh-netns-test
 
       # The S5c lab (two NATs, lab relay, delay line): blackouts, a path switch, flaps and a
@@ -185,20 +186,20 @@ jobs:
         shell: bash
         run: |
           command -v ethtool && command -v strace || (sudo apt-get update -q && sudo apt-get install -yq ethtool strace)
-          zig build install-telecons delayline -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe
+          zig build install-telecons delayline -Dshim=dir -Dshim-dir="$DIST" -Dtarget=${{ matrix.zig_target }} -Doptimize=safe
           sudo IROH_RELAY="$(command -v iroh-relay)" tools/netlab/run.sh all
 
       - name: Link into Zig (dynamic) and run echo
         shell: bash
         run: |
-          zig build -Dshim=dir -Dshim-dir="$DIST" -Dshim-link=dynamic -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe -p out-dynamic
+          zig build -Dshim=dir -Dshim-dir="$DIST" -Dshim-link=dynamic -Dtarget=${{ matrix.zig_target }} -Doptimize=safe -p out-dynamic
           out-dynamic/bin/shim-echo selftest -n 500
 
       - name: macOS x86_64 slice (link, run under Rosetta if present)
         if: startsWith(matrix.name, 'macos')
         shell: bash
         run: |
-          zig build -Dshim=dir -Dshim-dir="$DIST" -Dtarget=x86_64-macos.11.0 -Doptimize=ReleaseSafe -p out-x86_64
+          zig build -Dshim=dir -Dshim-dir="$DIST" -Dtarget=x86_64-macos.11.0 -Doptimize=safe -p out-x86_64
           file out-x86_64/bin/shim-echo
           if arch -x86_64 /usr/bin/true 2>/dev/null; then arch -x86_64 out-x86_64/bin/shim-echo selftest -n 200; else echo "Rosetta not available; link-only"; fi
 
@@ -215,7 +216,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:8765/iroh-shim-${{ matrix.name }}.tar.gz" && break; sleep 1; done
           SHIM_TARGETS=${{ matrix.name }} shim/pin-release.sh --base-url http://127.0.0.1:8765
           git diff build.zig.zon
-          zig build -Dshim=prebuilt -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe -p out-prebuilt
+          zig build -Dshim=prebuilt -Dtarget=${{ matrix.zig_target }} -Doptimize=safe -p out-prebuilt
           out-prebuilt/bin/shim-echo selftest -n 200
 
       - name: Echo over n0 relays (informational)
@@ -312,11 +313,11 @@ jobs:
         shell: bash
         run: |
           if command -v cargo >/dev/null; then echo "cargo on PATH is not used by -Dshim=prebuilt"; fi
-          zig build -Dshim=prebuilt -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe -p out-static
+          zig build -Dshim=prebuilt -Dtarget=${{ matrix.zig_target }} -Doptimize=safe -p out-static
           out-static/bin/shim-echo selftest -n 200
       - name: Build and run echo (dynamic)
         if: steps.pinned.outputs.yes
         shell: bash
         run: |
-          zig build -Dshim=prebuilt -Dshim-link=dynamic -Dtarget=${{ matrix.zig_target }} -Doptimize=ReleaseSafe -p out-dynamic
+          zig build -Dshim=prebuilt -Dshim-link=dynamic -Dtarget=${{ matrix.zig_target }} -Doptimize=safe -p out-dynamic
           out-dynamic/bin/shim-echo selftest -n 200

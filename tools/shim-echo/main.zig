@@ -25,7 +25,7 @@ const payload_len = 1150; // design doc: video packets ~1150 bytes
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
+    const args = try withDefaultArgs(arena, init.environ_map, try init.minimal.args.toSlice(arena));
     if (args.len < 2) return usage();
 
     var count: u32 = 100;
@@ -77,6 +77,18 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, cmd, "sink")) {
         try sink(init.io, ticket orelse return usage(), extra orelse return usage(), relay_url, relay_ca);
     } else return usage();
+}
+
+/// `zig build STEP` without `-- args` runs with the step's defaults, which build.zig
+/// passes in TELECONS_DEFAULT_ARGS (Zig 0.17 build scripts can't see the passthru args).
+fn withDefaultArgs(arena: std.mem.Allocator, environ_map: *const std.process.Environ.Map, argv: []const [:0]const u8) ![]const [:0]const u8 {
+    if (argv.len != 1) return argv;
+    const defaults = environ_map.get("TELECONS_DEFAULT_ARGS") orelse return argv;
+    var out: std.ArrayList([:0]const u8) = .empty;
+    try out.append(arena, argv[0]);
+    var it = std.mem.tokenizeScalar(u8, defaults, ' ');
+    while (it.next()) |t| try out.append(arena, try arena.dupeSentinel(u8, t, 0));
+    return out.items;
 }
 
 /// Report datagram the sink sends back: magic, then little-endian u64 counters.

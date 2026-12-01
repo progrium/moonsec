@@ -28,7 +28,7 @@ const c_flags: []const []const u8 = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror
 
 /// The Linux host backend ("host_linux", platform/host/linux/host.zig) with its C files and
 /// system libraries. Pass the app's own platform module so the types are the app's.
-pub fn linuxHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) *std.Build.Module {
+pub fn linuxHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules) *std.Build.Module {
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/host/linux/mlh.h"), .target = target, .optimize = optimize });
     const mod = b.createModule(.{
         .root_source_file = b.path("platform/host/linux/host.zig"),
@@ -55,7 +55,7 @@ pub fn linuxHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize
     return mod;
 }
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules, test_step: *std.Build.Step) void {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules, test_step: *std.Build.Step) void {
     const step = b.step("test-linux-host", "Run the Linux host capture, audio and uinput tests (Linux host; portal, PipeWire and uinput tests skip without them)");
     if (target.result.os.tag == .linux) {
         // The injector's translation, devices replaced by pipes: no /dev/uinput, no libraries.

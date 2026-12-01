@@ -435,7 +435,7 @@ pub const HostSession = struct {
             .display = s.cfg.display,
             .request = s.request_applied,
         }).encode(&b);
-        s.sendOther(.control_fast, @intFromEnum(wire.Kind.config), &b, now);
+        s.sendOther(.control_fast, @backingInt(wire.Kind.config), &b, now);
         if (s.n_displays > 0) s.sendDisplayList(now);
         s.next_resend = now + s.cfg.config_resend_us + @max(s.path.rtt_us, 0);
     }
@@ -443,7 +443,7 @@ pub const HostSession = struct {
     fn sendDisplayList(s: *HostSession, now: Micros) void {
         var b: [proto.max_datagram - proto.Envelope.size]u8 = undefined;
         const out = (display_mod.DisplayList{ .gen = s.display_gen, .current = s.cfg.display, .displays = s.displays[0..s.n_displays] }).encode(&b) catch unreachable;
-        s.sendOther(.control_fast, @intFromEnum(wire.Kind.display_list), out, now);
+        s.sendOther(.control_fast, @backingInt(wire.Kind.display_list), out, now);
         s.stats.display_lists += 1;
     }
 
@@ -532,7 +532,7 @@ pub const HostSession = struct {
         s.onPathState(now);
         s.pumpTiles(now);
         if (s.byes_left > 0 and now >= s.next_bye) {
-            s.sendOther(.control_fast, @intFromEnum(wire.Kind.bye), &.{@intFromEnum(wire.ByeReason.done)}, now);
+            s.sendOther(.control_fast, @backingInt(wire.Kind.bye), &.{@backingInt(wire.ByeReason.done)}, now);
             s.byes_left -= 1;
             s.next_bye = now + s.cfg.bye_interval_us;
             if (s.byes_left == 0) return s.finish(.closed, "closed");
@@ -718,8 +718,8 @@ pub const HostSession = struct {
                     };
                     return;
                 }
-                if (env.kind == @intFromEnum(proto.ControlFastKind.tile_ack)) return s.onTileAck(payload, now);
-                switch (@as(wire.Kind, @enumFromInt(env.kind))) {
+                if (env.kind == @backingInt(proto.ControlFastKind.tile_ack)) return s.onTileAck(payload, now);
+                switch (@as(wire.Kind, @fromBackingInt(@intCast(env.kind)))) {
                     .hello => s.onHello(wire.Hello.decode(payload) orelse {
                         s.stats.malformed += 1;
                         return;
@@ -760,7 +760,7 @@ pub const HostSession = struct {
                         s.offset = r.offset_us;
                     },
                     else => {
-                        if (env.kind == @intFromEnum(clock.Kind.clock_ping)) {
+                        if (env.kind == @backingInt(clock.Kind.clock_ping)) {
                             const ping = clock.Ping.decode(payload) catch {
                                 s.stats.malformed += 1;
                                 return;
@@ -768,13 +768,13 @@ pub const HostSession = struct {
                             s.stats.pings += 1;
                             var b: [clock.Pong.wire_len]u8 = undefined;
                             clock.respond(ping, now, now).encode(&b);
-                            s.sendOther(.control_fast, @intFromEnum(clock.Kind.clock_pong), &b, now);
+                            s.sendOther(.control_fast, @backingInt(clock.Kind.clock_pong), &b, now);
                         } else s.stats.unknown += 1;
                     },
                 }
             },
             .input => {
-                if (env.kind != @intFromEnum(core.input.Kind.events)) return;
+                if (env.kind != @backingInt(core.input.Kind.events)) return;
                 var actions: [core.input.Receiver.max_actions]core.input.Action = undefined;
                 const n = s.input_rx.process(payload, &actions) catch {
                     s.stats.malformed += 1;
@@ -794,7 +794,7 @@ pub const HostSession = struct {
                 }
                 var ack: [core.input.ack_wire_len]u8 = undefined;
                 core.input.encodeAck(s.input_rx.nextExpected(), &ack);
-                s.sendOther(.input, @intFromEnum(core.input.Kind.ack), &ack, now);
+                s.sendOther(.input, @backingInt(core.input.Kind.ack), &ack, now);
             },
             else => s.stats.unknown += 1,
         }
@@ -815,9 +815,9 @@ pub const HostSession = struct {
         if (s.cfg.negotiate) |n| {
             const c = api.format.negotiate(n.preference, n.encoder, decodable, h.display) orelse
                 return s.finish(.failed, "no codec both the encoder and the client's decoder have");
-            codec = @enumFromInt(c.codec);
+            codec = @fromBackingInt(@intCast(c.codec));
             fmt = c.format;
-        } else if (!decodable.get(@intFromEnum(s.cfg.codec)).supports(s.cfg.format)) {
+        } else if (!decodable.get(@backingInt(s.cfg.codec)).supports(s.cfg.format)) {
             return s.finish(.failed, "client cannot decode the host's codec");
         }
         const changed = codec != s.codec or !fmt.eql(s.format);
@@ -1015,7 +1015,7 @@ pub const HostSession = struct {
 
     fn sendRefine(s: *HostSession, kind: proto.RefineKind, body: []const u8, now: Micros) void {
         var buf: [proto.max_datagram]u8 = undefined;
-        const dg = wire.message(&buf, .refine, @intFromEnum(kind), s.envSeq(), body);
+        const dg = wire.message(&buf, .refine, @backingInt(kind), s.envSeq(), body);
         // Opportunistic for the rate controller: the delay estimate sees the queue tiles
         // build, but they are not the stream's rate or part of a frame's train.
         s.ctl.onSent(s.seq, now, @intCast(dg.len), rate.types.PacketResult.opportunistic, false);
@@ -1175,7 +1175,7 @@ const TestPipe = struct {
     };
 
     fn push(t: *TestPipe, kind: wire.Kind, payload: []const u8) void {
-        const m = wire.message(&t.in[t.n_in], .control_fast, @intFromEnum(kind), 0, payload);
+        const m = wire.message(&t.in[t.n_in], .control_fast, @backingInt(kind), 0, payload);
         t.in_len[t.n_in] = m.len;
         t.n_in += 1;
     }
@@ -1189,7 +1189,7 @@ const TestPipe = struct {
         const t: *TestPipe = @ptrCast(@alignCast(p));
         var dec = proto.wire.Decoder.init(d);
         const env = proto.Envelope.decode(&dec) catch return;
-        if (env.stream == .control_fast and env.kind == @intFromEnum(wire.Kind.config)) {
+        if (env.stream == .control_fast and env.kind == @backingInt(wire.Kind.config)) {
             t.configs[t.n_configs % 8] = wire.Config.decode(dec.rest()).?;
             t.n_configs += 1;
         }

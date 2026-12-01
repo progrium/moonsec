@@ -25,11 +25,11 @@ const c = std.c;
 extern "c" fn socket(domain: c_int, ty: c_int, proto: c_int) c_int;
 extern "c" fn clock_gettime(clk: c_int, tp: *c.timespec) c_int;
 
-const CLOCK_MONO: c_int = if (builtin.os.tag == .macos) 6 else 1; // CLOCK_MONOTONIC
-const SOL_SOCKET: i32 = if (builtin.os.tag == .macos) 0xffff else 1;
-const SO_SNDBUF: u32 = if (builtin.os.tag == .macos) 0x1001 else 7;
-const SO_RCVBUF: u32 = if (builtin.os.tag == .macos) 0x1002 else 8;
-const MSG_DONTWAIT: u32 = if (builtin.os.tag == .macos) 0x80 else 0x40;
+const CLOCK_MONO: c_int = if (builtin.target.os.tag == .macos) 6 else 1; // CLOCK_MONOTONIC
+const SOL_SOCKET: i32 = if (builtin.target.os.tag == .macos) 0xffff else 1;
+const SO_SNDBUF: u32 = if (builtin.target.os.tag == .macos) 0x1001 else 7;
+const SO_RCVBUF: u32 = if (builtin.target.os.tag == .macos) 0x1002 else 8;
+const MSG_DONTWAIT: u32 = if (builtin.target.os.tag == .macos) 0x80 else 0x40;
 
 fn nowUs() i64 {
     var ts: c.timespec = undefined;

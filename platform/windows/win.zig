@@ -90,7 +90,7 @@ pub const D3d = struct {
         if (opts.debug) flags |= c.MSW_D3D_DEBUG;
         if (opts.video) flags |= c.MSW_D3D_VIDEO;
         var h: ?*c.msw_d3d = null;
-        try check(c.msw_d3d_create(@intFromEnum(opts.driver), opts.adapter_index, flags, &h));
+        try check(c.msw_d3d_create(@backingInt(opts.driver), opts.adapter_index, flags, &h));
         return .{ .handle = h.? };
     }
 

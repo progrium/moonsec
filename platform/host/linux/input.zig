@@ -112,7 +112,7 @@ pub fn spec(kind: Kind, size: api.Size, index: u8, scratch: *Scratch) ui.Spec {
         },
         .pad => .{
             // The client skips pads with this prefix (platform/client/gamepad/evdev.zig, isHostPad).
-            .name = std.fmt.bufPrint(&scratch.name, "telecons pad {d} (Xbox 360 layout)", .{index + 1}) catch unreachable,
+            .name = std.mem.print(&scratch.name, "telecons pad {d} (Xbox 360 layout)", .{index + 1}) catch unreachable,
             .bustype = ui.BUS_USB,
             .vendor = 0x045e,
             .product = 0x028e,

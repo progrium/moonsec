@@ -93,7 +93,7 @@ pub fn keyCode(usage: u16) u16 {
 }
 
 const key_table = blk: {
-    var t = [_]u16{0} ** 128;
+    var t = @as([128]u16, @splat(0));
     const pairs = [_][2]u16{
         .{ 1, 0x29 }, // ESC
         .{ 2, 0x1E }, .{ 3, 0x1F }, .{ 4, 0x20 }, .{ 5, 0x21 }, .{ 6, 0x22 }, .{ 7, 0x23 }, .{ 8, 0x24 }, .{ 9, 0x25 }, .{ 10, 0x26 }, .{ 11, 0x27 }, // 1..0
@@ -121,7 +121,7 @@ const key_table = blk: {
 
 const hid_table = blk: {
     @setEvalBranchQuota(10_000);
-    var t = [_]u16{0} ** 256;
+    var t = @as([256]u16, @splat(0));
     var k: u16 = 1;
     while (k < 256) : (k += 1) {
         const u = hidUsage(k);
@@ -275,7 +275,7 @@ pub const Device = struct {
             if (findEventNode(sysname)) |node| {
                 if (!spec.wait_readable) return .{ .fd = fd, .node = node };
                 var path_buf: [32]u8 = undefined;
-                const path = std.fmt.bufPrintZ(&path_buf, "/dev/input/event{d}", .{node}) catch unreachable;
+                const path = std.mem.printSentinel(&path_buf, "/dev/input/event{d}", .{node}, 0) catch unreachable;
                 const r = linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
                 if (linux.errno(r) == .SUCCESS) {
                     _ = linux.close(@intCast(r));
@@ -296,7 +296,7 @@ pub const Device = struct {
         var node: u8 = 0;
         while (node < max_nodes) : (node += 1) {
             var buf: [96]u8 = undefined;
-            const path = std.fmt.bufPrintZ(&buf, "/sys/devices/virtual/input/{s}/event{d}", .{ sysname, node }) catch return null;
+            const path = std.mem.printSentinel(&buf, "/sys/devices/virtual/input/{s}/event{d}", .{ sysname, node }, 0) catch return null;
             const r = linux.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
             if (linux.errno(r) == .SUCCESS) {
                 _ = linux.close(@intCast(r));
@@ -339,7 +339,7 @@ pub const Reader = struct {
     /// Opens the node, retrying for up to `wait_ms` while udev sets its permissions.
     pub fn open(node: u8, wait_ms: u32) ?Reader {
         var path_buf: [32]u8 = undefined;
-        const path = std.fmt.bufPrintZ(&path_buf, "/dev/input/event{d}", .{node}) catch unreachable;
+        const path = std.mem.printSentinel(&path_buf, "/dev/input/event{d}", .{node}, 0) catch unreachable;
         var waited: u32 = 0;
         while (true) : (waited += 10) {
             const r = linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);

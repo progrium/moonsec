@@ -98,7 +98,7 @@ pub const Credential = union(Method) {
 fn deriveKey(method: Method, secret: []const u8) Mac {
     var k: Mac = undefined;
     var h = HmacSha256.init(label);
-    h.update(&.{@intFromEnum(method)});
+    h.update(&.{@backingInt(method)});
     h.update(secret);
     h.final(&k);
     return k;
@@ -117,7 +117,7 @@ const Transcript = struct {
         var h = HmacSha256.init(key);
         h.update(role);
         h.update(label);
-        h.update(&.{@intFromEnum(t.method)});
+        h.update(&.{@backingInt(t.method)});
         h.update(&t.host_id);
         h.update(&t.client_id);
         h.update(&t.client_nonce);
@@ -230,7 +230,7 @@ pub const Out = struct {
     }
 
     fn begin(o: *Out, kind: Kind) void {
-        o.buf[2] = @intFromEnum(kind);
+        o.buf[2] = @backingInt(kind);
         o.len = 3;
     }
     fn put(o: *Out, b: []const u8) void {
@@ -243,7 +243,7 @@ pub const Out = struct {
     }
     fn reject(o: *Out, reason: Reason, attempts_left: u8) []const u8 {
         o.begin(.reject);
-        o.put(&.{ @intFromEnum(reason), attempts_left });
+        o.put(&.{ @backingInt(reason), attempts_left });
         return o.end();
     }
 };
@@ -345,14 +345,14 @@ pub const Host = struct {
 
     pub fn onMessage(h: *Host, msg: []const u8, now_us: i64) Step {
         if (msg.len == 0) return h.fail(.protocol);
-        const kind: Kind = @enumFromInt(msg[0]);
+        const kind: Kind = @fromBackingInt(@intCast(msg[0]));
         const body = msg[1..];
         switch (h.state) {
             .await_hello => {
                 if (kind != .hello) return h.fail(.protocol);
                 if (body.len < 2 + 16 + 1) return h.fail(.protocol);
                 if (body[0] != version) return h.fail(.unsupported_version);
-                const method: Method = @enumFromInt(body[1]);
+                const method: Method = @fromBackingInt(@intCast(body[1]));
                 const name_len = body[18];
                 if (name_len > max_name or body.len != 19 + name_len) return h.fail(.protocol);
                 const w = h.window orelse return h.fail(.no_window);
@@ -458,7 +458,7 @@ pub const Client = struct {
         std.debug.assert(c.state == .start);
         c.state = .await_challenge;
         c.out.begin(.hello);
-        c.out.put(&.{ version, @intFromEnum(std.meta.activeTag(c.credential)) });
+        c.out.put(&.{ version, @backingInt(std.meta.activeTag(c.credential)) });
         c.out.put(&c.client_nonce);
         c.out.put(&.{c.name_len});
         c.out.put(c.name_buf[0..c.name_len]);
@@ -472,12 +472,12 @@ pub const Client = struct {
 
     pub fn onMessage(c: *Client, msg: []const u8) Step {
         if (msg.len == 0) return c.fail(.protocol, true);
-        const kind: Kind = @enumFromInt(msg[0]);
+        const kind: Kind = @fromBackingInt(@intCast(msg[0]));
         const body = msg[1..];
         if (kind == .reject) {
             if (body.len != 2) return c.fail(.protocol, false);
             c.attempts_left = body[1];
-            return c.fail(@enumFromInt(body[0]), false);
+            return c.fail(@fromBackingInt(@intCast(body[0])), false);
         }
         switch (c.state) {
             .await_challenge => {
@@ -535,8 +535,8 @@ pub const Admission = enum { admit, pair, invalid };
 
 /// What a host's first message asks for: a session, a pairing, or nothing valid.
 pub fn classify(msg: []const u8) Admission {
-    if (msg.len == 2 and msg[0] == @intFromEnum(Kind.admit) and msg[1] == admit_version) return .admit;
-    if (msg.len >= 1 and msg[0] == @intFromEnum(Kind.hello)) return .pair;
+    if (msg.len == 2 and msg[0] == @backingInt(Kind.admit) and msg[1] == admit_version) return .admit;
+    if (msg.len >= 1 and msg[0] == @backingInt(Kind.hello)) return .pair;
     return .invalid;
 }
 
@@ -549,8 +549,8 @@ pub fn admitReply(out: *Out, allowed: bool) []const u8 {
 
 /// The client reads the host's answer: null if admitted, else why not.
 pub fn admitResult(msg: []const u8) ?Reason {
-    if (msg.len == 1 and msg[0] == @intFromEnum(Kind.admitted)) return null;
-    if (msg.len == 3 and msg[0] == @intFromEnum(Kind.reject)) return @enumFromInt(msg[1]);
+    if (msg.len == 1 and msg[0] == @backingInt(Kind.admitted)) return null;
+    if (msg.len == 3 and msg[0] == @backingInt(Kind.reject)) return @fromBackingInt(@intCast(msg[1]));
     return .protocol;
 }
 
@@ -558,14 +558,14 @@ pub fn admitResult(msg: []const u8) ?Reason {
 
 const testing = std.testing;
 
-const t_host: Id = [_]u8{0x11} ** 32;
-const t_client: Id = [_]u8{0x22} ** 32;
-const t_secret = [_]u8{0x5a} ** 16;
+const t_host: Id = @as([32]u8, @splat(0x11));
+const t_client: Id = @as([32]u8, @splat(0x22));
+const t_secret = @as([16]u8, @splat(0x5a));
 
 /// Runs a whole exchange in memory, through the framer, and returns both outcomes.
 fn run(w: ?*Window, cred: Credential, now_us: i64, cid: Id, tamper: ?*const fn ([]u8) void) struct { host: Step, client: Step } {
-    var h = Host.init(w, t_host, cid, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
-    var c = Client.init(t_host, cid, [_]u8{2} ** 16, [_]u8{8} ** 32, cred, "laptop");
+    var h = Host.init(w, t_host, cid, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
+    var c = Client.init(t_host, cid, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), cred, "laptop");
     var to_host: Framer = .{};
     var to_client: Framer = .{};
     var tmp: [max_message]u8 = undefined;
@@ -615,7 +615,7 @@ test "pairs with the QR secret: both sides learn each other, the window is spent
     try testing.expectEqual(Method.ticket_secret, r.host.paired.paired.method);
     try testing.expect(!w.isOpen(0));
     // A second client with the same t_secret is refused: one pairing per window.
-    const r2 = run(&w, .{ .ticket_secret = t_secret }, 0, [_]u8{0x33} ** 32, null);
+    const r2 = run(&w, .{ .ticket_secret = t_secret }, 0, @as([32]u8, @splat(0x33)), null);
     try testing.expectEqual(Reason.no_window, r2.client.failed.reason);
 }
 
@@ -652,8 +652,8 @@ test "refusals: not pairing, method not offered, expired" {
 test "the proof binds the client ID: a proof made for another client does not verify" {
     // The client computes its proof as client A, the host sees the connection from client B.
     var w: Window = .{ .secret = t_secret, .deadline_us = 1000 };
-    var h = Host.init(&w, t_host, [_]u8{0x44} ** 32, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .ticket_secret = t_secret }, "laptop");
+    var h = Host.init(&w, t_host, @as([32]u8, @splat(0x44)), @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .ticket_secret = t_secret }, "laptop");
     var f: Framer = .{};
     var tmp: [max_message]u8 = undefined;
     _ = f.push(c.start());
@@ -667,14 +667,14 @@ test "the proof binds the client ID: a proof made for another client does not ve
 
 fn flipNameByte(m: []u8) void {
     // Change the client name in the hello: the transcripts no longer match.
-    if (m[0] == @intFromEnum(Kind.hello) and m.len > 20) m[20] ^= 1;
+    if (m[0] == @backingInt(Kind.hello) and m.len > 20) m[20] ^= 1;
 }
 
 test "a host that does not hold the secret fails the client's check" {
     // Model it by corrupting the host's MAC in the accept on its way to the client.
     var w: Window = .{ .secret = t_secret, .deadline_us = 1000 };
-    var h = Host.init(&w, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .ticket_secret = t_secret }, "laptop");
+    var h = Host.init(&w, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .ticket_secret = t_secret }, "laptop");
     var f: Framer = .{};
     var tmp: [max_message]u8 = undefined;
     _ = f.push(c.start());
@@ -699,8 +699,8 @@ test "PIN: a host without the PIN gets a proof it cannot test guesses against of
     // The client meant to dial the real host (PIN 123456) but reached an impostor, which
     // runs the exchange with a PIN of its choosing and keeps the client's proof.
     var fake: Window = .{ .pin = "111111".*, .deadline_us = 1000 };
-    var imp = Host.init(&fake, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "laptop");
+    var imp = Host.init(&fake, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "laptop");
     var f: Framer = .{};
     var tmp: [max_message]u8 = undefined;
     _ = f.push(c.start());
@@ -719,7 +719,7 @@ test "PIN: a host without the PIN gets a proof it cannot test guesses against of
     // and the client's secret scalar together produce.
     for ([_]pin_mod.Pin{ "123456".*, "111111".*, "000000".* }) |guess| {
         var w: Window = .{ .pin = guess, .deadline_us = 1000, .attempts_left = 255 };
-        var h = Host.init(&w, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
+        var h = Host.init(&w, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
         _ = h.onMessage(hello[0..hello_msg.len], 0);
         try testing.expectEqual(Reason.bad_proof, h.onMessage(proof[0..proof_body.len], 0).failed.reason);
     }
@@ -727,23 +727,23 @@ test "PIN: a host without the PIN gets a proof it cannot test guesses against of
 
 test "PIN: an invalid or identity share costs an attempt and never pairs" {
     var w: Window = .{ .pin = "123456".*, .deadline_us = 1000 };
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "laptop");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "laptop");
     const hello = c.start()[2..];
-    for ([_]Share{ [_]u8{0} ** 32, [_]u8{0xff} ** 32 }) |bad| {
-        var h = Host.init(&w, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
+    for ([_]Share{ @as([32]u8, @splat(0)), @as([32]u8, @splat(0xff)) }) |bad| {
+        var h = Host.init(&w, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
         _ = h.onMessage(hello, 0).more.?;
         var m: [65]u8 = undefined;
-        m[0] = @intFromEnum(Kind.proof);
+        m[0] = @backingInt(Kind.proof);
         @memcpy(m[1..33], &bad);
         @memset(m[33..], 0);
         try testing.expect(h.onMessage(&m, 0) == .failed);
     }
     try testing.expectEqual(@as(u8, 3), w.attempts_left);
     // And a client given an identity share by the host refuses it.
-    var cl = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "laptop");
+    var cl = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "laptop");
     _ = cl.start();
     var ch: [50]u8 = undefined;
-    ch[0] = @intFromEnum(Kind.challenge);
+    ch[0] = @backingInt(Kind.challenge);
     @memset(ch[1..], 0);
     ch[17] = 5;
     try testing.expectEqual(Reason.protocol, cl.onMessage(&ch).failed.reason);
@@ -759,34 +759,34 @@ test "malformed messages are protocol errors, never crashes" {
     var w: Window = .{ .secret = t_secret, .pin = "123456".*, .deadline_us = 1000 };
     const bad = [_][]const u8{
         &.{},
-        &.{@intFromEnum(Kind.proof)},
-        &.{ @intFromEnum(Kind.hello), 0, 1 },
-        &[_]u8{ @intFromEnum(Kind.hello), 0, 1 } ++ [_]u8{0} ** 17,
-        &[_]u8{ @intFromEnum(Kind.hello), 1, 1 } ++ [_]u8{0} ** 16 ++ [_]u8{65},
-        &[_]u8{ @intFromEnum(Kind.hello), 1, 9 } ++ [_]u8{0} ** 17,
+        &.{@backingInt(Kind.proof)},
+        &.{ @backingInt(Kind.hello), 0, 1 },
+        &[_]u8{ @backingInt(Kind.hello), 0, 1 } ++ @as([17]u8, @splat(0)),
+        &[_]u8{ @backingInt(Kind.hello), 1, 1 } ++ @as([16]u8, @splat(0)) ++ [_]u8{65},
+        &[_]u8{ @backingInt(Kind.hello), 1, 9 } ++ @as([17]u8, @splat(0)),
         &.{0xff},
     };
     const want = [_]Reason{ .protocol, .protocol, .protocol, .unsupported_version, .protocol, .method_not_offered, .protocol };
     for (bad, want) |m, reason| {
-        var h = Host.init(&w, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
+        var h = Host.init(&w, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
         try testing.expectEqual(reason, h.onMessage(m, 0).failed.reason);
     }
     // Every prefix and every single-byte corruption of a real run's messages, fed to a fresh
     // host or client, either fails cleanly or (for the client name) goes on.
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "laptop");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "laptop");
     const hello = c.start()[2..];
     for (0..hello.len) |i| {
-        var h = Host.init(&w, t_host, t_client, [_]u8{1} ** 16, [_]u8{7} ** 32, "desk");
+        var h = Host.init(&w, t_host, t_client, @as([16]u8, @splat(1)), @as([32]u8, @splat(7)), "desk");
         _ = h.onMessage(hello[0..i], 0);
     }
-    var cl = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "laptop");
+    var cl = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "laptop");
     _ = cl.start();
-    try testing.expect(cl.onMessage(&.{ @intFromEnum(Kind.challenge), 1, 2 }) == .failed);
+    try testing.expect(cl.onMessage(&.{ @backingInt(Kind.challenge), 1, 2 }) == .failed);
     try testing.expectEqual(@as(u8, 5), w.attempts_left);
 }
 
 test "framer: split and coalesced writes, oversized length" {
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "x");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "x");
     const hello = c.start();
     var two: [2 * (2 + max_message)]u8 = undefined;
     @memcpy(two[0..hello.len], hello);
@@ -815,7 +815,7 @@ test "two windows' worth of pairings: pairings_left counts confirmed pairings on
     var w: Window = .{ .secret = t_secret, .deadline_us = 1000, .pairings_left = 2 };
     try testing.expect(run(&w, .{ .ticket_secret = t_secret }, 0, t_client, null).host == .paired);
     try testing.expect(w.isOpen(0));
-    try testing.expect(run(&w, .{ .ticket_secret = t_secret }, 0, [_]u8{0x55} ** 32, null).host == .paired);
+    try testing.expect(run(&w, .{ .ticket_secret = t_secret }, 0, @as([32]u8, @splat(0x55)), null).host == .paired);
     try testing.expect(!w.isOpen(0));
 }
 
@@ -826,9 +826,9 @@ test "admission: admit, admitted, not paired" {
     _ = f.push(admitMessage(&o));
     const m = (try f.next(&tmp)).?;
     try testing.expectEqual(Admission.admit, classify(m));
-    var c = Client.init(t_host, t_client, [_]u8{2} ** 16, [_]u8{8} ** 32, .{ .pin = "123456".* }, "x");
+    var c = Client.init(t_host, t_client, @as([16]u8, @splat(2)), @as([32]u8, @splat(8)), .{ .pin = "123456".* }, "x");
     try testing.expectEqual(Admission.pair, classify(c.start()[2..]));
-    try testing.expectEqual(Admission.invalid, classify(&.{ @intFromEnum(Kind.admit), 1 }));
+    try testing.expectEqual(Admission.invalid, classify(&.{ @backingInt(Kind.admit), 1 }));
     try testing.expectEqual(Admission.invalid, classify(&.{}));
     try testing.expectEqual(@as(?Reason, null), admitResult(admitReply(&o, true)[2..]));
     try testing.expectEqual(@as(?Reason, .not_paired), admitResult(admitReply(&o, false)[2..]));

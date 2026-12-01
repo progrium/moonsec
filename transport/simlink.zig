@@ -189,12 +189,12 @@ pub const Hub = struct {
                 'D' => {
                     const s = side orelse continue;
                     try self.net.runUntil(self.simNow());
-                    self.net.pipeFor(@enumFromInt(s)).send(msg[1..]) catch {};
+                    self.net.pipeFor(@fromBackingInt(@intCast(s))).send(msg[1..]) catch {};
                 },
                 'R' => {
                     const s = side orelse continue;
                     if (msg.len != 9) continue;
-                    self.net.pipeFor(@enumFromInt(s)).setPacingRate(std.mem.readInt(u64, msg[1..9], .little));
+                    self.net.pipeFor(@fromBackingInt(@intCast(s))).setPacingRate(std.mem.readInt(u64, msg[1..9], .little));
                 },
                 else => {},
             }
@@ -208,13 +208,13 @@ pub const Hub = struct {
         var buf: [max_msg]u8 = undefined;
         for (0..2) |s| {
             if (self.peers[s] == null) continue;
-            const p = self.net.pipeFor(@enumFromInt(s));
+            const p = self.net.pipeFor(@fromBackingInt(@intCast(s)));
             while (try p.recv(&buf)) |r| self.sendTo(s, 'D', buf[0..r.len]);
         }
         if (now >= self.next_stats) {
             self.next_stats = now + 50 * simnet.MS;
             for (0..2) |s| {
-                const st = self.net.pipeFor(@enumFromInt(s)).stats();
+                const st = self.net.pipeFor(@fromBackingInt(@intCast(s))).stats();
                 var b: [32]u8 = undefined;
                 std.mem.writeInt(i64, b[0..8], st.rtt_us, .little);
                 std.mem.writeInt(u64, b[8..16], st.send_drops, .little);
@@ -254,7 +254,7 @@ pub const Link = struct {
         self.* = .{ .io = io, .gpa = gpa, .ep = undefined, .hub = loopback(hub_port) };
         try self.ep.open(gpa, io);
         errdefer self.ep.close(gpa);
-        const hello = [2]u8{ 'H', @intFromEnum(side) };
+        const hello = [2]u8{ 'H', @backingInt(side) };
         const deadline = nowUs(io) + 10 * simnet.SEC;
         var slot: Inbox.Slot = undefined;
         while (nowUs(io) < deadline) {
@@ -380,7 +380,7 @@ test "two Links exchange datagrams through the hub's simulated path" {
     pa.setPacingRate(10_000_000);
     for (0..20) |i| try pa.send(&[_]u8{ 'a', @intCast(i) });
     try pb.send("from b");
-    try std.testing.expectError(error.TooLarge, pa.send(&([_]u8{0} ** 1201)));
+    try std.testing.expectError(error.TooLarge, pa.send(&(@as([1201]u8, @splat(0)))));
 
     var got_b: usize = 0;
     var got_a = false;

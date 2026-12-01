@@ -109,7 +109,7 @@ const testing = std.testing;
 test "flatten: clear_all covers the layer, puts point at their pixels" {
     var ops: std.ArrayList(TileOp) = .empty;
     defer ops.deinit(testing.allocator);
-    const px = [_]u8{ 1, 2, 3, 255 } ** (2 * 3);
+    const px = std.mem.toBytes(@as([2 * 3][4]u8, @splat(.{ 1, 2, 3, 255 })));
     const in = [_]core.refine.client.Op{
         .clear_all,
         .{ .clear = .{ .x = 64, .y = 0, .w = 64, .h = 64 } },
@@ -202,11 +202,11 @@ test "a host engine's tiles reach the page's ops in RGBA, pixel exact" {
             e.offer(c, px[(r.y * w + r.x) * 4 ..], w * 4);
         }
         var buf: [1200]u8 = undefined;
-        if (e.damageMessage(id, &buf)) |m| l.onRefine(@intFromEnum(core.proto.RefineKind.damage), m);
+        if (e.damageMessage(id, &buf)) |m| l.onRefine(@backingInt(core.proto.RefineKind.damage), m);
         var round: usize = 0;
         while (peer.next(&e, .{ .now = now, .ok = true, .target_bps = 50e6 }, round, &buf)) |b| {
             round += b.len;
-            l.onRefine(@intFromEnum(core.proto.RefineKind.tile_piece), b);
+            l.onRefine(@backingInt(core.proto.RefineKind.tile_piece), b);
         }
         try flatten(gpa, &ops, l.present(id), &out);
         try testing.expectEqual(w, out.width);

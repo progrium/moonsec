@@ -20,7 +20,7 @@ pub const c_files: []const []const u8 = &.{ "enc.c", "enc_sw.c", "enc_vaapi.c", 
 
 /// The encoder module ("host_linux_enc", encoder.zig) with its C files and libraries, and
 /// its own error functions (enc_errors.c).
-pub fn encoderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, platform: *std.Build.Module) *std.Build.Module {
+pub fn encoderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, platform: *std.Build.Module) *std.Build.Module {
     const mod = encoderModuleShared(b, target, optimize, platform);
     mod.addCSourceFiles(.{ .root = b.path("platform/host/linux"), .files = &.{"enc_errors.c"}, .flags = c_flags });
     return mod;
@@ -28,7 +28,7 @@ pub fn encoderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 
 /// The encoder module without the error functions, for linking next to the capture side
 /// (host.zig's mlh_common.c defines them): what the host backend imports.
-pub fn encoderModuleShared(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, platform: *std.Build.Module) *std.Build.Module {
+pub fn encoderModuleShared(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, platform: *std.Build.Module) *std.Build.Module {
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/host/linux/mlh_enc.h"), .target = target, .optimize = optimize });
     const mod = b.createModule(.{
         .root_source_file = b.path("platform/host/linux/encoder.zig"),
@@ -51,7 +51,7 @@ pub fn encoderModuleShared(b: *std.Build, target: std.Build.ResolvedTarget, opti
     return mod;
 }
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) void {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules) void {
     const test_step = b.step("test-linux-enc", "Run the Linux host encoder tests (Linux host; VAAPI tests skip without a GPU)");
     const check_step = b.step("linux-enc-check", "Build and run zig-out/bin/telecons-enc-check, the Linux encoder hardware check (`-- --help`)");
     if (target.result.os.tag != .linux) {
@@ -92,6 +92,6 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     const install = b.addInstallArtifact(exe, .{});
     const run_check = b.addRunArtifact(exe);
     run_check.step.dependOn(&install.step);
-    if (b.args) |args| run_check.addArgs(args);
+    run_check.addPassthruArgs();
     check_step.dependOn(&run_check.step);
 }

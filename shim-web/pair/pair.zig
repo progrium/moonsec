@@ -146,7 +146,7 @@ export fn mp_client_step() i32 {
         },
         .failed => |f| {
             reply_len = if (f.reply) |b| @intCast(out(b)) else 0;
-            reason = @intFromEnum(f.reason);
+            reason = @backingInt(f.reason);
             return 3;
         },
     }
@@ -183,7 +183,7 @@ export fn mp_admit_step() i32 {
     var msg: [ex.max_message]u8 = undefined;
     const m = (framer.next(&msg) catch return -1) orelse return 0;
     if (ex.admitResult(m)) |r| {
-        reason = @intFromEnum(r);
+        reason = @backingInt(r);
         return 2;
     }
     return 1;

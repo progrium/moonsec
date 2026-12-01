@@ -118,7 +118,7 @@ pub const Decoder = struct {
             else => return error.Unsupported,
         };
         if (!d.codecs.has(cfg.codec)) return error.Unsupported;
-        if (!probeFormats(d.codecs, .{}).get(@intFromEnum(cfg.codec)).supports(cfg.format)) return error.Unsupported;
+        if (!probeFormats(d.codecs, .{}).get(@backingInt(cfg.codec)).supports(cfg.format)) return error.Unsupported;
         var h: ?*c.mlc_decoder = null;
         try ok("mlc_decoder_create", c.mlc_decoder_create(codec, @intFromBool(d.hardware), if (d.va_device) |p| p.ptr else null, &h));
         d.dec = h;

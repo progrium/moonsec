@@ -111,13 +111,13 @@ pub const Model = struct {
     pub fn init(self: *Model, cfg: Config, net: *simnet.Net) void {
         self.* = .{ .cfg = cfg, .net = net, .direct_delay = .{ net.links[0].cfg.delay_us, net.links[1].cfg.delay_us } };
         for (&self.ends, 0..) |*e, i| {
-            const side: simnet.Side = @enumFromInt(i);
+            const side: simnet.Side = @fromBackingInt(@intCast(i));
             e.* = .{ .model = self, .side = side, .inner = net.pipeFor(side) };
         }
     }
 
     pub fn pipeFor(self: *Model, side: simnet.Side) pipe.PacketPipe {
-        return .{ .ptr = &self.ends[@intFromEnum(side)], .vtable = &End.vtable };
+        return .{ .ptr = &self.ends[@backingInt(side)], .vtable = &End.vtable };
     }
 
     /// The profile's random loss is on from now (simrun's warm-up).

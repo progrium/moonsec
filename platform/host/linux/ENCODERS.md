@@ -118,8 +118,8 @@ On a Linux machine with an Intel or AMD GPU (`vainfo` lists `VAEntrypointEncSlic
 `EncSliceLP` for H.264), in a checkout of this branch:
 
 ```sh
-zig build linux-enc-check -Doptimize=ReleaseSafe -- --kind vaapi && \
-zig build linux-enc-check -Doptimize=ReleaseSafe -- --kind vaapi --codec hevc --slices 4
+zig build linux-enc-check -Doptimize=safe -- --kind vaapi && \
+zig build linux-enc-check -Doptimize=safe -- --kind vaapi --codec hevc --slices 4
 ```
 
 Both should print `long-term refs: yes`, `IDRs after the first 0`, refreshes well under the

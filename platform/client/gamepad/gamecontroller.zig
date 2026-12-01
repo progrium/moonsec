@@ -73,12 +73,12 @@ pub const Source = struct {
     snap: Snapshotter = .{},
 
     pub fn open(clock: api.Clock) api.Error!Source {
-        if (builtin.os.tag == .macos) c.mgc_init() else return error.Unsupported;
+        if (builtin.target.os.tag == .macos) c.mgc_init() else return error.Unsupported;
         return .{ .clock = clock };
     }
 
     pub fn poll(s: *Source, out: []api.InputEvent) api.Error!usize {
-        if (builtin.os.tag == .macos) {
+        if (builtin.target.os.tag == .macos) {
             var seen: [max_seen]MgcPad = undefined;
             const n = c.mgc_poll(&seen, seen.len);
             s.snap.apply(seen[0..n], s.clock.now());
@@ -139,7 +139,7 @@ test "gamecontroller: snapshots become connects, changes and disconnects" {
 }
 
 test "gamecontroller: source opens and polls (macOS)" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos) return error.SkipZigTest;
     var s = try Source.open(.{ .nowFn = struct {
         fn f(_: ?*anyopaque) api.Micros {
             return 0;

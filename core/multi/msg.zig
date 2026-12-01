@@ -66,7 +66,7 @@ pub fn writeHeader(out: *[header_len]u8, h: Header) void {
     std.mem.writeInt(u32, out[0..4], h.epoch, .little);
     std.mem.writeInt(u16, out[4..6], h.you, .little);
     std.mem.writeInt(u16, out[6..8], h.owner, .little);
-    out[8] = @intFromEnum(h.policy);
+    out[8] = @backingInt(h.policy);
     out[9] = h.count;
     out[10] = 0;
     out[11] = 0;
@@ -109,7 +109,7 @@ pub fn parseRoster(body: []const u8) Error!struct { header: Header, entries: Ros
         .epoch = std.mem.readInt(u32, body[0..4], .little),
         .you = std.mem.readInt(u16, body[4..6], .little),
         .owner = std.mem.readInt(u16, body[6..8], .little),
-        .policy = @enumFromInt(body[8]),
+        .policy = @fromBackingInt(@intCast(body[8])),
         .count = body[9],
     };
     if (h.count > max_members) return error.Malformed;

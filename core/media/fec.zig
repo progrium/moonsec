@@ -294,13 +294,13 @@ const vec_len = std.simd.suggestVectorLength(u8) orelse 16;
 // c·v = lo[c][v & 15] ^ hi[c][v >> 4], two 16-entry lookups per byte.
 
 const builtin = @import("builtin");
-const arch = builtin.cpu.arch;
+const arch = builtin.target.cpu.arch;
 const have_shuffle = switch (arch) {
-    .x86_64 => std.Target.x86.featureSetHas(builtin.cpu.features, .ssse3),
-    .aarch64 => std.Target.aarch64.featureSetHas(builtin.cpu.features, .neon),
+    .x86_64 => std.Target.x86.featureSetHas(builtin.target.cpu.features, .ssse3),
+    .aarch64 => std.Target.aarch64.featureSetHas(builtin.target.cpu.features, .neon),
     else => false,
 };
-const avx2 = arch == .x86_64 and std.Target.x86.featureSetHas(builtin.cpu.features, .avx2);
+const avx2 = arch == .x86_64 and std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx2);
 
 const nibble_tables = blk: {
     @setEvalBranchQuota(100_000);

@@ -114,15 +114,15 @@ pub const Config = struct {
     pub fn encode(c: Config, out: *[len]u8) void {
         @memset(out, 0);
         std.mem.writeInt(u32, out[0..4], c.nonce, .little);
-        out[4] = @intFromEnum(c.codec);
+        out[4] = @backingInt(c.codec);
         out[5] = c.slices;
         std.mem.writeInt(u16, out[6..8], c.fps, .little);
         std.mem.writeInt(u32, out[8..12], c.width, .little);
         std.mem.writeInt(u32, out[12..16], c.height, .little);
         std.mem.writeInt(u64, out[16..24], c.bitrate_bps, .little);
-        out[24] = @intFromEnum(c.format.chroma);
+        out[24] = @backingInt(c.format.chroma);
         out[25] = c.format.bit_depth;
-        out[26] = @intFromEnum(c.format.color);
+        out[26] = @backingInt(c.format.color);
         if (c.format.hdr) |m| {
             out[27] = flag_hdr_metadata;
             m.encode(out[28..][0..api.HdrMetadata.len]);
@@ -140,7 +140,7 @@ pub const Config = struct {
         if (b.len != base_len and b.len != format_len and b.len != len) return null;
         var c: Config = .{
             .nonce = std.mem.readInt(u32, b[0..4], .little),
-            .codec = @enumFromInt(b[4]),
+            .codec = @fromBackingInt(@intCast(b[4])),
             .slices = b[5],
             .fps = std.mem.readInt(u16, b[6..8], .little),
             .width = std.mem.readInt(u32, b[8..12], .little),
@@ -156,7 +156,7 @@ pub const Config = struct {
         }
         if (c.fps == 0 or c.slices == 0 or c.width == 0 or c.height == 0) return null;
         if (b.len >= format_len) {
-            c.format = .{ .chroma = @enumFromInt(b[24]), .bit_depth = b[25], .color = @enumFromInt(b[26]) };
+            c.format = .{ .chroma = @fromBackingInt(@intCast(b[24])), .bit_depth = b[25], .color = @fromBackingInt(@intCast(b[26])) };
             if (b[27] & flag_hdr_metadata != 0) c.format.hdr = api.HdrMetadata.decode(b[28..][0..api.HdrMetadata.len]);
             if (!c.format.valid()) return null;
         }

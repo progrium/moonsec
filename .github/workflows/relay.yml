@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
   CARGO_TERM_COLOR: always
   LAB: /tmp/telecons-relay-lab
   RELAY_URL: https://10.91.3.1:3443
@@ -46,7 +46,7 @@ jobs:
       - name: Build iroh-relay, the shim and the netns tests
         run: |
           command -v iroh-relay || (cd shim && cargo install iroh-relay@1.4.1 --features server --locked)
-          zig build netns-test -Doptimize=ReleaseSafe
+          zig build netns-test -Doptimize=safe
           relay/lab-cert.sh "$LAB"
 
       - name: systemd unit (relay/iroh-relay.service)

@@ -6,11 +6,11 @@ interface (`transport/pipe.zig`) the core uses for iroh. The network model is
 
 ```
 zig build test-sim                         # unit tests (pipe, network model, scenarios)
-zig build sim -Doptimize=ReleaseSafe       # run every scenario, seeds 1..3, print a table
+zig build sim -Doptimize=safe       # run every scenario, seeds 1..3, print a table
 zig build sim -- --list                    # scenario names
 zig build sim -- --scenario loss-5pct --seeds 5
-zig build sim-check -Doptimize=ReleaseSafe # compare digests with sim/golden.txt (CI does this)
-zig build sim -Doptimize=ReleaseSafe -- --update sim/golden.txt   # after an intended model change
+zig build sim-check -Doptimize=safe # compare digests with sim/golden.txt (CI does this)
+zig build sim -Doptimize=safe -- --update sim/golden.txt   # after an intended model change
 ```
 
 ## Model (per direction)

@@ -22,10 +22,10 @@ pub const Seed = struct {
     pub fn int(s: *Seed, v: anytype) void {
         const T = @TypeOf(v);
         const x: u64 = switch (@typeInfo(T)) {
-            .int => |i| @as(std.meta.Int(.unsigned, i.bits), @bitCast(v)),
+            .int => |i| @as(@Int(.unsigned, i.bits), @bitCast(v)),
             .comptime_int => v,
             .bool => @intFromBool(v),
-            .@"enum" => @intFromEnum(v),
+            .@"enum" => @backingInt(v),
             else => @compileError("unsupported seed value " ++ @typeName(T)),
         };
         var b: [8]u8 = undefined;

@@ -254,7 +254,7 @@ fn cleanField(s: []const u8) bool {
 const testing = std.testing;
 
 fn testId(seed: u8) Id {
-    return [_]u8{seed} ** 32;
+    return @as([32]u8, @splat(seed));
 }
 
 test "put, replace, get, remove" {
@@ -289,10 +289,10 @@ test "names are sanitized: control bytes, tabs, newlines, length, bad UTF-8" {
     try testing.expectEqualStrings("a?b?c", sanitizeName("a\tb\nc", &b));
     try testing.expectEqualStrings("caf\xc3\xa9", sanitizeName("caf\xc3\xa9", &b));
     try testing.expectEqualStrings("?x", sanitizeName("\xffx", &b));
-    const long = "0123456789" ** 7;
+    const long = std.mem.asBytes(&@as([7][10]u8, @splat("0123456789".*)));
     try testing.expectEqual(@as(usize, max_name), sanitizeName(long, &b).len);
     // A multi-byte character that would straddle the limit is dropped whole.
-    const edge = "x" ** 63 ++ "\xc3\xa9";
+    const edge = @as([63]u8, @splat('x')) ++ "\xc3\xa9";
     try testing.expectEqual(@as(usize, 63), sanitizeName(edge, &b).len);
 }
 

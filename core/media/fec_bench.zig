@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !void {
     var w = std.Io.File.stdout().writer(io, &buf);
     const out = &w.interface;
 
-    try out.print("fec bench: {d}-byte shards, {s} on {s}\n\n", .{ shard_len, @tagName(@import("builtin").mode), @import("builtin").cpu.model.name });
+    try out.print("fec bench: {d}-byte shards, {s} on {s}\n\n", .{ shard_len, @tagName(@import("builtin").mode), @import("builtin").target.cpu.model.name });
     try out.print("{s:>4} {s:>4}  {s:>11} {s:>10}  {s:>11} {s:>10}  {s}\n", .{ "k", "m", "encode us", "MB/s", "decode us", "MB/s", "" });
 
     var prng = std.Random.DefaultPrng.init(42);

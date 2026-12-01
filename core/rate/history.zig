@@ -26,7 +26,7 @@ pub const SendHistory = struct {
         frame_last: bool = false,
     };
 
-    ring: [N]Entry = [_]Entry{.{}} ** N,
+    ring: [N]Entry = @as([N]Entry, @splat(.{})),
     /// Lowest sequence number not yet reported. Feedback below it is a
     /// duplicate and is skipped.
     next_expected: u64 = 0,

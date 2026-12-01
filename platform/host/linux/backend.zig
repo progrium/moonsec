@@ -188,7 +188,7 @@ pub fn open(gpa: std.mem.Allocator, o: Options) OpenError!*Host {
     }
     errdefer if (encoder_kind != .synthetic) h.enc.deinit();
     if (o.capture == .portal) {
-        if (o.token_path) |t| h.token_path = try gpa.dupeZ(u8, t);
+        if (o.token_path) |t| h.token_path = try gpa.dupeSentinel(u8, t, 0);
         h.portal = host.Capture.init(.{ .token_path = h.token_path, .multiple = o.multiple_displays });
         h.pw_audio = host.AudioSource.init(.{});
         // The app fails to start when its audio source does: check PipeWire now and

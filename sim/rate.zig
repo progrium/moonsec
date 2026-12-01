@@ -531,27 +531,27 @@ pub fn main(init: std.process.Init) !void {
 
 fn ms(arena: std.mem.Allocator, v: f64) []const u8 {
     if (v < 0) return "–";
-    return std.fmt.allocPrint(arena, "{d:.0}", .{v}) catch "?";
+    return arena.print("{d:.0}", .{v}) catch "?";
 }
 
 /// Field-wise median across seeds, as S11's scripts/table.py takes it
 /// (-1 "never" values included as they are).
 pub fn median(runs: []const Summary) Summary {
     var out = Summary{};
-    inline for (std.meta.fields(Summary)) |f| {
+    inline for (@typeInfo(Summary).@"struct".field_names, @typeInfo(Summary).@"struct".field_types) |f_name, f_type| {
         var vals: [64]f64 = undefined;
         const n = @min(runs.len, vals.len);
         for (runs[0..n], 0..) |r, k| {
-            const x: f64 = switch (@typeInfo(f.type)) {
-                .float => @field(r, f.name),
-                .int => @floatFromInt(@field(r, f.name)),
+            const x: f64 = switch (@typeInfo(f_type)) {
+                .float => @field(r, f_name),
+                .int => @floatFromInt(@field(r, f_name)),
                 else => unreachable,
             };
             vals[k] = x;
         }
         std.mem.sort(f64, vals[0..n], {}, std.sort.asc(f64));
         const v = if (n % 2 == 1) vals[n / 2] else (vals[n / 2 - 1] + vals[n / 2]) / 2;
-        @field(out, f.name) = switch (@typeInfo(f.type)) {
+        @field(out, f_name) = switch (@typeInfo(f_type)) {
             .float => v,
             .int => @intFromFloat(v),
             else => unreachable,

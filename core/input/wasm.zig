@@ -96,7 +96,7 @@ export fn telecons_input_next_send(now: f64) f64 {
 /// counter the caller owns) into the out buffer; returns its length.
 export fn telecons_input_build(now: f64, seq: u32) u32 {
     var e = proto.wire.Encoder.init(&out_buf);
-    (proto.Envelope{ .stream = .input, .kind = @intFromEnum(input.Kind.events), .seq = seq }).encode(&e) catch unreachable;
+    (proto.Envelope{ .stream = .input, .kind = @backingInt(input.Kind.events), .seq = seq }).encode(&e) catch unreachable;
     const payload = sender.build(micros(now), out_buf[proto.Envelope.size..]);
     return @intCast(proto.Envelope.size + payload.len);
 }
@@ -119,7 +119,7 @@ export fn telecons_input_on_datagram(len: u32) i32 {
     if (len > in_buf.len) return -1;
     var d = proto.wire.Decoder.init(in_buf[0..len]);
     const env = proto.Envelope.decode(&d) catch return -1;
-    if (env.stream != .input or env.kind != @intFromEnum(input.Kind.ack)) return 0;
+    if (env.stream != .input or env.kind != @backingInt(input.Kind.ack)) return 0;
     const next = input.decodeAck(in_buf[proto.Envelope.size..len]) catch return -1;
     sender.onAck(next);
     return 1;
@@ -171,7 +171,7 @@ test "wasm ABI: events reach a receiver and acks trim the sender" {
 
     // The ack comes back as a datagram.
     var e = proto.wire.Encoder.init(&in_buf);
-    try (proto.Envelope{ .stream = .input, .kind = @intFromEnum(input.Kind.ack), .seq = 1 }).encode(&e);
+    try (proto.Envelope{ .stream = .input, .kind = @backingInt(input.Kind.ack), .seq = 1 }).encode(&e);
     var ack: [input.ack_wire_len]u8 = undefined;
     input.encodeAck(r.nextExpected(), &ack);
     try e.bytes(&ack);
@@ -179,7 +179,7 @@ test "wasm ABI: events reach a receiver and acks trim the sender" {
     try testing.expectEqual(@as(u32, 0), telecons_input_unacked());
 
     // Other streams are ignored; garbage is rejected.
-    in_buf[1] = @intFromEnum(proto.StreamId.video);
+    in_buf[1] = @backingInt(proto.StreamId.video);
     try testing.expectEqual(@as(i32, 0), telecons_input_on_datagram(@intCast(e.written().len)));
     try testing.expectEqual(@as(i32, -1), telecons_input_on_datagram(3));
     telecons_input_reset();

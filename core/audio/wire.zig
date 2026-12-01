@@ -120,7 +120,7 @@ pub const Parity = struct {
 pub fn encodeFrame(buf: []u8, env_seq: u32, h: FrameHeader, packet: []const u8) proto.EncodeError![]u8 {
     if (packet.len == 0 or packet.len > max_packet) return error.InvalidMessage;
     var e = wire.Encoder.init(buf);
-    try (proto.Envelope{ .stream = .audio, .kind = @intFromEnum(Kind.frame), .seq = env_seq }).encode(&e);
+    try (proto.Envelope{ .stream = .audio, .kind = @backingInt(Kind.frame), .seq = env_seq }).encode(&e);
     try h.encode(&e);
     try e.bytes(packet);
     return e.written();
@@ -129,7 +129,7 @@ pub fn encodeFrame(buf: []u8, env_seq: u32, h: FrameHeader, packet: []const u8) 
 /// Writes envelope + parity header + parity shard.
 pub fn encodeParity(buf: []u8, env_seq: u32, h: ParityHeader, shard: []const u8) proto.EncodeError![]u8 {
     var e = wire.Encoder.init(buf);
-    try (proto.Envelope{ .stream = .audio, .kind = @intFromEnum(Kind.parity), .seq = env_seq }).encode(&e);
+    try (proto.Envelope{ .stream = .audio, .kind = @backingInt(Kind.parity), .seq = env_seq }).encode(&e);
     try h.encode(&e);
     try e.bytes(shard);
     return e.written();
@@ -154,8 +154,8 @@ test "frame round trip through proto.decode" {
 test "frame rejects empty and oversized packets" {
     var buf: [2000]u8 = undefined;
     try testing.expectError(error.InvalidMessage, encodeFrame(&buf, 1, .{ .seq = 0, .capture_us = 0, .samples = 480 }, ""));
-    try testing.expectError(error.InvalidMessage, encodeFrame(&buf, 1, .{ .seq = 0, .capture_us = 0, .samples = 480 }, &([_]u8{0} ** (max_packet + 1))));
-    try testing.expectError(error.Truncated, Frame.parse(&([_]u8{0} ** 10)));
+    try testing.expectError(error.InvalidMessage, encodeFrame(&buf, 1, .{ .seq = 0, .capture_us = 0, .samples = 480 }, &(@as([(max_packet + 1)]u8, @splat(0)))));
+    try testing.expectError(error.Truncated, Frame.parse(&(@as([10]u8, @splat(0)))));
 }
 
 test "parity round trip and validation" {
@@ -163,10 +163,10 @@ test "parity round trip and validation" {
     var h: ParityHeader = .{ .first_seq = 10, .k = 2, .m = 1, .index = 0 };
     h.lens[0] = 20;
     h.lens[1] = 30;
-    const shard = [_]u8{0xab} ** 30;
+    const shard = @as([30]u8, @splat(0xab));
     const dg = try encodeParity(&buf, 5, h, &shard);
     const m = try proto.decode(dg);
-    try testing.expectEqual(@as(u8, @intFromEnum(Kind.parity)), m.envelope().kind);
+    try testing.expectEqual(@as(u8, @backingInt(Kind.parity)), m.envelope().kind);
     const p = try Parity.parse(m.other.payload);
     try testing.expectEqual(h, p.header);
     try testing.expectEqual(@as(usize, 30), p.shard.len);

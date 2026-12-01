@@ -56,7 +56,7 @@ pub const Hello = struct {
 
     pub fn encode(h: Hello) [hello_len]u8 {
         var b: [hello_len]u8 = @splat(0);
-        b[0] = @intFromEnum(h.role);
+        b[0] = @backingInt(h.role);
         std.mem.writeInt(u32, b[4..8], h.max_message, .little);
         std.mem.writeInt(u64, b[8..16], h.features, .little);
         return b;
@@ -65,7 +65,7 @@ pub const Hello = struct {
     pub fn parse(body: []const u8) error{Malformed}!Hello {
         if (body.len < hello_len) return error.Malformed;
         return .{
-            .role = @enumFromInt(body[0]),
+            .role = @fromBackingInt(@intCast(body[0])),
             .max_message = std.mem.readInt(u32, body[4..8], .little),
             .features = std.mem.readInt(u64, body[8..16], .little),
         };
@@ -227,7 +227,7 @@ pub const Channel = struct {
 
     fn queueClose(ch: *Channel, reason: CloseReason, text: []const u8) !void {
         var b: [1 + max_close_text]u8 = undefined;
-        b[0] = @intFromEnum(reason);
+        b[0] = @backingInt(reason);
         const t = text[0..@min(text.len, max_close_text)];
         @memcpy(b[1..][0..t.len], t);
         try ch.queue(.{ .type = msg.close, .body = b[0 .. 1 + t.len] });
@@ -318,7 +318,7 @@ pub const Channel = struct {
             msg.hello => return try ch.fail(.protocol, "second hello"),
             msg.close => {
                 ch.state = .closed;
-                const reason: CloseReason = if (f.body.len > 0) @enumFromInt(f.body[0]) else .done;
+                const reason: CloseReason = if (f.body.len > 0) @fromBackingInt(@intCast(f.body[0])) else .done;
                 return .{ .closed = .{ .reason = reason, .by_peer = true } };
             },
             msg.clip_set => {

@@ -23,7 +23,7 @@ export fn telecons_proto_stream(ptr: [*]const u8, len: usize) u8 {
         },
         else => {},
     }
-    return @intFromEnum(m.envelope().stream);
+    return @backingInt(m.envelope().stream);
 }
 
 /// Encodes a frame ack with no entries; returns the length written, or 0 on error.

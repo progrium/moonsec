@@ -56,7 +56,7 @@ pub fn decode(buf: []const u8) DecodeError!Message {
     var d = wire.Decoder.init(buf);
     const env = try Envelope.decode(&d);
     switch (env.stream) {
-        .video => switch (@as(VideoKind, @enumFromInt(env.kind))) {
+        .video => switch (@as(VideoKind, @fromBackingInt(@intCast(env.kind)))) {
             .shard => {
                 const h = try ShardHeader.decode(&d);
                 const payload = d.rest();
@@ -65,7 +65,7 @@ pub fn decode(buf: []const u8) DecodeError!Message {
             },
             _ => {},
         },
-        .control_fast => switch (@as(ControlFastKind, @enumFromInt(env.kind))) {
+        .control_fast => switch (@as(ControlFastKind, @fromBackingInt(@intCast(env.kind)))) {
             .frame_ack => return .{ .frame_ack = .{ .envelope = env, .ack = try FrameAck.decode(&d) } },
             .feedback => return .{ .feedback = .{ .envelope = env, .feedback = try Feedback.decode(&d) } },
             else => {},
@@ -79,7 +79,7 @@ pub fn decode(buf: []const u8) DecodeError!Message {
 pub fn encodeVideoShard(buf: []u8, seq: u32, header: ShardHeader, payload: []const u8) EncodeError![]u8 {
     if (payload.len != header.payloadLen()) return error.InvalidMessage;
     var e = wire.Encoder.init(buf);
-    try (Envelope{ .stream = .video, .kind = @intFromEnum(VideoKind.shard), .seq = seq }).encode(&e);
+    try (Envelope{ .stream = .video, .kind = @backingInt(VideoKind.shard), .seq = seq }).encode(&e);
     try header.encode(&e);
     try e.bytes(payload);
     return e.written();
@@ -87,14 +87,14 @@ pub fn encodeVideoShard(buf: []u8, seq: u32, header: ShardHeader, payload: []con
 
 pub fn encodeFrameAck(buf: []u8, seq: u32, ack: FrameAck) EncodeError![]u8 {
     var e = wire.Encoder.init(buf);
-    try (Envelope{ .stream = .control_fast, .kind = @intFromEnum(ControlFastKind.frame_ack), .seq = seq }).encode(&e);
+    try (Envelope{ .stream = .control_fast, .kind = @backingInt(ControlFastKind.frame_ack), .seq = seq }).encode(&e);
     try ack.encode(&e);
     return e.written();
 }
 
 pub fn encodeFeedback(buf: []u8, seq: u32, fb: Feedback) EncodeError![]u8 {
     var e = wire.Encoder.init(buf);
-    try (Envelope{ .stream = .control_fast, .kind = @intFromEnum(ControlFastKind.feedback), .seq = seq }).encode(&e);
+    try (Envelope{ .stream = .control_fast, .kind = @backingInt(ControlFastKind.feedback), .seq = seq }).encode(&e);
     try fb.encode(&e);
     return e.written();
 }
@@ -154,12 +154,12 @@ test "control-fast datagrams round trip" {
 }
 
 test "unknown kinds and streams pass through as other" {
-    const dg = [_]u8{ 0, @intFromEnum(StreamId.audio), 1, 0, 5, 0, 0, 0, 0xaa, 0xbb };
+    const dg = [_]u8{ 0, @backingInt(StreamId.audio), 1, 0, 5, 0, 0, 0, 0xaa, 0xbb };
     const m = try decode(&dg);
     try testing.expectEqual(StreamId.audio, m.other.envelope.stream);
     try testing.expectEqualSlices(u8, &.{ 0xaa, 0xbb }, m.other.payload);
 
-    const dg2 = [_]u8{ 0, @intFromEnum(StreamId.video), 200, 0, 5, 0, 0, 0 };
+    const dg2 = [_]u8{ 0, @backingInt(StreamId.video), 200, 0, 5, 0, 0, 0 };
     try testing.expectEqual(@as(usize, 0), (try decode(&dg2)).other.payload.len);
 }
 

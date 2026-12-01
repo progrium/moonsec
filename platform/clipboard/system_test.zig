@@ -10,7 +10,7 @@ const gpa = std.testing.allocator;
 extern "kernel32" fn Sleep(ms: u32) callconv(.winapi) void;
 
 fn sleepMs(ms: u64) void {
-    if (@import("builtin").os.tag == .windows) {
+    if (@import("builtin").target.os.tag == .windows) {
         Sleep(@intCast(ms));
     } else {
         var ts: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * 1_000_000) };

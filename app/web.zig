@@ -247,13 +247,13 @@ export fn ms_next_wake(w: *Web, now_us: f64) f64 {
 
 /// 0 connecting, 1 streaming, 2 ended.
 export fn ms_state(w: *Web) u32 {
-    return @intFromEnum(w.s.state);
+    return @backingInt(w.s.state);
 }
 
 /// Why it ended (client_session.End order: none, host_bye, peer_timeout,
 /// connect_timeout, pipe_closed, closed, failed).
 export fn ms_end(w: *Web) u32 {
-    return @intFromEnum(w.s.end);
+    return @backingInt(w.s.end);
 }
 
 /// Leave: sends byes over the next steps, then the state is `ended`.
@@ -262,7 +262,7 @@ export fn ms_close(w: *Web, now_us: f64) void {
 }
 
 export fn ms_config(w: *Web) *const ConfigOut {
-    if (w.s.config) |c| w.config = .{ .codec = @intFromEnum(c.codec), .slices = c.slices, .fps = c.fps, .width = c.width, .height = c.height, .bitrate_bps = f(c.bitrate_bps) };
+    if (w.s.config) |c| w.config = .{ .codec = @backingInt(c.codec), .slices = c.slices, .fps = c.fps, .width = c.width, .height = c.height, .bitrate_bps = f(c.bitrate_bps) };
     return &w.config;
 }
 
@@ -277,7 +277,7 @@ export fn ms_next_frame(w: *Web) ?*const FrameOut {
         .len = @intCast(au.data.len),
         .frame_id = au.frame_id,
         .keyframe = @intFromBool(au.keyframe),
-        .codec = @intFromEnum(au.codec),
+        .codec = @backingInt(au.codec),
         .capture_us = f(au.capture_us),
         .received_us = f(au.received_us),
     };
@@ -355,7 +355,7 @@ export fn ms_overlay(w: *Web, now_us: f64) *const OverlayOut {
         .stages = undefined,
     };
     inline for (0..core.telemetry.Stage.count) |i| {
-        const st: core.telemetry.Stage = @enumFromInt(i);
+        const st: core.telemetry.Stage = @fromBackingInt(@intCast(i));
         const ss = snap.stage(st);
         const last = snap.last.get(st);
         w.overlay.stages[i] = .{
@@ -371,8 +371,8 @@ export fn ms_overlay(w: *Web, now_us: f64) *const OverlayOut {
 export fn ms_stats(w: *Web) *const StatsOut {
     const st = w.s.stats;
     var out: StatsOut = std.mem.zeroes(StatsOut);
-    inline for (@typeInfo(client_session.Stats).@"struct".fields) |fl| {
-        if (@hasField(StatsOut, fl.name)) @field(out, fl.name) = f(@field(st, fl.name));
+    inline for (@typeInfo(client_session.Stats).@"struct".field_names) |fl_name| {
+        if (@hasField(StatsOut, fl_name)) @field(out, fl_name) = f(@field(st, fl_name));
     }
     out.recovery_requests = f(w.s.rec.stats.requests);
     out.freezes = f(w.s.freeze.stats.freezes);

@@ -92,7 +92,7 @@ test "resend, age and rate limits" {
     var h = try History.init(gpa, .{ .capacity = 8, .max_payload = 30, .max_age_us = 1000, .min_interval_us = 100 });
     defer h.deinit(gpa);
     var p: @import("packetizer.zig").Packetizer = .{ .max_payload = 30 };
-    const data = "abcdefghij" ** 15;
+    const data = std.mem.asBytes(&@as([15][10]u8, @splat("abcdefghij".*)));
     var it = try p.slice(.{ .frame_id = 1, .slice = 0, .slice_count = 1 }, data);
     while (it.next()) |s| h.record(s, 0);
     const again = h.resend(1, 10).?;

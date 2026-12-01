@@ -357,7 +357,7 @@ pub const ClientSession = struct {
 
         if (s.byes_left > 0) {
             if (now >= s.next_bye) {
-                s.sendOther(.control_fast, @intFromEnum(wire.Kind.bye), &.{@intFromEnum(wire.ByeReason.done)});
+                s.sendOther(.control_fast, @backingInt(wire.Kind.bye), &.{@backingInt(wire.ByeReason.done)});
                 s.byes_left -= 1;
                 s.next_bye = now + s.cfg.bye_interval_us;
                 if (s.byes_left == 0) return s.finish(.closed, "closed");
@@ -391,7 +391,7 @@ pub const ClientSession = struct {
                 if (s.select) |sel| if (now >= s.next_select) {
                     var b: [display.SelectDisplay.len]u8 = undefined;
                     sel.encode(&b);
-                    s.sendOther(.control_fast, @intFromEnum(wire.Kind.select_display), &b);
+                    s.sendOther(.control_fast, @backingInt(wire.Kind.select_display), &b);
                     s.stats.selects_sent += 1;
                     s.next_select = now + s.cfg.hello_interval_us;
                 };
@@ -403,21 +403,21 @@ pub const ClientSession = struct {
             var b: [clock.Ping.wire_len]u8 = undefined;
             (clock.Ping{ .seq = s.ping_seq, .t1 = now }).encode(&b);
             s.ping_seq +%= 1;
-            s.sendOther(.control_fast, @intFromEnum(clock.Kind.clock_ping), &b);
+            s.sendOther(.control_fast, @backingInt(clock.Kind.clock_ping), &b);
             s.next_ping = now + s.cfg.ping_interval_us;
         }
         if (now >= s.next_report) {
             if (s.est.estimate()) |e| {
                 var b: [wire.ClockReport.len]u8 = undefined;
                 (wire.ClockReport{ .offset_us = e.offsetAt(now), .error_bound_us = e.error_bound }).encode(&b);
-                s.sendOther(.control_fast, @intFromEnum(wire.Kind.clock_report), &b);
+                s.sendOther(.control_fast, @backingInt(wire.Kind.clock_report), &b);
             }
             s.next_report = now + s.cfg.report_interval_us;
         }
         if (s.sender.shouldSend(now)) {
             var ibuf: [core.input.maxPacketLen(32)]u8 = undefined;
             const pkt = s.sender.build(now, &ibuf);
-            s.sendOther(.input, @intFromEnum(core.input.Kind.events), pkt);
+            s.sendOther(.input, @backingInt(core.input.Kind.events), pkt);
             s.stats.input_packets += 1;
         }
         if (now >= s.next_feedback) {
@@ -429,7 +429,7 @@ pub const ClientSession = struct {
             var n: u32 = 0;
             while (n < 4) : (n += 1) {
                 const a = l.takeAck(&b) orelse break;
-                s.sendOther(.control_fast, @intFromEnum(proto.ControlFastKind.tile_ack), a);
+                s.sendOther(.control_fast, @backingInt(proto.ControlFastKind.tile_ack), a);
                 s.stats.tile_acks += 1;
             }
         };
@@ -446,7 +446,7 @@ pub const ClientSession = struct {
     fn sendConfigAck(s: *ClientSession) void {
         var b: [display.ConfigAck.len]u8 = undefined;
         (display.ConfigAck{ .nonce = s.cfg.nonce, .epoch = s.schedule.newestEpoch() orelse 0, .display_gen = s.display_gen orelse 0 }).encode(&b);
-        s.sendOther(.control_fast, @intFromEnum(wire.Kind.config_ack), &b);
+        s.sendOther(.control_fast, @backingInt(wire.Kind.config_ack), &b);
     }
 
     /// The host's displays, as last listed (empty until the host sends a list).
@@ -487,7 +487,7 @@ pub const ClientSession = struct {
     fn sendHello(s: *ClientSession) void {
         var b: [wire.Hello.len]u8 = undefined;
         (wire.Hello{ .nonce = s.cfg.nonce, .codecs = s.cfg.codecs, .max_width = s.cfg.max_width, .max_height = s.cfg.max_height, .formats = s.cfg.formats, .display = s.cfg.display, .tiles = if (s.cfg.tiles) core.refine.wire.caps_qoi else 0 }).encode(&b);
-        s.sendOther(.control_fast, @intFromEnum(wire.Kind.hello), &b);
+        s.sendOther(.control_fast, @backingInt(wire.Kind.hello), &b);
     }
 
     pub fn nextWake(s: *ClientSession, now: Micros) Micros {
@@ -525,7 +525,7 @@ pub const ClientSession = struct {
                 if (r == .rejected or r == .out_of_memory) s.stats.malformed += 1;
             },
             .other => |o| switch (o.envelope.stream) {
-                .control_fast => switch (@as(wire.Kind, @enumFromInt(o.envelope.kind))) {
+                .control_fast => switch (@as(wire.Kind, @fromBackingInt(@intCast(o.envelope.kind)))) {
                     .config => {
                         const c = wire.Config.decode(o.payload) orelse {
                             s.stats.malformed += 1;
@@ -560,7 +560,7 @@ pub const ClientSession = struct {
                         if (s.config != null) s.sendConfigAck();
                     },
                     .bye => if (s.state == .streaming) s.finish(.host_bye, "host left"),
-                    else => if (o.envelope.kind == @intFromEnum(clock.Kind.clock_pong)) {
+                    else => if (o.envelope.kind == @backingInt(clock.Kind.clock_pong)) {
                         const pong = clock.Pong.decode(o.payload) catch {
                             s.stats.malformed += 1;
                             return;
@@ -574,7 +574,7 @@ pub const ClientSession = struct {
                         s.stats.unknown += 1;
                     },
                 },
-                .input => if (o.envelope.kind == @intFromEnum(core.input.Kind.ack)) {
+                .input => if (o.envelope.kind == @backingInt(core.input.Kind.ack)) {
                     const next = core.input.decodeAck(o.payload) catch {
                         s.stats.malformed += 1;
                         return;

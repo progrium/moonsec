@@ -100,7 +100,7 @@ pub const Endpoint = struct {
             .secret_key = if (opts.secret_key) |k| k else null,
             .alpn = opts.alpn.ptr,
             .alpn_len = opts.alpn.len,
-            .relay_mode = @intFromEnum(opts.relay_mode),
+            .relay_mode = @backingInt(opts.relay_mode),
             .relay_urls = opts.relay_urls,
             .bind_addr = opts.bind_addr,
             .datagram_send_buffer = opts.datagram_send_buffer,
@@ -174,7 +174,7 @@ pub const Event = struct {
     raw: c.IrohEvent,
 
     pub fn kind(self: *const Event) EventKind {
-        return @enumFromInt(self.raw.kind);
+        return @fromBackingInt(@intCast(self.raw.kind));
     }
     pub fn pathId(self: *const Event) u32 {
         return self.raw.path_id;

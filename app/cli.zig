@@ -216,15 +216,15 @@ fn apply(o: *Opts, raw_key: []const u8, value: ?[]const u8) !void {
 }
 
 fn setBool(o: *Opts, key: []const u8, v: bool) void {
-    inline for (@typeInfo(Opts).@"struct".fields) |f| {
-        if (f.type != bool) continue;
+    inline for (@typeInfo(Opts).@"struct".field_names, @typeInfo(Opts).@"struct".field_types) |f_name, f_type| {
+        if (f_type != bool) continue;
         const name = comptime blk: {
-            var n: [f.name.len]u8 = undefined;
-            for (f.name, 0..) |ch, i| n[i] = if (ch == '_') '-' else ch;
+            var n: [f_name.len]u8 = undefined;
+            for (f_name, 0..) |ch, i| n[i] = if (ch == '_') '-' else ch;
             const final = n;
             break :blk final;
         };
-        if (eq(u8, key, &name)) @field(o, f.name) = v;
+        if (eq(u8, key, &name)) @field(o, f_name) = v;
     }
 }
 
@@ -345,7 +345,7 @@ const Ctx = struct {
 
     fn z(ctx: *Ctx, s: ?[]const u8) !?[*:0]const u8 {
         const v = s orelse return null;
-        return (try ctx.gpa.dupeZ(u8, v)).ptr;
+        return (try ctx.gpa.dupeSentinel(u8, v, 0)).ptr;
     }
 
     fn relayMode(ctx: *const Ctx) u32 {
@@ -365,7 +365,7 @@ const Ctx = struct {
             std.debug.print("telecons: cannot read --relay-ca {s}: {t}\n", .{ path, e });
             return e;
         };
-        return (try ctx.gpa.dupeZ(u8, text)).ptr;
+        return (try ctx.gpa.dupeSentinel(u8, text, 0)).ptr;
     }
 
     fn backend(ctx: *const Ctx) u32 {
@@ -475,9 +475,9 @@ fn runCommand(ctx: *Ctx, cmd: []const u8) !bool {
     try ctx.config.applySection(&ctx.o, "");
     try ctx.config.applySection(&ctx.o, cmd);
     if (target) |t| if (t.name.len > 0) {
-        const sec = try std.fmt.allocPrint(ctx.gpa, "host.{s}", .{t.name});
+        const sec = try ctx.gpa.print("host.{s}", .{t.name});
         try ctx.config.applySection(&ctx.o, sec);
-        const sec_id = try std.fmt.allocPrint(ctx.gpa, "host.{s}", .{&pair.id.short(&t.id)});
+        const sec_id = try ctx.gpa.print("host.{s}", .{&pair.id.short(&t.id)});
         try ctx.config.applySection(&ctx.o, sec_id);
     };
     if (ctx.env.get("TELECONS_RELAY")) |r| ctx.o.relay = r;
@@ -509,7 +509,7 @@ fn onSignal(_: std.posix.SIG) callconv(.c) void {
 /// The first Ctrl-C asks the loop to stop (so the host says goodbye to its clients); the
 /// second one kills the process as usual.
 fn catchInterrupt() void {
-    if (builtin.os.tag == .windows) return;
+    if (builtin.target.os.tag == .windows) return;
     const act: std.posix.Sigaction = .{ .handler = .{ .handler = onSignal }, .mask = std.posix.sigemptyset(), .flags = std.posix.SA.RESETHAND };
     std.posix.sigaction(std.posix.SIG.INT, &act, null);
     std.posix.sigaction(std.posix.SIG.TERM, &act, null);
@@ -638,7 +638,7 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                         var bits: u32 = 0;
                         if (p.input) bits |= c.TELECONS_PERM_INPUT;
                         if (p.clipboard) bits |= c.TELECONS_PERM_CLIPBOARD;
-                        const pidz = try ctx.gpa.dupeZ(u8, pid);
+                        const pidz = try ctx.gpa.dupeSentinel(u8, pid, 0);
                         const ps = abi.telecons_host_set_permissions(host, pidz.ptr, bits);
                         if (ps != c.TELECONS_OK) libError("cannot set its permissions", ps) else try w.print("  allowed: {f}\n", .{p});
                     }
@@ -681,9 +681,9 @@ const Peer = struct {
 };
 
 fn deviceName(ctx: *Ctx, buf: []u8) []const u8 {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         if (ctx.env.get("COMPUTERNAME")) |n| return n;
-    } else if (builtin.os.tag != .wasi) {
+    } else if (builtin.target.os.tag != .wasi) {
         if (buf.len >= std.posix.HOST_NAME_MAX) {
             if (std.posix.gethostname(buf[0..std.posix.HOST_NAME_MAX])) |n| return n else |_| {}
         }
@@ -729,7 +729,7 @@ fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []cons
     }
     if (o.ticket_file) |path| {
         if (qr.len > 0) try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = qr });
-        const ap = try std.fmt.allocPrint(ctx.gpa, "{s}.addr", .{path});
+        const ap = try ctx.gpa.print("{s}.addr", .{path});
         try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = ap, .data = addr });
     }
 }
@@ -822,7 +822,7 @@ fn pairClient(ctx: *Ctx, ticket_text: []const u8) !bool {
     ctx.o.clipboard = false;
     const client = try newClient(ctx, c.TELECONS_CLIENT_NO_OS_INPUT | c.TELECONS_CLIENT_NO_AUDIO) orelse return false;
     defer abi.telecons_client_destroy(client);
-    const tz = try ctx.gpa.dupeZ(u8, ticket_text);
+    const tz = try ctx.gpa.dupeSentinel(u8, ticket_text, 0);
     const pz = try ctx.z(pin);
     const st = abi.telecons_client_pair(client, tz.ptr, pz);
     if (st != c.TELECONS_OK) {
@@ -941,7 +941,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     try w.print("Connecting to {s}...\n", .{label});
     try w.flush();
     var session: ?*c.telecons_session = null;
-    const tz = try ctx.gpa.dupeZ(u8, t.ticket);
+    const tz = try ctx.gpa.dupeSentinel(u8, t.ticket, 0);
     const st = abi.telecons_client_connect(client, tz.ptr, o.timeout_s * 1000, &session);
     if (st != c.TELECONS_OK) {
         libError("cannot connect", st);

@@ -121,8 +121,8 @@ pub fn effectiveFormats(codecs: CodecSet, formats: FormatCaps) FormatCaps {
     var out: FormatCaps = .{};
     for ([_]Codec{ .h264, .hevc, .av1, .passthrough }) |c| {
         if (!codecs.has(c)) continue;
-        const f = formats.get(@intFromEnum(c));
-        out.set(@intFromEnum(c), if (f.bits() == 0) Formats.baseline else f);
+        const f = formats.get(@backingInt(c));
+        out.set(@backingInt(c), if (f.bits() == 0) Formats.baseline else f);
     }
     return out;
 }
@@ -814,11 +814,11 @@ pub fn bind(comptime Iface: type, comptime T: type, impl: *T) Iface {
     const Gen = struct {
         const vtable: V = blk: {
             var v: V = undefined;
-            for (@typeInfo(V).@"struct".fields) |f| {
+            for (@typeInfo(V).@"struct".field_names, @typeInfo(V).@"struct".field_types) |f_name, f_type| {
                 // Optional methods (`?*const fn`, added after Phase 2): null when T lacks one.
-                if (@typeInfo(f.type) == .optional) {
-                    @field(v, f.name) = if (@hasDecl(T, f.name)) thunk(@typeInfo(f.type).optional.child, f.name) else null;
-                } else @field(v, f.name) = thunk(f.type, f.name);
+                if (@typeInfo(f_type) == .optional) {
+                    @field(v, f_name) = if (@hasDecl(T, f_name)) thunk(@typeInfo(f_type).optional.child, f_name) else null;
+                } else @field(v, f_name) = thunk(f_type, f_name);
             }
             break :blk v;
         };
@@ -826,7 +826,7 @@ pub fn bind(comptime Iface: type, comptime T: type, impl: *T) Iface {
         fn thunk(comptime Fp: type, comptime name: []const u8) Fp {
             const F = @typeInfo(@typeInfo(Fp).pointer.child).@"fn";
             const R = F.return_type.?;
-            const P = F.params;
+            const P = F.param_types;
             if (!@hasDecl(T, name)) @compileError(@typeName(T) ++ " has no method " ++ name ++ " for " ++ @typeName(Iface));
             const m = @field(T, name);
             return switch (P.len) {
@@ -836,17 +836,17 @@ pub fn bind(comptime Iface: type, comptime T: type, impl: *T) Iface {
                     }
                 }.f,
                 2 => &struct {
-                    fn f(p: *anyopaque, a: P[1].type.?) R {
+                    fn f(p: *anyopaque, a: P[1].?) R {
                         return m(cast(p), a);
                     }
                 }.f,
                 3 => &struct {
-                    fn f(p: *anyopaque, a: P[1].type.?, b: P[2].type.?) R {
+                    fn f(p: *anyopaque, a: P[1].?, b: P[2].?) R {
                         return m(cast(p), a, b);
                     }
                 }.f,
                 4 => &struct {
-                    fn f(p: *anyopaque, a: P[1].type.?, b: P[2].type.?, c: P[3].type.?) R {
+                    fn f(p: *anyopaque, a: P[1].?, b: P[2].?, c: P[3].?) R {
                         return m(cast(p), a, b, c);
                     }
                 }.f,
@@ -927,7 +927,7 @@ test "effective formats" {
 test "codec sets" {
     const s: CodecSet = .{ .h264 = true, .passthrough = true };
     try testing.expect(s.has(.h264) and s.has(.passthrough) and !s.has(.hevc));
-    try testing.expect(!s.has(@enumFromInt(99)));
+    try testing.expect(!s.has(@fromBackingInt(@intCast(99))));
 }
 
 test "bind fills optional methods a type has" {
@@ -969,9 +969,9 @@ test "window info strings are cut at a character boundary" {
     try std.testing.expectEqualStrings("Finder", w.app());
     // 62 ASCII bytes then a 3-byte character: 65 bytes do not fit in 63, and the cut
     // must not leave the character's first byte behind.
-    const long = "a" ** 62 ++ "\u{20AC}";
+    const long = @as([62]u8, @splat('a')) ++ "\u{20AC}";
     w.setApp(long);
-    try std.testing.expectEqualStrings("a" ** 62, w.app());
+    try std.testing.expectEqualStrings(&@as([62]u8, @splat('a')), w.app());
     w.setTitle("");
     try std.testing.expectEqualStrings("", w.title());
 }

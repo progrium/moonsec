@@ -229,7 +229,7 @@ const Slot = struct {
 
     fn pipeFor(s: *Slot, side: simnet.Side) pipe_mod.PacketPipe {
         if (!s.spec.relayed) return s.net.pipeFor(side);
-        return s.relay[@intFromEnum(side)].pipe();
+        return s.relay[@backingInt(side)].pipe();
     }
 
     fn done(s: *const Slot) bool {

@@ -50,7 +50,7 @@ fn systemDefault(b: *std.Build, target: std.Build.ResolvedTarget) bool {
 
 /// Adds the OS backends for `target` to the library module `m` as "system_host" and
 /// "system_client" (app/system.zig picks them up).
-pub fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, m: *std.Build.Module) void {
+pub fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, deps: Deps, m: *std.Build.Module) void {
     const core = appModule(deps, "core");
     const platform = appModule(deps, "platform");
     const synthetic = appModule(deps, "synthetic");
@@ -78,8 +78,9 @@ pub fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
 /// translated header and whether the OS backends are in (`-Dabi-system`).
 pub const Out = struct { header: *std.Build.Module, system: bool };
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, test_step: *std.Build.Step) Out {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, deps: Deps, test_step: *std.Build.Step) Out {
     const header = b.addTranslateC(.{ .root_source_file = b.path("include/telecons.h"), .target = target, .optimize = optimize });
+    root.addIosSdkIncludes(b, header, target);
     const header_mod = header.createModule();
 
     const system = b.option(bool, "abi-system", "Put the OS backends (TELECONS_BACKEND_SYSTEM) into libtelecons (default: on for Windows and macOS)") orelse systemDefault(b, target);
@@ -122,7 +123,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     test_step.dependOn(test_abi);
 
     const run_dump = b.addRunArtifact(dump);
-    if (b.args) |a| run_dump.addArgs(a);
+    run_dump.addPassthruArgs();
     b.step("abi-dump", "Print the ABI dump (struct layouts, constants, functions); -- --write FILE to save it").dependOn(&run_dump.step);
 
     // --- over iroh (shim) ---
@@ -160,7 +161,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
         // headless.sh: its Weston does not survive a capture after a finished session.
         const run_sys = b.addRunArtifact(sys_test);
         run_sys.has_side_effects = true;
-        if (b.args) |args| run_sys.addArgs(args);
+        run_sys.addPassthruArgs();
         test_system.dependOn(&run_sys.step);
     } else test_system.dependOn(&b.addFail("test-abi-system needs -Dabi-system=true").step);
 
@@ -176,7 +177,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
 
 const Libs = struct { static: *std.Build.Step.Compile, shared: *std.Build.Step.Compile };
 
-fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, header_mod: *std.Build.Module, with_iroh: bool, system: bool) Libs {
+fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, deps: Deps, header_mod: *std.Build.Module, with_iroh: bool, system: bool) Libs {
     const name = if (with_iroh) "telecons" else "telecons-sim";
     var out: Libs = undefined;
     inline for (.{ .static, .dynamic }) |linkage| {
@@ -250,7 +251,7 @@ fn linkShimInto(exe: *std.Build.Step.Compile, deps: Deps) void {
     while (it.next()) |f| m.linkFramework(f.key_ptr.*, f.value_ptr.*);
 }
 
-fn cProgram(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, name: []const u8, src: []const u8, lib: *std.Build.Step.Compile, cpp: bool) *std.Build.Step.Compile {
+fn cProgram(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, name: []const u8, src: []const u8, lib: *std.Build.Step.Compile, cpp: bool) *std.Build.Step.Compile {
     const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = if (cpp) true else null });
     m.addCSourceFile(.{ .file = b.path(src), .flags = if (cpp) &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter" } });
     m.addIncludePath(b.path("include"));

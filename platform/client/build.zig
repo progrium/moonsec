@@ -17,7 +17,7 @@ pub const Modules = struct {
     win: ?*std.Build.Module = null,
 };
 
-fn overlayModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) *std.Build.Module {
+fn overlayModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("platform/client/common/overlay.zig"),
         .target = target,
@@ -31,7 +31,7 @@ var require_uinput: bool = false;
 
 /// Gamepad capture for every client OS (platform/client/gamepad): XInput,
 /// GameController (gc.m, linked on macOS targets only) and evdev.
-pub fn gamepadModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) *std.Build.Module {
+pub fn gamepadModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules) *std.Build.Module {
     const opts = b.addOptions();
     opts.addOption(bool, "require_uinput", require_uinput);
     const mod = b.createModule(.{
@@ -55,7 +55,7 @@ pub fn gamepadModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
     return mod;
 }
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules, test_step: *std.Build.Step) void {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules, test_step: *std.Build.Step) void {
     require_uinput = b.option(bool, "require-uinput", "Fail, not skip, the gamepad uinput tests when /dev/uinput is unavailable") orelse false;
     const gamepad_tests = b.addRunArtifact(b.addTest(.{ .name = "client-gamepad-test", .root_module = gamepadModule(b, target, optimize, m) }));
     test_step.dependOn(&gamepad_tests.step);
@@ -108,7 +108,7 @@ pub const LinuxModules = struct {
 /// The Linux client backend ("client_linux", platform/client/linux/backend.zig) with its
 /// C files and system libraries. Pass the app's own core/platform/synthetic modules so
 /// the bundle's types are the app's.
-pub fn linuxClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: LinuxModules) *std.Build.Module {
+pub fn linuxClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: LinuxModules) *std.Build.Module {
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/client/linux/mlc.h"), .target = target, .optimize = optimize });
     const mod = b.createModule(.{
         .root_source_file = b.path("platform/client/linux/backend.zig"),
@@ -137,7 +137,7 @@ pub fn linuxClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimi
 
 /// `test-linux`: the Linux client tests (Linux host with the libraries above; see
 /// platform/client/linux/test.zig for what they need at run time).
-pub fn addLinuxTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: LinuxModules) void {
+pub fn addLinuxTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: LinuxModules) void {
     const step = b.step("test-linux", "Run the Linux client backend tests (Linux host; Wayland, PipeWire and uinput tests skip without them)");
     if (target.result.os.tag != .linux) {
         step.dependOn(&b.addFail("test-linux needs a Linux host").step);
@@ -164,7 +164,7 @@ pub fn addLinuxTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 
 /// The Windows client backend ("client_windows", platform/client/windows/backend.zig)
 /// for a Windows target, with its C files linked in.
-pub fn windowsClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+pub fn windowsClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     const core = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = target, .optimize = optimize });
     const platform = b.createModule(.{
         .root_source_file = b.path("platform/api.zig"),
@@ -177,7 +177,7 @@ pub fn windowsClientModule(b: *std.Build, target: std.Build.ResolvedTarget, opti
 
 /// `windowsClientModule` on the caller's core and platform modules (an app's, so the
 /// bundle's types are the app's).
-pub fn windowsClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, mods: Modules) *std.Build.Module {
+pub fn windowsClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, mods: Modules) *std.Build.Module {
     const core = mods.core;
     const platform = mods.platform;
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/client/windows/mswc.h"), .target = target, .optimize = optimize });
@@ -206,7 +206,7 @@ pub fn windowsClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, 
     return m;
 }
 
-fn windowsTestModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+fn windowsTestModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     const client = windowsClientModule(b, target, optimize);
     return b.createModule(.{
         .root_source_file = b.path("platform/client/windows/test.zig"),
@@ -223,7 +223,7 @@ fn windowsTestModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 
 /// Adds the Windows client tests to `check-win` (cross-compile and link for x86_64 and
 /// aarch64 Windows from any host) and `test-win` (run, on a Windows host).
-pub fn addWindowsTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, check_win: *std.Build.Step, test_win: *std.Build.Step) void {
+pub fn addWindowsTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, check_win: *std.Build.Step, test_win: *std.Build.Step) void {
     for ([_]std.Target.Cpu.Arch{ .x86_64, .aarch64 }) |arch| {
         const wt = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows, .abi = .gnu });
         const t = b.addTest(.{ .name = b.fmt("client-win-test-{s}", .{@tagName(arch)}), .root_module = windowsTestModule(b, wt, optimize) });
@@ -244,7 +244,7 @@ pub const macos_objc_flags: []const []const u8 = &.{
 /// macOS target. With `native`, its Objective-C files are compiled and the frameworks
 /// linked, which needs the macOS SDK and so a macOS host; without, the Zig side only
 /// (type-checking from any host).
-pub fn macosClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, native: bool) *std.Build.Module {
+pub fn macosClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, native: bool) *std.Build.Module {
     const core = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = target, .optimize = optimize });
     const platform = b.createModule(.{
         .root_source_file = b.path("platform/api.zig"),
@@ -256,7 +256,7 @@ pub fn macosClientModule(b: *std.Build, target: std.Build.ResolvedTarget, optimi
 }
 
 /// `macosClientModule` on the caller's core and platform modules.
-pub fn macosClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, native: bool, mods: Modules) *std.Build.Module {
+pub fn macosClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, native: bool, mods: Modules) *std.Build.Module {
     const core = mods.core;
     const platform = mods.platform;
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/client/macos/macc.h"), .target = target, .optimize = optimize });
@@ -291,7 +291,7 @@ pub fn macosClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, op
 
 /// The gamepad module's Zig side only (gc.m is not compiled, nothing is linked), for
 /// type-checking the macOS client from hosts without the SDK.
-fn gamepadCheckModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules) *std.Build.Module {
+fn gamepadCheckModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules) *std.Build.Module {
     const opts = b.addOptions();
     opts.addOption(bool, "require_uinput", false);
     return b.createModule(.{
@@ -308,7 +308,7 @@ fn gamepadCheckModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
 
 /// `test-mac-client` runs the macOS client tests (macOS host); they also join `test-mac`.
 /// `check-mac` type-checks them for aarch64 and x86_64 macOS from any host.
-pub fn addMacosTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, test_mac: *std.Build.Step, check_mac: *std.Build.Step) void {
+pub fn addMacosTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, test_mac: *std.Build.Step, check_mac: *std.Build.Step) void {
     for ([_]std.Target.Cpu.Arch{ .aarch64, .x86_64 }) |arch| {
         const mt = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .macos });
         const t = b.addTest(.{ .name = b.fmt("client-mac-check-{s}", .{@tagName(arch)}), .root_module = macosTestModule(b, mt, optimize, false) });
@@ -327,7 +327,7 @@ pub fn addMacosTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
     test_mac.dependOn(&run.step);
 }
 
-fn macosTestModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, native: bool) *std.Build.Module {
+fn macosTestModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, native: bool) *std.Build.Module {
     const client = macosClientModule(b, target, optimize, native);
     return b.createModule(.{
         .root_source_file = b.path("platform/client/macos/test.zig"),

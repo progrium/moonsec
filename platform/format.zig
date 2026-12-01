@@ -133,7 +133,7 @@ pub const VideoFormat = struct {
 
     /// "4:4:4 10-bit HDR10" and so on, for logs and the overlay.
     pub fn name(f: VideoFormat, buf: []u8) []const u8 {
-        return std.fmt.bufPrint(buf, "{s} {d}-bit {s}", .{
+        return std.mem.print(buf, "{s} {d}-bit {s}", .{
             if (f.chroma == .yuv444) "4:4:4" else "4:2:0",
             f.bit_depth,
             if (f.color == .hdr10) "HDR10" else "SDR",

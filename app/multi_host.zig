@@ -309,7 +309,7 @@ pub const MultiHost = struct {
                 m.renegotiate = false;
             }
         };
-        if (choice) |ch| m.setFormat(@enumFromInt(ch.codec), ch.format, now);
+        if (choice) |ch| m.setFormat(@fromBackingInt(@intCast(ch.codec)), ch.format, now);
         for (m.peers.items) |p| if (!p.left) p.s.answerHello(now);
     }
 
@@ -317,7 +317,7 @@ pub const MultiHost = struct {
     /// decodes it (`session.negotiate` null). Null: none.
     fn choose(m: *const MultiHost, members: []const api.format.Member) ?api.format.Choice {
         if (m.cfg.session.negotiate) |ng| return api.format.negotiateCommon(ng.preference, ng.encoder, members);
-        const fixed: api.format.Choice = .{ .codec = @intFromEnum(m.cfg.session.codec), .format = m.cfg.session.format };
+        const fixed: api.format.Choice = .{ .codec = @backingInt(m.cfg.session.codec), .format = m.cfg.session.format };
         for (members) |c| if (!c.dec.get(fixed.codec).supports(fixed.format)) return null;
         return fixed;
     }
@@ -600,7 +600,7 @@ pub const MultiHostApp = struct {
         // As `apps.HostApp`: the host's codec first, then HEVC, H.264, AV1.
         var order: api.format.Order = .{};
         for ([_]api.Codec{ o.codec, .hevc, .h264, .av1, .passthrough }) |c| {
-            if (caps.codecs.has(c)) order.add(@intFromEnum(c));
+            if (caps.codecs.has(c)) order.add(@backingInt(c));
         }
         var m = try MultiHost.init(gpa, .{
             .session = .{

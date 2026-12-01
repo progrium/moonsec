@@ -106,7 +106,7 @@ fn ltrScenario(codec: u32) !void {
 
     var n: u32 = 0;
     while (n < 60) : (n += 1) {
-        var changed = [_]u8{0} ** (bw * bh);
+        var changed = @as([(bw * bh)]u8, @splat(0));
         const force: u32 = if (n == 33) c.MLH_FORCE_LTR_REFRESH else c.MLH_FORCE_NONE;
         if (force == c.MLH_FORCE_LTR_REFRESH) {
             // The refresh predicts from the newest acked picture: the host's picture is
@@ -197,7 +197,7 @@ fn forcedMarkScenario(codec: u32) !void {
     for (0..2) |by| for (0..2) |bx| host.paint(rnd, @intCast(bx), @intCast(by));
     var token: u64 = 0;
     for (0..10) |n| {
-        var changed = [_]u8{0} ** 4;
+        var changed = @as([4]u8, @splat(0));
         if (n > 0 and n != 9) {
             changed[n % 4] = 1;
             host.paint(rnd, @intCast(n % 2), @intCast(n % 4 / 2));
@@ -248,7 +248,7 @@ test "H.264 test encoder without long-term references: a refresh is an IDR" {
     @memset(pic.y, 100);
     @memset(pic.u, 128);
     @memset(pic.v, 128);
-    const changed = [_]u8{0} ** 4;
+    const changed = @as([4]u8, @splat(0));
     var out: c.mlh_enc_output = undefined;
     for (0..4) |n| {
         const p: c.mlh_enc_params = .{ .force = if (n == 2) c.MLH_FORCE_LTR_REFRESH else c.MLH_FORCE_NONE, .bitrate_bps = 0, .acked_ltr_tokens = null, .acked_ltr_count = 0, .qp_map = null, .qp_map_cols = 0, .qp_map_rows = 0, .refine_qp = 0, .force_ltr = 0 };
