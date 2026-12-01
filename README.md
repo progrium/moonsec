@@ -8,6 +8,44 @@ Design and plan: [docs/design.md](docs/design.md). Wire protocol: [spec/wire-v0.
 
 Zig is pinned to **0.16.0** (`build.zig.zon` `minimum_zig_version`).
 
+## Using it
+
+`zig build install-telecons` builds `zig-out/bin/telecons` (it builds the shim with cargo).
+On Windows and macOS it has the OS backends; on Linux add `-Dabi-system=true` (with the
+libraries in platform/client/build.zig and platform/host/linux/build.zig).
+
+```sh
+desktop$ telecons pair                    # once: shows a QR code, a ticket and a PIN for 120 s
+laptop$  telecons pair TELECONS1:...      # asks for the PIN if the ticket has no secret
+desktop$ telecons share                   # until Ctrl-C; --pair to pair while sharing
+laptop$  telecons connect desktop         # by name or ID prefix; no name with one paired host
+telecons devices                          # paired hosts and clients; rm, allow ID view, rename
+telecons displays | windows               # what `share --display N` / `--window ID|pick` takes
+telecons status                           # version, features, state directory, device ID
+telecons help                             # every option
+```
+
+Defaults live in `config.toml` in the state directory (`telecons status` prints both):
+top-level keys, then `[share]`, `[connect]` or `[pair]`, then `[host.NAME]` for `connect`;
+`$TELECONS_RELAY` and the command line win over it. Keys are the long options:
+
+```toml
+relay = "https://relay.example.net"   # default | off | your relay's URL
+name = "desktop"
+[share]
+codec = "hevc"
+max_clients = 2
+[connect]
+fullscreen = true
+[host.desktop]
+max_size = "2560x1440"
+```
+
+The CLI ([app/cli.zig](app/cli.zig)) runs on the C ABI's layer, so it is the same code path
+as apps that embed telecons. The lab tools (sim runs, the soak, the gate peers, the test
+pattern) are `telecons dev ...` (`telecons dev help`; the old spellings still work).
+`zig build test-cli` runs the CLI end to end over iroh on loopback.
+
 ```
 /include       telecons.h, the public C ABI (spec/c-abi-v1.md)
 /abi           the C ABI's tests, ABI dump and build
@@ -41,6 +79,7 @@ zig build gate            # Phase 1 gate over iroh (loopback) and the sim; `-- r
 zig build test-app        # Phase 2 host and client apps over the in-process sim
 zig build soak            # one hour of simulated LAN streaming, fails on any freeze
 zig build telecons -- run all   # host and client processes over iroh and the sim (builds the shim)
+zig build test-cli        # the telecons CLI: share, connect, pair, devices over iroh on loopback
 zig build test-pair       # pairing (QR ticket, PIN) and session admission over iroh (part of test-shim)
 zig build abi             # the C ABI: zig-out/include/telecons.h, zig-out/lib/libtelecons.{a,so}
 zig build test-abi        # C test over the sim, C++ check, ABI dump (part of `zig build test`)

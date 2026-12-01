@@ -50,7 +50,7 @@ fn systemDefault(b: *std.Build, target: std.Build.ResolvedTarget) bool {
 
 /// Adds the OS backends for `target` to the library module `m` as "system_host" and
 /// "system_client" (app/system.zig picks them up).
-fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, m: *std.Build.Module) void {
+pub fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, m: *std.Build.Module) void {
     const core = appModule(deps, "core");
     const platform = appModule(deps, "platform");
     const synthetic = appModule(deps, "synthetic");
@@ -74,7 +74,11 @@ fn addSystem(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
     }
 }
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, test_step: *std.Build.Step) void {
+/// What the `telecons` tool (app/main.zig, app/cli.zig) needs from the ABI's build: the
+/// translated header and whether the OS backends are in (`-Dabi-system`).
+pub const Out = struct { header: *std.Build.Module, system: bool };
+
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Deps, test_step: *std.Build.Step) Out {
     const header = b.addTranslateC(.{ .root_source_file = b.path("include/telecons.h"), .target = target, .optimize = optimize });
     const header_mod = header.createModule();
 
@@ -167,6 +171,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
         examples.dependOn(&b.addInstallArtifact(exe, .{}).step);
     }
     examples.dependOn(&b.addInstallArtifact(full.shared, .{}).step);
+    return .{ .header = header_mod, .system = system };
 }
 
 const Libs = struct { static: *std.Build.Step.Compile, shared: *std.Build.Step.Compile };

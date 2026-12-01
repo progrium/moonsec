@@ -53,6 +53,14 @@ const iroh = if (options.iroh) @import("iroh") else struct {};
 const iroh_pipe = if (options.iroh) @import("iroh_pipe") else struct {};
 const pair_cmd = @import("pair_cmd.zig");
 const clipboard = @import("clipboard");
+/// The everyday CLI (share, connect, pair, devices, ...) on the C ABI's layer, in the
+/// `telecons` build; the lab commands below stay as `telecons dev ...`.
+const cli_enabled = @hasDecl(options, "cli") and options.cli;
+const cli = if (cli_enabled) @import("cli.zig") else struct {};
+
+test {
+    if (cli_enabled) _ = cli;
+}
 /// The Linux client backend (platform/client/linux), in `telecons-linux` builds.
 const client_linux = if (options.linux_client) @import("client_linux") else struct {};
 const UinputDevice = if (options.linux_client) client_linux.uinput.Device else void;
@@ -155,21 +163,21 @@ fn parseOutages(v: []const u8, out: []simrun.pathsim.Outage) !usize {
 
 fn usage() error{Usage} {
     std.debug.print(
-        \\usage: telecons sim [--profile lan|wan|longhaul|clean] [--seconds N] [--seed N] [opts]
-        \\       telecons soak [--seconds 3600] [--profile lan] [--seed N] [opts]
-        \\       telecons run [sim|iroh|all] [--seconds N] [--seed N] [opts]
-        \\       telecons peer sim host|client --hub PORT [--fixture FILE.h264|FILE.h265] [opts]
-        \\       telecons peer iroh host|client --ticket-file PATH [--relay] [opts]
-        \\       telecons pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
-        \\       telecons id [--state-dir D]
-        \\       telecons pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay | --relay-url URL [--relay-ca PEM]]
+        \\usage: telecons dev sim [--profile lan|wan|longhaul|clean] [--seconds N] [--seed N] [opts]
+        \\       telecons dev soak [--seconds 3600] [--profile lan] [--seed N] [opts]
+        \\       telecons dev run [sim|iroh|all] [--seconds N] [--seed N] [opts]
+        \\       telecons dev peer sim host|client --hub PORT [--fixture FILE.h264|FILE.h265] [opts]
+        \\       telecons dev peer iroh host|client --ticket-file PATH [--relay] [opts]
+        \\       telecons dev pattern --out FILE.ppm [--time-us N] [--frame N] [--size WxH]
+        \\       telecons dev id [--state-dir D]
+        \\       telecons dev pair host [--state-dir D] [--name N] [--seconds 120] [--pairings 1] [--relay | --relay-url URL [--relay-ca PEM]]
         \\                         [--pin-only|--qr-only] [--ticket-file F] [--pin-file F] [--qr-svg F]
-        \\       telecons pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
-        \\       telecons paired [--state-dir D]
-        \\       telecons unpair ID-PREFIX [--state-dir D]
-        \\       telecons allow ID-PREFIX view|full|input,clipboard [--state-dir D]   what a paired client may do
+        \\       telecons dev pair client (--ticket T | --ticket-file F) [--pin P] [--state-dir D] [--name N] [--relay]
+        \\       telecons dev paired [--state-dir D]
+        \\       telecons dev unpair ID-PREFIX [--state-dir D]
+        \\       telecons dev allow ID-PREFIX view|full|input,clipboard [--state-dir D]   what a paired client may do
         \\       (pair host --allow PERMS: what devices paired in this window may do; default full)
-        \\       telecons run pair [--seconds N]
+        \\       telecons dev run pair [--seconds N]
         \\       (peer iroh uses the device key in --state-dir or the default state directory: the host
         \\        admits only paired clients, the client connects only to paired hosts, on every
         \\        reconnect too; --insecure-no-pairing turns that off for lab runs)
@@ -315,9 +323,14 @@ pub fn main(init: std.process.Init) !void {
     if (builtin.os.tag == .windows) _ = winmm.timeBeginPeriod(1);
     const gpa = init.gpa;
     const io = init.io;
-    const argv = try init.minimal.args.toSlice(init.arena.allocator());
-    const a = try parseArgs(argv);
+    const all_argv = try init.minimal.args.toSlice(init.arena.allocator());
     environ = init.environ_map;
+    if (comptime cli_enabled) {
+        if (try cli.run(gpa, io, init.environ_map, all_argv)) |code| std.process.exit(code);
+    }
+    // `telecons dev CMD ...` is `telecons CMD ...`: the lab commands below.
+    const argv = if (all_argv.len >= 2 and std.mem.eql(u8, all_argv[1], "dev")) all_argv[1..] else all_argv;
+    const a = try parseArgs(argv);
     var out_buf: [4096]u8 = undefined;
     var stdout = Io.File.stdout().writerStreaming(io, &out_buf);
     const w = &stdout.interface;

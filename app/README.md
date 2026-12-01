@@ -12,7 +12,8 @@ a session, and a `PacketPipe`, wired into the pipeline.
 | [simrun.zig](simrun.zig) | Both apps with the synthetic backend over the in-process sim, in virtual time. |
 | [pathsim.zig](pathsim.zig) | Scripted path flaps (direct <-> relay) and connection drops over the sim, for the session tests. |
 | [pathlog.zig](pathlog.zig) | The sessions' path log. |
-| [main.zig](main.zig) | The `telecons` tool. |
+| [main.zig](main.zig) | The `telecons` tool: the lab commands (`telecons dev ...`), and the entry to cli.zig. |
+| [cli.zig](cli.zig) | The everyday CLI on the C ABI's layer: `share`, `connect`, `pair`, `devices`, `displays`, `windows`, `status`, and `config.toml` (README.md, "Using it"). |
 | [abi.zig](abi.zig) | The public C ABI ([include/telecons.h](../include/telecons.h), [spec/c-abi-v1.md](../spec/c-abi-v1.md)) over `HostApp`/`ClientApp`: loopback sessions in virtual time, iroh sessions on `runThreadedWith`. |
 | [pairing.zig](pairing.zig) | Pairing on a device: the state directory, and the pairing exchange and session admission over any reliable stream ([spec/pairing-v0.md](../spec/pairing-v0.md)). |
 | [keystore.zig](keystore.zig) | `KeyStore` interface for the device key; file-backed store (0600) and an in-memory one. |
@@ -45,22 +46,26 @@ zig build telecons -- run all             # ...and over iroh on loopback (builds
 zig build telecons-linux                  # with the Linux client backend (platform/client/linux):
 zig-out/bin/telecons-linux run sim --client linux --uinput-script
 zig build install-telecons                # then, on two machines, pair once (below) and:
-zig-out/bin/telecons peer iroh host --ticket-file t --relay --seconds 60
-zig-out/bin/telecons peer iroh client --ticket-file t --relay --seconds 60   # copy t over first
+zig-out/bin/telecons dev peer iroh host --ticket-file t --relay --seconds 60
+zig-out/bin/telecons dev peer iroh client --ticket-file t --relay --seconds 60   # copy t over first
 ```
 
 ## Pairing
 
 ```sh
 zig build test-pair                      # pair by QR ticket and by PIN, then admission, over iroh
-telecons pair host --relay                # shows a QR code, the ticket text and a PIN for 120 s
-telecons pair client --ticket TELECONS1:...          # QR ticket: pairs with no PIN
-telecons pair client --ticket TELECONS1:... --pin 123456   # address ticket plus the PIN
-telecons paired                           # this device's ID and both paired-device lists
-telecons unpair a1b2c3d4                  # remove a device by ID prefix
-telecons allow a1b2c3d4 view               # watch only: no input, no clipboard (or input / clipboard / full)
-telecons peer iroh host ...              # device key; admits only paired clients
+telecons pair                             # shows a QR code, the ticket text and a PIN for 120 s
+telecons pair TELECONS1:...               # QR ticket: pairs with no PIN; address ticket: asks for it
+telecons pair TELECONS1:... --pin 123456  # address ticket plus the PIN
+telecons devices                          # this device's ID and both paired-device lists
+telecons devices rm a1b2c3d4              # remove a device by ID prefix or name
+telecons devices allow laptop view        # watch only: no input, no clipboard (or input / clipboard / full)
+telecons dev peer iroh host ...           # device key; admits only paired clients
 ```
+
+The lab forms are still there: `telecons dev pair host|client`, `dev paired`, `dev unpair`,
+`dev allow` (also without `dev`). `telecons pair` and `telecons share --pair` open the window
+through the C ABI (`telecons_host_pair_begin`), so the same pairing code serves both.
 
 Each device keeps its key and lists in a state directory (`--state-dir`, else
 `$TELECONS_STATE_DIR`, else the per-user config directory). `peer iroh` always enforces
