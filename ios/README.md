@@ -90,7 +90,7 @@ custom renderer). An iOS system backend can still come later for lower present l
 - **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
   `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
-  stick moves the pointer (left trigger slows it), right stick scrolls, A / B / X click
+  stick moves the pointer, right stick scrolls (left trigger slows both), A / B / X click
   left / right / middle, LB / RB are back / forward. The connect screen's "Gamepad
   controls mouse" switch sets it for the next session. During a session, holding Start
   (Menu) + Back (Options) for half a second switches modes, and so does Cmd-G; a badge at

@@ -441,7 +441,7 @@ TELECONS_API telecons_status telecons_session_request_input(telecons_session *se
 /* Client: what the session does with gamepads (its own and telecons_session_send_input's).
  * PASSTHROUGH (the default): the host gets a gamepad, for games and apps that read one.
  * MOUSE: the host's pad stays connected but idle, and the pad drives the mouse instead:
- * left stick moves the pointer (left trigger: slower), right stick scrolls, A / B / X
+ * left stick moves the pointer, right stick scrolls (left trigger: both slower), A / B / X
  * click left / right / middle, LB / RB are back / forward, the d-pad sends arrow keys.
  * Hosts need nothing new. Holding Start + Back for half a second also switches it
  * (unless TELECONS_CLIENT_NO_GAMEPAD_CHORD); every change, by either, is a
