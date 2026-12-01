@@ -130,15 +130,15 @@ fn fixedStr(dst: []u8, s: []const u8) void {
 // ---------------------------------------------------------------------------
 // Version, features, errors
 
-export fn telecons_version() u32 {
+pub export fn telecons_version() u32 {
     return c.TELECONS_ABI_VERSION;
 }
 
-export fn telecons_version_string() [*:0]const u8 {
+pub export fn telecons_version_string() [*:0]const u8 {
     return version_string ++ (if (options.iroh) " (iroh)" else " (no iroh)");
 }
 
-export fn telecons_features() u32 {
+pub export fn telecons_features() u32 {
     var f: u32 = c.TELECONS_FEATURE_LOOPBACK;
     if (options.iroh) f |= c.TELECONS_FEATURE_IROH | c.TELECONS_FEATURE_MULTI_USER;
     f |= c.TELECONS_FEATURE_DISPLAYS;
@@ -147,7 +147,7 @@ export fn telecons_features() u32 {
     return f;
 }
 
-export fn telecons_status_string(s: Status) [*:0]const u8 {
+pub export fn telecons_status_string(s: Status) [*:0]const u8 {
     return switch (s) {
         c.TELECONS_OK => "TELECONS_OK",
         c.TELECONS_ERR_INVALID => "TELECONS_ERR_INVALID",
@@ -165,7 +165,7 @@ export fn telecons_status_string(s: Status) [*:0]const u8 {
     };
 }
 
-export fn telecons_last_error(buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+pub export fn telecons_last_error(buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     // As outStr, but without replacing the error it reports.
     const s = err_buf[0..err_len];
     if (len) |l| l.* = s.len;
@@ -370,7 +370,7 @@ fn checkCommon(backend: u32, clip: u32, relay: u32, relay_url: [*c]const u8) Sta
     return ok;
 }
 
-export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*c.telecons_host) Status {
+pub export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*c.telecons_host) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
     // 1.0's layout ends at notify_ctx; `window` came after.
@@ -402,7 +402,7 @@ export fn telecons_host_create(config: ?*const c.telecons_host_config, out: ?*?*
     return ok;
 }
 
-export fn telecons_client_create(config: ?*const c.telecons_client_config, out: ?*?*c.telecons_client) Status {
+pub export fn telecons_client_create(config: ?*const c.telecons_client_config, out: ?*?*c.telecons_client) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
     const cfg = readIn(c.telecons_client_config, config) orelse return invalid("config is NULL or struct_size is too small");
@@ -455,11 +455,11 @@ fn destroyEndpoint(e: *Endpoint) void {
     gpa.destroy(e);
 }
 
-export fn telecons_host_destroy(h: ?*c.telecons_host) void {
+pub export fn telecons_host_destroy(h: ?*c.telecons_host) void {
     if (hostOf(h)) |e| destroyEndpoint(e);
 }
 
-export fn telecons_client_destroy(h: ?*c.telecons_client) void {
+pub export fn telecons_client_destroy(h: ?*c.telecons_client) void {
     if (clientOf(h)) |e| destroyEndpoint(e);
 }
 
@@ -468,11 +468,11 @@ fn idOut(e: *Endpoint, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return outStr(&hex, buf, cap, len);
 }
 
-export fn telecons_host_id(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+pub export fn telecons_host_id(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return idOut(hostOf(h) orelse return invalid("not a host"), buf, cap, len);
 }
 
-export fn telecons_client_id(h: ?*c.telecons_client, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+pub export fn telecons_client_id(h: ?*c.telecons_client, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     return idOut(clientOf(h) orelse return invalid("not a client"), buf, cap, len);
 }
 
@@ -496,15 +496,15 @@ fn pollEvent(e: *Endpoint, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     }
 }
 
-export fn telecons_host_poll_event(h: ?*c.telecons_host, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
+pub export fn telecons_host_poll_event(h: ?*c.telecons_host, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     return pollEvent(hostOf(h) orelse return invalid("not a host"), ev, timeout_ms);
 }
 
-export fn telecons_client_poll_event(h: ?*c.telecons_client, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
+pub export fn telecons_client_poll_event(h: ?*c.telecons_client, ev: ?*c.telecons_event, timeout_ms: u32) i32 {
     return pollEvent(clientOf(h) orelse return invalid("not a client"), ev, timeout_ms);
 }
 
-export fn telecons_host_give_input(h: ?*c.telecons_host, p: ?*c.telecons_session) Status {
+pub export fn telecons_host_give_input(h: ?*c.telecons_host, p: ?*c.telecons_session) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return fail(c.TELECONS_ERR_UNSUPPORTED, "multi-user sessions need iroh (TELECONS_FEATURE_MULTI_USER)", .{});
     e.lock();
@@ -523,7 +523,7 @@ export fn telecons_host_give_input(h: ?*c.telecons_host, p: ?*c.telecons_session
     };
 }
 
-export fn telecons_host_displays(h: ?*c.telecons_host, out: ?[*]c.telecons_display_info, cap: usize, count: ?*usize) Status {
+pub export fn telecons_host_displays(h: ?*c.telecons_host, out: ?[*]c.telecons_display_info, cap: usize, count: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (count) |n| n.* = 0;
     if (cap > 0 and out == null) return invalid("out is NULL");
@@ -547,7 +547,7 @@ export fn telecons_host_displays(h: ?*c.telecons_host, out: ?[*]c.telecons_displ
     return ok;
 }
 
-export fn telecons_host_windows(h: ?*c.telecons_host, out: ?[*]c.telecons_window_info, cap: usize, count: ?*usize) Status {
+pub export fn telecons_host_windows(h: ?*c.telecons_host, out: ?[*]c.telecons_window_info, cap: usize, count: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (count) |n| n.* = 0;
     if (cap > 0 and out == null) return invalid("out is NULL");
@@ -1300,7 +1300,7 @@ fn removeEventAt(q: *std.Deque(c.telecons_event), idx: usize) void {
 
 /// Not part of the ABI (not in telecons.h): tests drop a session's iroh connection as a
 /// network failure would, to exercise reconnecting.
-export fn telecons__test_drop_connection(p: ?*c.telecons_session) Status {
+pub export fn telecons__test_drop_connection(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     if (!options.iroh) return noIroh();
     s.ep.lock();
@@ -1312,14 +1312,14 @@ export fn telecons__test_drop_connection(p: ?*c.telecons_session) Status {
     return ok;
 }
 
-export fn telecons_session_state(p: ?*c.telecons_session) i32 {
+pub export fn telecons_session_state(p: ?*c.telecons_session) i32 {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
     return s.state();
 }
 
-export fn telecons_session_close(p: ?*c.telecons_session) Status {
+pub export fn telecons_session_close(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
@@ -1327,11 +1327,11 @@ export fn telecons_session_close(p: ?*c.telecons_session) Status {
     return ok;
 }
 
-export fn telecons_session_release(p: ?*c.telecons_session) void {
+pub export fn telecons_session_release(p: ?*c.telecons_session) void {
     if (sessionOf(p)) |s| if (s.run != null) releaseMember(s) else releaseSession(s);
 }
 
-export fn telecons_session_send_input(p: ?*c.telecons_session, in: ?*const c.telecons_input) Status {
+pub export fn telecons_session_send_input(p: ?*c.telecons_session, in: ?*const c.telecons_input) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     const i = in orelse return invalid("input is NULL");
     s.ep.lock();
@@ -1366,7 +1366,7 @@ export fn telecons_session_send_input(p: ?*c.telecons_session, in: ?*const c.tel
     return ok;
 }
 
-export fn telecons_session_request_input(p: ?*c.telecons_session) Status {
+pub export fn telecons_session_request_input(p: ?*c.telecons_session) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
@@ -1380,7 +1380,7 @@ export fn telecons_session_request_input(p: ?*c.telecons_session) Status {
     return ok;
 }
 
-export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]const u8, len: usize) Status {
+pub export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]const u8, len: usize) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     if (text == null and len > 0) return invalid("text is NULL");
     s.ep.lock();
@@ -1393,7 +1393,7 @@ export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]cons
     return ok;
 }
 
-export fn telecons_session_clipboard_get(p: ?*c.telecons_session, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+pub export fn telecons_session_clipboard_get(p: ?*c.telecons_session, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
@@ -1401,7 +1401,7 @@ export fn telecons_session_clipboard_get(p: ?*c.telecons_session, buf: ?[*]u8, c
     return outStr(s.clip.get() orelse "", buf, cap, len);
 }
 
-export fn telecons_session_format(p: ?*c.telecons_session, f: ?*c.telecons_video_format, w: ?*u32, h: ?*u32) Status {
+pub export fn telecons_session_format(p: ?*c.telecons_session, f: ?*c.telecons_video_format, w: ?*u32, h: ?*u32) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     s.ep.lock();
     defer s.ep.unlock();
@@ -1417,7 +1417,7 @@ fn stageOut(st: core.telemetry.StageStats) c.telecons_stage_stats {
     return .{ .count = st.count, .reserved = 0, .min_us = st.min, .mean_us = st.mean, .p50_us = st.p50, .p95_us = st.p95, .p99_us = st.p99, .max_us = st.max };
 }
 
-export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telecons_telemetry) Status {
+pub export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telecons_telemetry) Status {
     const s = sessionOf(p) orelse return invalid("not a session");
     const o = out orelse return invalid("out is NULL");
     var t = std.mem.zeroes(c.telecons_telemetry);
@@ -1498,7 +1498,7 @@ fn loopbackOf(p: ?*c.telecons_loopback) ?*Loopback {
     return if (l.magic == magic) l else null;
 }
 
-export fn telecons_loopback_create(config: ?*const c.telecons_loopback_config, out: ?*?*c.telecons_loopback) Status {
+pub export fn telecons_loopback_create(config: ?*const c.telecons_loopback_config, out: ?*?*c.telecons_loopback) Status {
     const o = out orelse return invalid("out is NULL");
     o.* = null;
     const cfg = readIn(c.telecons_loopback_config, config) orelse return invalid("config is NULL or struct_size is too small");
@@ -1523,7 +1523,7 @@ export fn telecons_loopback_create(config: ?*const c.telecons_loopback_config, o
     return ok;
 }
 
-export fn telecons_loopback_destroy(p: ?*c.telecons_loopback) void {
+pub export fn telecons_loopback_destroy(p: ?*c.telecons_loopback) void {
     const l = loopbackOf(p) orelse return;
     // Sessions still on it are the caller's bug; free them with their endpoints' locks.
     if (l.host) |s| releaseSession(s);
@@ -1534,7 +1534,7 @@ export fn telecons_loopback_destroy(p: ?*c.telecons_loopback) void {
     gpa.destroy(l);
 }
 
-export fn telecons_loopback_now(p: ?*c.telecons_loopback) i64 {
+pub export fn telecons_loopback_now(p: ?*c.telecons_loopback) i64 {
     const l = loopbackOf(p) orelse return invalid("not a loopback");
     l.lock();
     defer l.unlock();
@@ -1543,7 +1543,7 @@ export fn telecons_loopback_now(p: ?*c.telecons_loopback) i64 {
 
 const loop_step_us: Micros = 250;
 
-export fn telecons_loopback_advance(p: ?*c.telecons_loopback, us: i64) Status {
+pub export fn telecons_loopback_advance(p: ?*c.telecons_loopback, us: i64) Status {
     const l = loopbackOf(p) orelse return invalid("not a loopback");
     if (us < 0) return invalid("us is negative");
     l.lock();
@@ -1564,7 +1564,7 @@ export fn telecons_loopback_advance(p: ?*c.telecons_loopback, us: i64) Status {
     return ok;
 }
 
-export fn telecons_host_listen_loopback(h: ?*c.telecons_host, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
+pub export fn telecons_host_listen_loopback(h: ?*c.telecons_host, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     const l = loopbackOf(lp) orelse return invalid("not a loopback");
     if (out) |o| o.* = null;
@@ -1585,7 +1585,7 @@ export fn telecons_host_listen_loopback(h: ?*c.telecons_host, lp: ?*c.telecons_l
     return ok;
 }
 
-export fn telecons_client_connect_loopback(h: ?*c.telecons_client, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
+pub export fn telecons_client_connect_loopback(h: ?*c.telecons_client, lp: ?*c.telecons_loopback, out: ?*?*c.telecons_session) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     const l = loopbackOf(lp) orelse return invalid("not a loopback");
     if (out) |o| o.* = null;
@@ -1641,7 +1641,7 @@ fn bindIroh(e: *Endpoint) Status {
     return ok;
 }
 
-export fn telecons_host_listen(h: ?*c.telecons_host) Status {
+pub export fn telecons_host_listen(h: ?*c.telecons_host) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
@@ -1659,7 +1659,7 @@ fn addrTicket(e: *Endpoint, buf: []u8) ![]u8 {
     return (pair.Ticket{ .host_id = e.identity.id, .addr = addr }).encode(buf);
 }
 
-export fn telecons_host_ticket(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
+pub export fn telecons_host_ticket(h: ?*c.telecons_host, buf: ?[*]u8, cap: usize, len: ?*usize) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
@@ -2048,7 +2048,7 @@ fn releaseMember(s: *Session) void {
     r.deinit();
 }
 
-export fn telecons_host_pair_begin(h: ?*c.telecons_host, config: ?*const c.telecons_pair_config, info: ?*c.telecons_pair_info) Status {
+pub export fn telecons_host_pair_begin(h: ?*c.telecons_host, config: ?*const c.telecons_pair_config, info: ?*c.telecons_pair_info) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     const cfg = readIn(c.telecons_pair_config, config) orelse return invalid("config is NULL or struct_size is too small");
@@ -2093,7 +2093,7 @@ export fn telecons_host_pair_begin(h: ?*c.telecons_host, config: ?*const c.telec
     return ok;
 }
 
-export fn telecons_host_set_permissions(h: ?*c.telecons_host, peer_id: ?[*:0]const u8, perms: u32) Status {
+pub export fn telecons_host_set_permissions(h: ?*c.telecons_host, peer_id: ?[*:0]const u8, perms: u32) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     const text = peer_id orelse return invalid("peer_id is NULL");
     const id = pair.id.parseHex(std.mem.span(text)) orelse return invalid("peer_id is not a 64 hex digit endpoint ID");
@@ -2122,7 +2122,7 @@ export fn telecons_host_set_permissions(h: ?*c.telecons_host, peer_id: ?[*:0]con
     return fail(c.TELECONS_ERR_REFUSED, "{s} is not paired with this host", .{&pair.id.short(&id)});
 }
 
-export fn telecons_host_pair_end(h: ?*c.telecons_host) Status {
+pub export fn telecons_host_pair_end(h: ?*c.telecons_host) Status {
     const e = hostOf(h) orelse return invalid("not a host");
     if (!options.iroh) return noIroh();
     e.lock();
@@ -2151,7 +2151,7 @@ fn decodeTicket(text: []const u8) !Target {
     return .{ .host_id = null, .addr = try gpa.dupeZ(u8, t), .secret = null, .expired = false };
 }
 
-export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]const u8, timeout_ms: u32, out: ?*?*c.telecons_session) Status {
+pub export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]const u8, timeout_ms: u32, out: ?*?*c.telecons_session) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     if (out) |o| o.* = null;
     const text = span(ticket) orelse return invalid("ticket is NULL");
@@ -2211,7 +2211,7 @@ export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]const u8
     return ok;
 }
 
-export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u8, pin_text: ?[*:0]const u8) Status {
+pub export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u8, pin_text: ?[*:0]const u8) Status {
     const e = clientOf(h) orelse return invalid("not a client");
     const text = span(ticket) orelse return invalid("ticket is NULL");
     if (!options.iroh) return noIroh();

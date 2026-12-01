@@ -339,16 +339,34 @@ pub fn build(b: *std.Build) void {
     const test_app = b.step("test-app", "Host and client apps end to end over the in-process sim");
     test_app.dependOn(&b.addRunArtifact(app_tests).step);
     test_step.dependOn(test_app);
+    // The public C ABI (include/telecons.h, app/abi.zig, abi/build.zig).
+    const abi_deps: @import("abi/build.zig").Deps = .{
+        .app_imports = &app_imports,
+        .iroh = iroh_mod,
+        .iroh_pipe = iroh_pipe_mod,
+        .linux_uinput = linux_uinput_mod,
+        .shim_archive = if (shim_link == .static and !(target.result.os.tag == .windows and target.result.abi == .msvc)) shim.lib_dir.path(b, "libiroh_shim.a") else null,
+    };
+    const abi_out = @import("abi/build.zig").add(b, target, optimize, abi_deps, test_step);
+
+    // `telecons` (with iroh) is the everyday CLI (app/cli.zig: share, connect, pair, devices)
+    // on the C ABI's layer, with the OS backends when the ABI has them (-Dabi-system), and
+    // the lab commands under `telecons dev`; `telecons-sim` has the lab commands only.
     for ([_]bool{ false, true }) |with_iroh| {
         const opts = b.addOptions();
         opts.addOption(bool, "iroh", with_iroh);
         opts.addOption(bool, "linux_client", false);
         opts.addOption(bool, "linux_host", false);
+        opts.addOption(bool, "cli", with_iroh);
+        opts.addOption(bool, "system_backend", with_iroh and abi_out.system);
         const m = b.createModule(.{ .root_source_file = b.path("app/main.zig"), .target = target, .optimize = optimize, .imports = &app_imports });
         m.addOptions("app_options", opts);
         if (with_iroh) {
             m.addImport("iroh", iroh_mod);
             m.addImport("iroh_pipe", iroh_pipe_mod);
+            m.addImport("telecons_h", abi_out.header);
+            m.link_libc = true;
+            if (abi_out.system) @import("abi/build.zig").addSystem(b, target, optimize, abi_deps, m);
         }
         if (target.result.os.tag == .windows) m.linkSystemLibrary("winmm", .{});
         const exe = b.addExecutable(.{ .name = if (with_iroh) "telecons" else "telecons-sim", .root_module = m });
@@ -370,6 +388,19 @@ pub fn build(b: *std.Build) void {
             const run_pair_only = b.addRunArtifact(exe);
             run_pair_only.addArgs(&.{ "run", "pair", "--seconds", "3" });
             b.step("test-pair", "Pairing and admission end to end over iroh on loopback (builds the shim)").dependOn(&run_pair_only.step);
+            // The everyday CLI: its unit tests, and (POSIX shells) tools/cli/e2e.sh over iroh
+            // on loopback with the test pattern backend.
+            const test_cli = b.step("test-cli", "The telecons CLI: unit tests and share/connect/pair/devices end to end over iroh on loopback (builds the shim)");
+            test_cli.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "telecons-cli-test", .root_module = m })).step);
+            if (target.result.os.tag != .windows and b.graph.host.result.os.tag == target.result.os.tag and b.graph.host.result.cpu.arch == target.result.cpu.arch) {
+                const e2e = b.addSystemCommand(&.{ "bash", "tools/cli/e2e.sh" });
+                e2e.addArtifactArg(exe);
+                _ = e2e.addOutputDirectoryArg("cli-e2e");
+                e2e.has_side_effects = true;
+                e2e.step.dependOn(&run_pair.step); // one loopback run at a time
+                test_cli.dependOn(&e2e.step);
+            }
+            b.top_level_steps.get("test-shim").?.step.dependOn(test_cli);
         } else {
             if (b.args == null) run.addArgs(&.{ "sim", "--seconds", "10" });
             b.step("telecons-sim", "Run the telecons tool without the shim (sim, soak, run sim, pattern)").dependOn(&run.step);
@@ -380,15 +411,6 @@ pub fn build(b: *std.Build) void {
             b.step("soak", "One hour of streaming over the simulated LAN in virtual time (args override)").dependOn(&soak.step);
         }
     }
-
-    // The public C ABI (include/telecons.h, app/abi.zig, abi/build.zig).
-    @import("abi/build.zig").add(b, target, optimize, .{
-        .app_imports = &app_imports,
-        .iroh = iroh_mod,
-        .iroh_pipe = iroh_pipe_mod,
-        .linux_uinput = linux_uinput_mod,
-        .shim_archive = if (shim_link == .static and !(target.result.os.tag == .windows and target.result.abi == .msvc)) shim.lib_dir.path(b, "libiroh_shim.a") else null,
-    }, test_step);
 
     // Web client media pipeline (web/README.md): the client session and the Opus stage for
     // the browser (app/web.zig on wasm32-wasi), installed by `web-wasm` as
