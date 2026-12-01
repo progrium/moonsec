@@ -423,5 +423,14 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
 - `on_frame` still runs after each shown frame, with no pixels or GPU image. The
   telemetry's decode stage covers the callback, and `presented_us` is when it returned.
 - The library reads no OS input (send it with `telecons_session_send_input`) and plays no
-  audio: it does not ask the host for audio. Hosts refuse the backend (`INVALID`).
+  audio itself. Hosts refuse the backend (`INVALID`).
+- Audio (`TELECONS_FEATURE_APP_AUDIO`): with `TELECONS_CLIENT_APP_AUDIO` the client asks
+  the host for audio and decodes it into a ring of about 340 ms, which the app drains with
+  `telecons_session_read_audio(session, out, frames)` from its audio output callback:
+  48 kHz stereo interleaved float, silence for whatever is missing, and the number of
+  frames that were audio. It takes no lock and never blocks, so it is safe on a real-time
+  audio thread. The library keeps the jitter buffer's low water (10 ms) queued beyond the
+  last read's size, so whatever period the device uses plays without gaps. A reader
+  that falls more than 100 ms behind skips to the newest audio. Without the flag the host
+  is not asked for audio, as before. Stop reading before `telecons_session_release`.
 - It runs over iroh and the loopback alike.

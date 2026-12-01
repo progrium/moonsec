@@ -2,8 +2,8 @@
 //
 // The library does the network, pairing, jitter buffer, loss recovery and input
 // protocol. This file does what is left: decode and show the video (VideoToolbox into
-// an AVSampleBufferDisplayLayer), and turn touch, pointer, keyboard and gamepad input
-// into telecons_input events. It talks to libtelecons only through include/telecons.h,
+// an AVSampleBufferDisplayLayer), play the audio the library decodes (AVAudioEngine),
+// and turn touch, pointer, keyboard and gamepad input into telecons_input events. It talks to libtelecons only through include/telecons.h,
 // with the client on TELECONS_BACKEND_APP: the library hands each frame's bitstream to
 // on_video, which decodes it synchronously and returns whether it worked, so the
 // library's loss recovery stays exact.
@@ -11,7 +11,7 @@
 // Build: `make sim` in ios/ (ios/README.md). No Xcode project: swiftc with telecons.h
 // as the bridging header, linked against libtelecons.a and libiroh_shim.a for iOS.
 //
-// Not here yet: audio (the app backend plays none), AV1 (VideoToolbox needs an av1C
+// Not here yet: AV1 (VideoToolbox needs an av1C
 // from the sequence header), 10-bit/HDR, the tile layer, QR scanning, Keychain keys.
 
 import AVFoundation
@@ -44,6 +44,7 @@ final class Telecons {
     private(set) var client: OpaquePointer?
     private(set) var session: OpaquePointer?
     let video = VideoDecoder()
+    let audio = AudioPlayer()
     var onEvent: ((telecons_event) -> Void)?
     private var polling = false
 
@@ -55,7 +56,7 @@ final class Telecons {
         var cfg = telecons_client_config()
         cfg.struct_size = UInt32(MemoryLayout<telecons_client_config>.size)
         cfg.backend = UInt32(TELECONS_BACKEND_APP)
-        cfg.flags = UInt32(TELECONS_CLIENT_NO_AUDIO)
+        cfg.flags = UInt32(TELECONS_CLIENT_APP_AUDIO) // AudioPlayer pulls it
         cfg.codecs = VideoDecoder.codecs
         cfg.relay_mode = UInt32(TELECONS_RELAY_DEFAULT) // n0 relays when no direct path
         // Pixels, not points: the host scales its capture to fit.
@@ -98,6 +99,7 @@ final class Telecons {
         let st = telecons_client_connect(client, ticket, 30_000, &s)
         guard st == TELECONS_OK else { return Telecons.lastError() }
         session = s
+        audio.start(session: s!)
         // The setup screen's "Gamepad controls mouse" (also changed by the chord or Cmd-G).
         gamepadMouse = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
         startPolling()
@@ -130,6 +132,7 @@ final class Telecons {
     func disconnect() {
         guard let s = session else { return }
         session = nil
+        audio.stop() // no more reads before the release
         telecons_session_close(s)
         telecons_session_release(s)
     }
@@ -153,6 +156,74 @@ final class Telecons {
                 }
             }
         }
+    }
+}
+
+// MARK: - Audio: AVAudioEngine pulls 48 kHz stereo from the library
+
+/// The library decodes the stream's Opus into a ring (TELECONS_CLIENT_APP_AUDIO); a source
+/// node's render block drains it with telecons_session_read_audio, which takes no lock,
+/// on the real-time audio thread. Missing audio comes back as silence.
+final class AudioPlayer {
+    private let engine = AVAudioEngine()
+    private var node: AVAudioSourceNode?
+    private var session: OpaquePointer?
+    private static let chunk = 1024 // frames per read; the render block loops for more
+    private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: AudioPlayer.chunk * 2)
+    private var observer: NSObjectProtocol?
+
+    deinit { scratch.deallocate() }
+
+    func start(session s: OpaquePointer) {
+        stop()
+        session = s
+        let av = AVAudioSession.sharedInstance()
+        // Playback: the ring/silent switch doesn't mute it. Short periods keep latency down.
+        try? av.setCategory(.playback, mode: .moviePlayback)
+        try? av.setPreferredSampleRate(48_000)
+        try? av.setPreferredIOBufferDuration(0.005)
+        try? av.setActive(true)
+
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let scratch = scratch
+        let node = AVAudioSourceNode(format: format) { _, _, frameCount, abl in
+            let bufs = UnsafeMutableAudioBufferListPointer(abl)
+            guard bufs.count >= 2, let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
+                  let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            var done = 0
+            let total = Int(frameCount)
+            while done < total {
+                let n = min(AudioPlayer.chunk, total - done)
+                telecons_session_read_audio(s, scratch, n) // silence where there is none
+                for i in 0 ..< n {
+                    l[done + i] = scratch[2 * i]
+                    r[done + i] = scratch[2 * i + 1]
+                }
+                done += n
+            }
+            return noErr
+        }
+        self.node = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        // A route change (headphones, AirPlay) stops the engine: start it again.
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.session != nil else { return }
+            try? self.engine.start()
+        }
+        do { try engine.start() } catch { NSLog("audio: %@", error.localizedDescription) }
+    }
+
+    /// Synchronous: once it returns, the render block no longer reads the session.
+    func stop() {
+        guard session != nil else { return }
+        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        observer = nil
+        engine.stop()
+        if let n = node { engine.detach(n) }
+        node = nil
+        session = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 

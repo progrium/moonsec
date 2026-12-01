@@ -41,15 +41,22 @@ still accepted):
 - It returns `TELECONS_VIDEO_SHOWN`, `TELECONS_VIDEO_SKIPPED`, or a negative value for a
   failed decode. A failure is the same `CodecFailed` the OS decoders report, so the
   library's freeze and recovery path (refresh from an acked LTR, or an IDR) runs unchanged.
-- No audio and no OS input on this backend yet. Input goes through
-  `telecons_session_send_input` as it already does.
+- No OS input on this backend. Input goes through `telecons_session_send_input` as it
+  already does.
+- Audio with `TELECONS_CLIENT_APP_AUDIO`: the library decodes the host's Opus into a ring,
+  and the app pulls 48 kHz stereo float with `telecons_session_read_audio` from its audio
+  callback (lock-free; silence where audio is missing). `AudioPlayer` does that from an
+  `AVAudioSourceNode` render block, with the audio session on `.playback` (the silent
+  switch doesn't mute it) and a 5 ms IO buffer.
 
 `abi/test_loopback.c` (`test_app_backend`) streams the synthetic host to an app-backend
 client over the simulated LAN for 3 s. It checks that every frame arrives in order with its
 size and codec, and that a frame the app fails to decode is recovered from, with no
 freezes and frames still flowing. It also checks that a 1.0-sized config is still taken and
 that a host or a missing `on_video` is refused. `zig build test-abi` passes, with the ABI
-dump regenerated (the only layout change is the struct growing at its end).
+dump regenerated (the only layout change is the struct growing at its end). `test_app_audio`
+pulls the synthetic host's tone 5 ms at a time for 2 s and checks that every period is
+full and the tone gets through.
 
 Why not an iOS `SYSTEM` backend instead (porting `platform/client/macos`)? `macc_decode.m`
 and `macc_present.m` would mostly port, but the window and input code is AppKit. An app
@@ -157,9 +164,8 @@ multicast entitlement (`com.apple.developer.networking.multicast`).
 - **Not compiled yet.** Expect a few Swift and C bridging fixes on the first build:
   how the macro constants import (`TELECONS_VIDEO_FAILED` is written as `-1`), and the
   optionality of the function-pointer fields.
-- **Audio**: the app backend plays none yet. The next ABI step is an `on_audio` PCM callback
-  (or a `queued` query plus write) feeding `AVAudioEngine` or an `AURemoteIO` ring. The
-  macOS `macc_audio.m` is AUHAL-based and doesn't port as is.
+- **Audio**: no lip-sync alignment against the video yet, and no handling of audio
+  interruptions (a call) beyond a route change restarting the engine.
 - **AV1** (A17 Pro and M3 or newer) needs an `av1C` built from the sequence header OBU.
   **10-bit and HDR10** need `x420` output and EDR on the layer.
 - **Present timing**: `presented_us` is when the picture was enqueued, not when it reached

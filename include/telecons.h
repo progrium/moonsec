@@ -63,6 +63,7 @@ TELECONS_API const char *telecons_version_string(void);
 #define TELECONS_FEATURE_DISPLAYS 0x0010u       /* display listing and switching */
 #define TELECONS_FEATURE_WINDOWS 0x0020u        /* sharing one window (telecons_host_config.window) */
 #define TELECONS_FEATURE_APP_BACKEND 0x0040u    /* TELECONS_BACKEND_APP clients: the app decodes and shows the video */
+#define TELECONS_FEATURE_APP_AUDIO 0x0080u      /* TELECONS_CLIENT_APP_AUDIO and telecons_session_read_audio */
 TELECONS_API uint32_t telecons_features(void);
 
 /* ------------------------------------------------------------------------- */
@@ -317,6 +318,7 @@ TELECONS_API telecons_status telecons_host_windows(telecons_host *host, telecons
 #define TELECONS_CLIENT_INSECURE_NO_PAIRING 0x0010u /* iroh: connect to any host the ticket names (tests and labs only) */
 #define TELECONS_CLIENT_TILES 0x0020u       /* ask for lossless tiles and draw them over the video (backends whose presenter has a tile layer); on_frame pictures never include them */
 #define TELECONS_CLIENT_NO_GAMEPAD_CHORD 0x0040u /* holding Start + Back does not switch the gamepad mode; only telecons_session_set_gamepad_mode does */
+#define TELECONS_CLIENT_APP_AUDIO 0x0080u   /* TELECONS_BACKEND_APP: ask for the host's audio and hold it for telecons_session_read_audio (TELECONS_FEATURE_APP_AUDIO) */
 
 /* A presented picture, for telecons_client_config.on_frame. Valid during the
  * callback only. */
@@ -379,8 +381,9 @@ typedef struct telecons_client_config {
      * decode thread with each frame, in order, to decode and show it, and returns
      * TELECONS_VIDEO_*. Synchronous: return once the picture is decoded and queued for the
      * screen, so the library's decode and loss recovery stay exact. The library reads no
-     * OS input and plays no audio for this backend (yet): send input with
-     * telecons_session_send_input. Added after 1.0: a 1.0-sized struct leaves it NULL. */
+     * OS input for this backend: send input with telecons_session_send_input. It plays
+     * no audio itself: with TELECONS_CLIENT_APP_AUDIO the app pulls it with
+     * telecons_session_read_audio. Added after 1.0: a 1.0-sized struct leaves it NULL. */
     int32_t (*on_video)(void *ctx, const telecons_access_unit *au);
     void *video_ctx;
 } telecons_client_config;
@@ -418,6 +421,14 @@ TELECONS_API telecons_status telecons_client_connect_loopback(telecons_client *c
 TELECONS_API int32_t telecons_session_state(telecons_session *session); /* TELECONS_STATE_*, or <0 */
 /* Close: say bye and end. The handle stays valid until released. */
 TELECONS_API telecons_status telecons_session_close(telecons_session *session);
+/* TELECONS_CLIENT_APP_AUDIO: copy up to `frames` frames of the stream's audio into
+ * `out`, 48 kHz stereo interleaved float (frames * 2 floats), and return how many were
+ * audio; the rest of `out` is filled with silence. Call it from the app's audio output
+ * callback, `frames` being the device's period: it takes no lock and never blocks, and
+ * the library keeps about 10 ms of audio queued beyond one period. Returns 0 (silence)
+ * before streaming, for a session without TELECONS_CLIENT_APP_AUDIO, and for a host's
+ * session. Stop calling it before telecons_session_release. */
+TELECONS_API size_t telecons_session_read_audio(telecons_session *session, float *out, size_t frames);
 /* Free an ended session's handle. Sessions still open are closed first.
  * Parents free any sessions left when destroyed. */
 TELECONS_API void telecons_session_release(telecons_session *session);

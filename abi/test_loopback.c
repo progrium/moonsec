@@ -601,6 +601,65 @@ static void test_app_backend(void) {
     telecons_loopback_destroy(lb);
 }
 
+/* TELECONS_CLIENT_APP_AUDIO: the app pulls the host's audio a period at a time. */
+static void test_app_audio(void) {
+    CHECK(telecons_features() & TELECONS_FEATURE_APP_AUDIO);
+    telecons_loopback_config lc;
+    memset(&lc, 0, sizeof lc);
+    lc.struct_size = sizeof lc;
+    lc.profile = TELECONS_PROFILE_LAN;
+    lc.seed = 12;
+    telecons_loopback *lb = NULL;
+    OK(telecons_loopback_create(&lc, &lb));
+    telecons_host_config hc;
+    memset(&hc, 0, sizeof hc);
+    hc.struct_size = sizeof hc;
+    hc.state_dir = "";
+    hc.backend = TELECONS_BACKEND_SYNTHETIC;
+    hc.width = 320;
+    hc.height = 180;
+    telecons_host *h = NULL;
+    OK(telecons_host_create(&hc, &h));
+    video_counter vc;
+    memset(&vc, 0, sizeof vc);
+    telecons_client_config cc;
+    memset(&cc, 0, sizeof cc);
+    cc.struct_size = sizeof cc;
+    cc.state_dir = "";
+    cc.backend = TELECONS_BACKEND_APP;
+    cc.flags = TELECONS_CLIENT_APP_AUDIO;
+    cc.on_video = on_video;
+    cc.video_ctx = &vc;
+    telecons_client *c = NULL;
+    OK(telecons_client_create(&cc, &c));
+    telecons_session *hs = NULL, *cs = NULL;
+    OK(telecons_host_listen_loopback(h, lb, &hs));
+    float buf[240 * 2];
+    CHECK(telecons_session_read_audio(hs, buf, 240) == 0); /* a host's session: silence */
+    OK(telecons_client_connect_loopback(c, lb, &cs));
+    OK(telecons_loopback_advance(lb, 1000000));
+    CHECK(telecons_session_state(cs) == TELECONS_STATE_STREAMING);
+    /* 2 s more, a 5 ms period at a time: after it warms up, every period is audio. */
+    size_t got = 0, short_reads = 0, loud = 0;
+    for (int i = 0; i < 400; i++) {
+        OK(telecons_loopback_advance(lb, 5000));
+        size_t n = telecons_session_read_audio(cs, buf, 240);
+        got += n;
+        if (i >= 100 && n < 240) short_reads++;
+        for (size_t k = 0; k < n * 2; k++)
+            if (buf[k] > 0.1f || buf[k] < -0.1f) loud++;
+    }
+    printf("app audio: %zu frames, %zu short, %zu loud\n", got, short_reads, loud);
+    CHECK(got > 400 * 240 * 9 / 10);
+    CHECK(short_reads < 10);
+    CHECK(loud > 1000);
+    OK(telecons_session_close(cs));
+    OK(telecons_loopback_advance(lb, 200000));
+    telecons_client_destroy(c);
+    telecons_host_destroy(h);
+    telecons_loopback_destroy(lb);
+}
+
 int main(void) {
     test_basics();
     test_stream(TELECONS_PROFILE_CLEAN);
@@ -608,6 +667,7 @@ int main(void) {
     test_stream(TELECONS_PROFILE_WAN);
     test_no_common_codec();
     test_app_backend();
+    test_app_audio();
     if (failures) {
         fprintf(stderr, "abi loopback test: %d failures\n", failures);
         return 1;
