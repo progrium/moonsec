@@ -80,6 +80,9 @@ pub const help_text =
     \\  --fullscreen  --view-only (send no input)  --no-audio  --no-clipboard  --no-sharp-text
     \\  --codecs h264,hevc,av1    codecs to offer (default: all the decoder has)
     \\  --max-size WxH            largest picture to ask for
+    \\  --gamepad pad|mouse       gamepads reach the host as gamepads (default), or drive its mouse:
+    \\                            left stick pointer, right stick scroll, A/B/X click; holding
+    \\                            Start + Back switches while connected (--no-gamepad-chord: it doesn't)
     \\  --stats                   print the stream's telemetry every 2 s
     \\  --timeout S               connect timeout (default: 30)
     \\  --seconds N               disconnect after N seconds (default: until the window closes or Ctrl-C)
@@ -148,11 +151,14 @@ const Opts = struct {
     verbose: u8 = 0,
     /// One JSON object per line for events and stats on stdout, logs as JSON on stderr.
     json: bool = false,
+    // connect: gamepads
+    gamepad_mouse: bool = false,
+    gamepad_chord: bool = true,
 };
 
 /// Options that take no value; `--no-NAME` sets them false, and config.toml says
 /// `name = true|false`.
-const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "game", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json" };
+const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "game", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json", "gamepad-chord" };
 
 fn isBool(key: []const u8) bool {
     for (bool_opts) |b| if (eq(u8, b, key)) return true;
@@ -229,7 +235,9 @@ fn apply(o: *Opts, raw_key: []const u8, value: ?[]const u8) !void {
         o.allow = v;
     } else if (eq(u8, key, "verbose")) {
         o.verbose = std.fmt.parseInt(u8, v, 10) catch @intFromBool(try boolValue(v));
-    } else if (eq(u8, key, "ticket-file")) o.ticket_file = v else if (eq(u8, key, "qr-svg")) o.qr_svg = v else if (eq(u8, key, "pin")) o.pin = v else if (eq(u8, key, "timeout")) o.timeout_s = try std.fmt.parseInt(u32, v, 10) else return usageError("unknown option --{s}", .{key});
+    } else if (eq(u8, key, "ticket-file")) o.ticket_file = v else if (eq(u8, key, "qr-svg")) o.qr_svg = v else if (eq(u8, key, "pin")) o.pin = v else if (eq(u8, key, "timeout")) o.timeout_s = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "gamepad")) {
+        o.gamepad_mouse = if (eq(u8, v, "mouse")) true else if (eq(u8, v, "pad")) false else return usageError("--gamepad is pad or mouse", .{});
+    } else return usageError("unknown option --{s}", .{key});
 }
 
 fn setBool(o: *Opts, key: []const u8, v: bool) void {
@@ -1142,6 +1150,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     if (o.view_only or o.backend == .synthetic) flags |= c.TELECONS_CLIENT_NO_OS_INPUT;
     if (o.fullscreen) flags |= c.TELECONS_CLIENT_FULLSCREEN;
     if (o.sharp_text) flags |= c.TELECONS_CLIENT_TILES;
+    if (!o.gamepad_chord) flags |= c.TELECONS_CLIENT_NO_GAMEPAD_CHORD;
     const client = try newClient(ctx, flags) orelse return false;
     defer abi.telecons_client_destroy(client);
     const w = ctx.w;
@@ -1157,6 +1166,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
         return false;
     }
     defer abi.telecons_session_release(session);
+    if (o.gamepad_mouse) _ = abi.telecons_session_set_gamepad_mode(session, c.TELECONS_GAMEPAD_MOUSE);
 
     catchInterrupt();
     var ev = std.mem.zeroes(c.telecons_event);
@@ -1182,6 +1192,13 @@ fn connect(ctx: *Ctx, t: Target) !bool {
             c.TELECONS_EVENT_FORMAT_CHANGED => try emit(ctx, "format", .{ .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "stream now {s} {d}x{d}", .{ codecName(ev.format.codec), ev.width, ev.height }),
             c.TELECONS_EVENT_PATH_CHANGED => try emit(ctx, "path", .{ .relayed = ev.code != 0 }, "path: {s}", .{if (ev.code != 0) "relayed" else "direct"}),
             c.TELECONS_EVENT_SESSION_ENDED => ended = ev.code,
+            c.TELECONS_EVENT_GAMEPAD_MODE => {
+                const mouse = ev.code == c.TELECONS_GAMEPAD_MOUSE;
+                try emit(ctx, "gamepad", .{ .mode = if (mouse) "mouse" else "pad" }, "gamepad: {s}{s}", .{
+                    if (mouse) "drives the mouse" else "passes through as a gamepad",
+                    if (o.gamepad_chord) " (hold Start + Back to switch)" else "",
+                });
+            },
             else => {},
         };
         if ((o.stats or o.verbose > 0) and streaming and nowS(ctx.io) >= next_stats) {
@@ -1431,4 +1448,8 @@ test "options: flags, negations and values" {
     try std.testing.expectEqual(@as(u32, 1080), o.height);
     try std.testing.expectEqual(@as(u32, c.TELECONS_CODECS_H264 | c.TELECONS_CODECS_AV1), o.codecs);
     try std.testing.expectError(error.Usage, apply(&o, "bogus", "1"));
+    try apply(&o, "gamepad", "mouse");
+    try apply(&o, "no-gamepad-chord", null);
+    try std.testing.expect(o.gamepad_mouse and !o.gamepad_chord);
+    try std.testing.expectError(error.Usage, apply(&o, "gamepad", "joystick"));
 }

@@ -931,6 +931,8 @@ const Session = struct {
     relayed: bool = false,
     /// Who held input when last reported (a member id; `core.multi.host_id`: the host's user).
     last_owner: ?u16 = null,
+    /// Client: gamepad mode changes reported (`ClientSession.gamepadModeChanges`).
+    pad_changes: u32 = 0,
 
     /// The host side's session: a single client's or a member's.
     fn hostSession(s: *const Session) ?*HostSession {
@@ -1122,6 +1124,16 @@ fn check(s: *Session) void {
             e.push(oe);
         }
     }
+    if (s.app == .client) {
+        const cs = &s.app.client.s;
+        if (cs.gamepadModeChanges() != s.pad_changes) {
+            s.pad_changes = cs.gamepadModeChanges();
+            var ge = ev;
+            ge.type = c.TELECONS_EVENT_GAMEPAD_MODE;
+            ge.code = @backingInt(cs.gamepadMode());
+            e.push(ge);
+        }
+    }
     if (!s.ended_sent and st == c.TELECONS_STATE_ENDED) {
         s.ended_sent = true;
         var ee = ev;
@@ -1294,6 +1306,7 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
                 .max_height = cfg.max_height,
                 .nonce = std.mem.readInt(u32, &nonce, .little) | 1,
                 .tiles = cfg.flags & c.TELECONS_CLIENT_TILES != 0,
+                .pad_mouse = if (cfg.flags & c.TELECONS_CLIENT_NO_GAMEPAD_CHORD != 0) .{ .chord = 0 } else .{},
                 // Rosters from a multi-user host (spec/multi-user-v0.md).
                 .control = .{ .features = core.multi.feature_bit, .known = &core.multi.known },
             },
@@ -1468,6 +1481,34 @@ pub export fn telecons_session_request_input(p: ?*c.telecons_session) Status {
     a.s.control.send(.{ .type = core.multi.msg.input_request, .body = &core.multi.msg.encodeRequest(true) }, core.multi.feature_bit) catch
         return fail(c.TELECONS_ERR_STATE, "the control channel is not up", .{});
     return ok;
+}
+
+pub export fn telecons_session_set_gamepad_mode(p: ?*c.telecons_session, mode: u32) Status {
+    const s = sessionOf(p) orelse return invalid("not a session");
+    const m: core.input.PadMode = switch (mode) {
+        c.TELECONS_GAMEPAD_PASSTHROUGH => .passthrough,
+        c.TELECONS_GAMEPAD_MOUSE => .mouse,
+        else => return invalid("mode is TELECONS_GAMEPAD_PASSTHROUGH or TELECONS_GAMEPAD_MOUSE"),
+    };
+    s.ep.lock();
+    defer s.ep.unlock();
+    const a = switch (s.app) {
+        .client => |*a| a,
+        else => return fail(c.TELECONS_ERR_STATE, "the gamepad mode is the client's", .{}),
+    };
+    a.s.setGamepadMode(m, s.clock.now());
+    check(s);
+    return ok;
+}
+
+pub export fn telecons_session_gamepad_mode(p: ?*c.telecons_session) i32 {
+    const s = sessionOf(p) orelse return invalid("not a session");
+    s.ep.lock();
+    defer s.ep.unlock();
+    return switch (s.app) {
+        .client => |*a| @backingInt(a.s.gamepadMode()),
+        else => fail(c.TELECONS_ERR_STATE, "the gamepad mode is the client's", .{}),
+    };
 }
 
 pub export fn telecons_session_clipboard_set(p: ?*c.telecons_session, text: ?[*]const u8, len: usize) Status {

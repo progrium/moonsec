@@ -37,6 +37,8 @@ SIG(telecons_session_close, telecons_status, (telecons_session*));
 SIG(telecons_session_release, void, (telecons_session*));
 SIG(telecons_session_send_input, telecons_status, (telecons_session*, const telecons_input*));
 SIG(telecons_session_request_input, telecons_status, (telecons_session*));
+SIG(telecons_session_set_gamepad_mode, telecons_status, (telecons_session*, uint32_t));
+SIG(telecons_session_gamepad_mode, int32_t, (telecons_session*));
 SIG(telecons_session_clipboard_set, telecons_status, (telecons_session*, const char*, size_t));
 SIG(telecons_session_clipboard_get, telecons_status, (telecons_session*, char*, size_t, size_t*));
 SIG(telecons_session_format, telecons_status, (telecons_session*, telecons_video_format*, uint32_t*, uint32_t*));

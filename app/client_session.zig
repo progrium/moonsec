@@ -81,6 +81,8 @@ pub const Config = struct {
     /// Ask for lossless tiles (the presenter has a tile layer, `api.Presenter.tiles`).
     tiles: bool = false,
     tile_layer: core.refine.client.Config = .{},
+    /// Gamepad-as-mouse (core/input/padmouse.zig): the chord and the pointer's feel.
+    pad_mouse: core.input.padmouse.Config = .{},
 };
 
 pub const State = enum { connecting, streaming, ended };
@@ -186,6 +188,8 @@ pub const ClientSession = struct {
     receiver: media.Receiver,
     rec: recovery.Client,
     sender: core.input.Sender,
+    /// Pads pass through, or drive the pointer (`setGamepadMode`, or the chord).
+    pads: core.input.PadMouse,
     est: *clock.Estimator(512),
     tele: *telemetry.Telemetry(512),
     freeze: telemetry.freeze.Detector,
@@ -236,6 +240,7 @@ pub const ClientSession = struct {
             .receiver = receiver,
             .rec = recovery.Client.init(.{}),
             .sender = core.input.Sender.init(.{}),
+            .pads = core.input.PadMouse.init(cfg.pad_mouse),
             .est = est,
             .tele = tele,
             .freeze = .init(cfg.freeze),
@@ -414,6 +419,7 @@ pub const ClientSession = struct {
             }
             s.next_report = now + s.cfg.report_interval_us;
         }
+        if (s.state == .streaming) s.pads.tick(&s.sender, now);
         if (s.sender.shouldSend(now)) {
             var ibuf: [core.input.maxPacketLen(32)]u8 = undefined;
             const pkt = s.sender.build(now, &ibuf);
@@ -496,6 +502,9 @@ pub const ClientSession = struct {
         if (s.select != null) t = @min(t, s.next_select);
         if (s.byes_left > 0) t = @min(t, s.next_bye);
         if (s.sender.nextSendTime(now)) |x| t = @min(t, x);
+        if (s.state == .streaming) {
+            if (s.pads.nextTick(now)) |x| t = @min(t, x);
+        }
         if (s.receiver.deadline(s.rttUs())) |d| t = @min(t, @as(Micros, @intCast(d)));
         return @max(t, now);
     }
@@ -807,9 +816,23 @@ pub const ClientSession = struct {
             .scroll => |sc| s.sender.scroll(sc.dx, sc.dy, t),
             .move_rel => |m| s.sender.moveRel(m.dx, m.dy),
             .move_abs => |m| s.sender.moveAbs(m.x, m.y),
-            .pad => |p| if (p.index < core.input.max_pads) s.sender.pad(p.index, p.state),
+            .pad => |p| if (p.index < core.input.max_pads) s.pads.pad(&s.sender, p.index, p.state, t),
             .quit => {},
         }
+    }
+
+    /// Gamepads: pass them through to the host as pads, or drive its mouse with them.
+    /// The user's chord (Start + Back held) also flips it; `gamepadModeChanges` counts both.
+    pub fn setGamepadMode(s: *ClientSession, mode: core.input.PadMode, now: Micros) void {
+        s.pads.setMode(&s.sender, mode, now);
+    }
+
+    pub fn gamepadMode(s: *const ClientSession) core.input.PadMode {
+        return s.pads.mode;
+    }
+
+    pub fn gamepadModeChanges(s: *const ClientSession) u32 {
+        return s.pads.changes;
     }
 
     pub fn overlay(s: *const ClientSession, now: Micros) api.Overlay {
