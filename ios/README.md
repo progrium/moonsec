@@ -82,9 +82,13 @@ custom renderer). An iOS system backend can still come later for lower present l
   `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
   stick moves the pointer (left trigger slows it), right stick scrolls, A / B / X click
-  left / right / middle, LB / RB are back / forward. Holding Start (Menu) + Back
-  (Options) for half a second switches modes, and so does Cmd-G; a badge at the top shows
-  while mouse mode is on, and the choice is kept for the next session.
+  left / right / middle, LB / RB are back / forward. The connect screen's "Gamepad
+  controls mouse" switch sets it for the next session. During a session, holding Start
+  (Menu) + Back (Options) for half a second switches modes, and so does Cmd-G; a badge at
+  the top shows while mouse mode is on, and the switch follows the last choice. The app
+  turns off iOS's own gestures on Menu, Options and Home (`preferredSystemGestureState`),
+  which otherwise hold back those presses (screenshots, recording) so the chord never
+  arrives.
 - **Lifecycle**: it pairs with a QR ticket, or an address ticket plus PIN, and connects
   with the saved ticket. A background trip suspends the sockets. The session redials for
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
