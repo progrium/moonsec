@@ -280,13 +280,27 @@ pub const Gcc = struct {
         if (bps > 0) self.bitrate = @max(self.bitrate, @min(bps, self.cfg.max_bps));
     }
 
+    /// The stream sends well under the rate (1.5x the acked rate is below it), with the
+    /// app-limited ceiling configured.
+    pub fn appLimited(self: *const Gcc) bool {
+        if (self.cfg.app_limited_ceil_bps <= 0 or self.competing) return false;
+        const a = self.acked.rate(self.last_recv) orelse return false;
+        return 1.5 * (a / self.cfg.app_share) + 10_000 < self.bitrate;
+    }
+
     /// A capacity measurement from outside the delay detector (frame trains).
     /// Lets the rate jump up instead of creeping at 8%/s.
     pub fn onCapacity(self: *Gcc, now_us: i64, cap: f64) void {
         if (self.state != .increase) return;
         if (self.last_decrease_us >= 0 and now_us - self.last_decrease_us < self.cfg.probe_quiet_us) return;
         if (self.last_jump_us >= 0 and now_us - self.last_jump_us < self.cfg.probe_gap_us) return;
-        const nr = @min(self.cfg.probe_factor * cap, self.cfg.probe_max_mult * self.bitrate);
+        var nr = @min(self.cfg.probe_factor * cap, self.cfg.probe_max_mult * self.bitrate);
+        // A stream sending far under its rate hasn't shown the link can carry more: a
+        // train of a few big frames on an idle Wi-Fi link reads its burst rate, and
+        // jumping on it took an idle desktop's target to 86 Mbit/s on a link that
+        // couldn't hold a fraction of that once video started. Jumps go no higher than
+        // the app-limited ceiling until the stream fills its rate.
+        if (self.appLimited()) nr = @min(nr, @max(self.bitrate, self.cfg.app_limited_ceil_bps));
         if (nr <= self.bitrate) return;
         self.bitrate = @min(nr, self.cfg.max_bps);
         self.in_ramp = false;
@@ -729,4 +743,31 @@ test "drain factor" {
     try std.testing.expectEqual(@as(f64, 0.85), drainFactor(10_000));
     try std.testing.expectEqual(@as(f64, 0.75), drainFactor(50_000));
     try std.testing.expectEqual(@as(f64, 0.5), drainFactor(500_000));
+}
+
+test "an app-limited stream's capacity jump stops at the app-limited ceiling" {
+    const gpa = std.testing.allocator;
+    for ([_]f64{ 0, 10e6 }) |ceil| {
+        const g = try gpa.create(Gcc);
+        defer gpa.destroy(g);
+        g.* = Gcc.init(.{ .start_bps = 10e6, .app_limited_ceil_bps = ceil });
+        // A desktop sending 0.6 Mbit/s for 3 s: one 1250-byte packet every 16.7 ms.
+        var t: i64 = 0;
+        var seq: u64 = 0;
+        while (t < 3_000_000) : (t += 16_667) {
+            const r = [_]PacketResult{.{ .seq = seq, .send_us = t, .recv_us = t + 5_000, .size = 1250, .frame = @intCast(seq), .frame_last = true }};
+            g.onFeedback(t + 10_000, &r);
+            seq += 1;
+        }
+        try std.testing.expectEqual(State.increase, g.state);
+        const before = g.bitrate;
+        // A train of big frames reads 200 Mbit/s.
+        g.onCapacity(t, 200e6);
+        if (ceil == 0) {
+            try std.testing.expect(g.bitrate > 2 * before);
+        } else {
+            try std.testing.expect(g.appLimited());
+            try std.testing.expect(g.bitrate <= @max(before, ceil));
+        }
+    }
 }
