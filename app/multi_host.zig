@@ -586,6 +586,9 @@ pub const MultiHostApp = struct {
     refiner: apps.Refiner,
     stats: struct { capture_timeouts: u64 = 0, encode_errors: u64 = 0, inject_errors: u64 = 0, reconfigures: u64 = 0 } = .{},
     tiles: apps.TileReader = .{},
+    /// Capture runs in HDR only while the members' common format is HDR10, as
+    /// `apps.HostApp.capture_hdr`.
+    capture_hdr: bool = false,
 
     pub const Options = struct {
         roster: multi.roster.Config = .{},
@@ -640,7 +643,7 @@ pub const MultiHostApp = struct {
             .intersect_acks = mo.intersect_acks,
         });
         errdefer m.deinit();
-        var app: MultiHostApp = .{ .be = be, .m = m, .opts = o, .size = size, .slices = slices, .ltr = caps.ltr, .qp = .init(gpa, o.qp_refine_cfg), .refiner = .init(o, caps) };
+        var app: MultiHostApp = .{ .be = be, .m = m, .opts = o, .size = size, .slices = slices, .ltr = caps.ltr, .qp = .init(gpa, o.qp_refine_cfg), .refiner = .init(o, caps), .capture_hdr = size.color == .hdr10 };
         if (o.audio) if (be.audio) |src| {
             app.audio = try apps.HostAudio.init(gpa, src);
         };
@@ -669,9 +672,38 @@ pub const MultiHostApp = struct {
         }
     }
 
+    /// As `apps.HostApp.syncCaptureHdr`: restart capture in HDR or SDR to match the
+    /// common format, before the next grab. Every member gets an IDR.
+    fn syncCaptureHdr(a: *MultiHostApp, lock: ?apps.Lock) void {
+        if (!a.opts.hdr) return;
+        if (lock) |l| l.lock();
+        const want = a.m.format.color == .hdr10;
+        const codec = a.m.codec;
+        const fmt = a.m.format;
+        const bitrate = a.m.bitrate_bps;
+        if (lock) |l| l.unlock();
+        if (want == a.capture_hdr) return;
+        a.capture_hdr = want; // once per change, even if the restart fails
+        const o = a.opts;
+        a.be.capture.stop();
+        const sz = a.be.capture.start(.{ .display = o.display, .window = o.window, .focus_window = o.focus_window, .fps = o.fps, .width = o.width, .height = o.height, .hdr = want }) catch {
+            a.stats.encode_errors += 1;
+            return;
+        };
+        a.size = sz;
+        a.be.encoder.configure(.{ .codec = codec, .format = fmt, .width = sz.width, .height = sz.height, .fps = o.fps, .bitrate_bps = bitrate, .slices = a.slices, .ltr = a.ltr }) catch {
+            a.stats.encode_errors += 1;
+        };
+        a.stats.reconfigures += 1;
+        if (lock) |l| l.lock();
+        defer if (lock) |l| l.unlock();
+        if (a.m.next_frame_id > 0) a.m.rec.onRecoveryRequest(.{ .first_missing = a.m.next_frame_id, .want_idr = true });
+    }
+
     pub fn tick(a: *MultiHostApp) void {
         a.network(a.be.clock.now());
         if (!a.m.streaming()) return;
+        a.syncCaptureHdr(null);
         const f = (a.grab(0, null) catch return) orelse return;
         defer a.be.capture.release(&f);
         a.encodeOne(&f, null);
@@ -769,6 +801,7 @@ pub const MultiHostApp = struct {
                 lock.io.sleep(.fromMilliseconds(2), .awake) catch {};
                 continue;
             }
+            a.syncCaptureHdr(lock);
             const f = (a.grab(interval, lock) catch {
                 lock.io.sleep(.fromMilliseconds(2), .awake) catch {};
                 continue;

@@ -234,6 +234,13 @@ pub const HostApp = struct {
     window: u64 = 0,
     window_size: ?api.Size = null,
     fps: u32,
+    /// The size capture was last asked for (0: its own) and whether in HDR. HDR capture
+    /// runs only while the stream's format is HDR10: an SDR stream from PQ frames would
+    /// show washed out (VideoToolbox converts the bits without tone mapping), so capture
+    /// switches to SDR when the client's hello negotiates SDR (`syncCaptureHdr`).
+    req_w: u32 = 0,
+    req_h: u32 = 0,
+    capture_hdr: bool = false,
     cap: struct { width: u32 = 0, height: u32 = 0, fps: u32 = 0 } = .{},
     next_display_poll: Micros = 0,
     tiles: TileReader = .{},
@@ -251,7 +258,7 @@ pub const HostApp = struct {
         for ([_]api.Codec{ o.codec, .hevc, .h264, .av1, .passthrough }) |c| {
             if (caps.codecs.has(c)) order.add(@backingInt(c));
         }
-        var app: HostApp = .{ .be = be, .s = undefined, .opts = o, .size = size, .slices = slices, .ltr = caps.ltr, .display = o.display, .fps = o.fps, .window = o.window, .qp = .init(gpa, o.qp_refine_cfg), .refiner = .init(o, caps) };
+        var app: HostApp = .{ .be = be, .s = undefined, .opts = o, .size = size, .slices = slices, .ltr = caps.ltr, .display = o.display, .fps = o.fps, .window = o.window, .req_w = o.width, .req_h = o.height, .capture_hdr = size.color == .hdr10, .qp = .init(gpa, o.qp_refine_cfg), .refiner = .init(o, caps) };
         if (o.window != 0 and o.width == 0 and o.height == 0) app.window_size = size;
         var s = try HostSession.init(gpa, .{
             .negotiate = .{
@@ -417,12 +424,14 @@ pub const HostApp = struct {
     fn restart(a: *HostApp, display: u32, width: u32, height: u32, fps: u32) api.Error!api.Size {
         a.be.capture.stop();
         const window = if (display == a.display) a.window else 0;
-        const sz = a.be.capture.start(.{ .display = display, .window = window, .fps = fps, .width = width, .height = height, .hdr = a.opts.hdr }) catch |e| {
-            a.size = a.be.capture.start(.{ .display = a.display, .window = a.window, .fps = a.fps, .hdr = a.opts.hdr }) catch return e;
+        const sz = a.be.capture.start(.{ .display = display, .window = window, .fps = fps, .width = width, .height = height, .hdr = a.capture_hdr }) catch |e| {
+            a.size = a.be.capture.start(.{ .display = a.display, .window = a.window, .fps = a.fps, .width = a.req_w, .height = a.req_h, .hdr = a.capture_hdr }) catch return e;
             return e;
         };
         try a.configureEncoder(sz, fps);
         a.size = sz;
+        a.req_w = width;
+        a.req_h = height;
         if (window == 0) {
             a.window_size = null;
         } else if (width == 0 and height == 0) a.window_size = sz;
@@ -445,7 +454,27 @@ pub const HostApp = struct {
 
     /// Media stage, before each frame: poll the display list, apply a select or a ladder
     /// step. The lock is taken around the session calls only.
+    /// Capture in HDR only while the stream is HDR10 (see `capture_hdr`). Started in HDR
+    /// to learn whether the source is; the first SDR hello switches it off, an HDR10 one
+    /// back on. Before the next grab, so no frame of the old capture is held.
+    fn syncCaptureHdr(a: *HostApp, lock: ?Lock) void {
+        if (!a.opts.hdr) return;
+        if (lock) |l| l.lock();
+        const want = a.s.format.color == .hdr10;
+        if (lock) |l| l.unlock();
+        if (want == a.capture_hdr) return;
+        a.capture_hdr = want; // once per change, even if the restart fails
+        const sz = a.restart(a.display, a.req_w, a.req_h, a.fps) catch {
+            a.stats.reconfigure_errors += 1;
+            return;
+        };
+        if (lock) |l| l.lock();
+        defer if (lock) |l| l.unlock();
+        a.s.onReconfigured(.{ .width = sz.width, .height = sz.height, .fps = a.fps, .display = a.display, .rebase_ladder = false, .why = .color }, a.be.clock.now());
+    }
+
     fn applyChanges(a: *HostApp, lock: ?Lock) void {
+        a.syncCaptureHdr(lock);
         const now = a.be.clock.now();
         var dl: [core.display.DisplayList.max_displays]api.DisplayInfo = undefined;
         const listed: ?usize = if (a.opts.display_poll_us > 0 and now >= a.next_display_poll) blk: {
