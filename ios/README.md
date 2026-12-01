@@ -79,8 +79,10 @@ custom renderer). An iOS system backend can still come later for lower present l
   points make a notch), a three-finger tap shows the on-screen keyboard, and a
   three-finger long press leaves the stream.
 - **iPad pointer**: hover gives absolute moves, clicks are touches of type
-  `.indirectPointer` (secondary button = right), and trackpad or wheel scrolling uses the
-  same pan. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
+  `.indirectPointer` (secondary button = right), and trackpad scrolling uses the same pan.
+  A two-finger drag or trackpad scroll keeps going after the fingers lift and slows down
+  at UIScrollView's `.normal` rate, until a touch, a pointer move or another scroll stops
+  it. A mouse wheel scrolls by its notches, with no momentum. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
   deltas go out as relative motion for games.
 - **Keyboard**: hardware keys come through `pressesBegan`/`Ended`. `UIKey.keyCode` is
   already a USB HID usage, so it goes out unmapped, modifiers included. The software
@@ -88,7 +90,7 @@ custom renderer). An iOS system backend can still come later for lower present l
 - **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
   `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
-  stick moves the pointer (left trigger slows it), right stick scrolls, A / B / X click
+  stick moves the pointer, right stick scrolls (left trigger slows both), A / B / X click
   left / right / middle, LB / RB are back / forward. The connect screen's "Gamepad
   controls mouse" switch sets it for the next session. During a session, holding Start
   (Menu) + Back (Options) for half a second switches modes, and so does Cmd-G; a badge at

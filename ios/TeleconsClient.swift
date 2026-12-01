@@ -613,6 +613,7 @@ final class StreamView: UIView, UIKeyInput {
         cursor.isHidden = false
     }
     private var softKeyboard = false
+    private lazy var fling = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
     private var held: UInt32 = 0 // the button a touch is holding down (0: none)
 
     init() {
@@ -625,11 +626,15 @@ final class StreamView: UIView, UIKeyInput {
 
         // Pointer (trackpad or mouse) hover: absolute moves.
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
-        // Two-finger drag, or the trackpad and wheel: scroll.
-        let scroll = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
-        scroll.minimumNumberOfTouches = 2
-        scroll.allowedScrollTypesMask = .all
-        addGestureRecognizer(scroll)
+        // Two-finger drag or trackpad: scroll, with momentum after the fingers lift.
+        fling.minimumNumberOfTouches = 2
+        fling.allowedScrollTypesMask = .continuous
+        addGestureRecognizer(fling)
+        // Mouse wheel: scroll by its notches, no momentum (touches can't start this one).
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
+        wheel.maximumNumberOfTouches = 0
+        wheel.allowedScrollTypesMask = .discrete
+        addGestureRecognizer(wheel)
         // Two-finger tap: right click.
         let right = UITapGestureRecognizer(target: self, action: #selector(rightClick(_:)))
         right.numberOfTouchesRequired = 2
@@ -662,6 +667,7 @@ final class StreamView: UIView, UIKeyInput {
     // pointer goes there and the button follows the touch. The secondary pointer button
     // is the right button.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        stopMomentum() // a touch stops a fling, as it does in a scroll view
         guard let t = touches.first, event?.allTouches?.count == 1, held == 0 else { return releaseHeld() }
         Telecons.shared.send(absolute(t.location(in: self)))
         let secondary = t.type == .indirectPointer && event?.buttonMask.contains(.secondary) == true
@@ -682,16 +688,76 @@ final class StreamView: UIView, UIKeyInput {
         held = 0
     }
 
+    private var lastHover = CGPoint.zero
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
-        if g.state == .changed || g.state == .began { Telecons.shared.send(absolute(g.location(in: self))) }
+        guard g.state == .changed || g.state == .began else { return }
+        let p = g.location(in: self)
+        // Moving the pointer means a finger is on the trackpad again: that stops a fling.
+        if hypot(p.x - lastHover.x, p.y - lastHover.y) > 1 { stopMomentum() }
+        lastHover = p
+        Telecons.shared.send(absolute(p))
+    }
+
+    @objc private func scroll(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began:
+            stopMomentum()
+            scrollRest = .zero
+            releaseHeld()
+        case .ended where g === fling:
+            startMomentum(g.velocity(in: self))
+        default: break
+        }
+        let t = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        scrollBy(t)
+    }
+
+    // Momentum: after a fling the scroll keeps going and slows down the way a
+    // UIScrollView's does (its .normal rate: the speed falls by 0.998 every millisecond),
+    // one step per display frame, until it is slow or a touch, pointer move or new scroll
+    // stops it. The host gets plain scroll deltas, so it needs nothing new.
+    private var momentum: CADisplayLink?
+    private var velocity = CGPoint.zero // points per second
+    private var lastTick: CFTimeInterval = 0
+
+    private func startMomentum(_ v: CGPoint) {
+        stopMomentum()
+        guard hypot(v.x, v.y) > 100 else { return } // a stop, not a fling
+        velocity = v
+        lastTick = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(momentumStep))
+        link.add(to: .main, forMode: .common)
+        momentum = link
+    }
+
+    private func stopMomentum() {
+        momentum?.invalidate() // the link holds this view: let it go
+        momentum = nil
+    }
+
+    @objc private func momentumStep() {
+        let now = CACurrentMediaTime()
+        let ms = (now - lastTick) * 1000
+        lastTick = now
+        let rate = Double(UIScrollView.DecelerationRate.normal.rawValue)
+        let k = pow(rate, ms)
+        // The distance over this step: the integral of v·rate^t, t in milliseconds.
+        let d = CGFloat((k - 1) / log(rate) / 1000)
+        scrollBy(CGPoint(x: velocity.x * d, y: velocity.y * d))
+        velocity.x *= CGFloat(k)
+        velocity.y *= CGFloat(k)
+        if hypot(velocity.x, velocity.y) < 20 { stopMomentum() }
+    }
+
+    override func willMove(toWindow w: UIWindow?) {
+        super.willMove(toWindow: w)
+        if w == nil { stopMomentum() }
     }
 
     private var scrollRest = CGPoint.zero
-    @objc private func scroll(_ g: UIPanGestureRecognizer) {
-        if g.state == .began { scrollRest = .zero; releaseHeld() }
-        // 10 points make one 120-unit notch; dragging down scrolls up (positive dy).
-        let t = g.translation(in: self)
-        g.setTranslation(.zero, in: self)
+    /// 10 points make one 120-unit notch; dragging down scrolls up (positive dy).
+    private func scrollBy(_ t: CGPoint) {
         scrollRest.x += t.x * 12
         scrollRest.y += t.y * 12
         let dx = Int32(scrollRest.x.rounded(.towardZero)), dy = Int32(scrollRest.y.rounded(.towardZero))
