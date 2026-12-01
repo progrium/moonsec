@@ -11,3 +11,4 @@ zig-pkg/
 .gate-ticket-*
 .fuzz*/
 ios/build/
+.local/
