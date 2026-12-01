@@ -79,8 +79,10 @@ custom renderer). An iOS system backend can still come later for lower present l
   points make a notch), a three-finger tap shows the on-screen keyboard, and a
   three-finger long press leaves the stream.
 - **iPad pointer**: hover gives absolute moves, clicks are touches of type
-  `.indirectPointer` (secondary button = right), and trackpad or wheel scrolling uses the
-  same pan. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
+  `.indirectPointer` (secondary button = right), and trackpad scrolling uses the same pan.
+  A two-finger drag or trackpad scroll keeps going after the fingers lift and slows down
+  at UIScrollView's `.normal` rate, until a touch, a pointer move or another scroll stops
+  it. A mouse wheel scrolls by its notches, with no momentum. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
   deltas go out as relative motion for games.
 - **Keyboard**: hardware keys come through `pressesBegan`/`Ended`. `UIKey.keyCode` is
   already a USB HID usage, so it goes out unmapped, modifiers included. The software
