@@ -72,17 +72,31 @@ $(APP): libs TeleconsClient.swift Info.plist $(ENTITLEMENTS)
 	@echo "built $(APP)"
 
 # ---- Simulator: create (once, by name), boot, install, launch ---------------------
-SIM_NAME ?= Telecons iPad
-SIM_TYPE ?= $(shell xcrun simctl list devicetypes | grep -E '^iPad Pro' | head -1 | sed -E 's/ .com[.]apple[.].*//')
-UUID_RE  := [0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}
+# The newest available iOS runtime and the newest iPad (an iPad Pro if there is one)
+# that runtime supports, from `simctl list -j runtimes`. Set SIM_TYPE (a name or id
+# from `xcrun simctl list devicetypes`) or SIM_RUNTIME (an id) to pick another.
+SIM_NAME    ?= Telecons iPad
+SIM_TYPE    ?=
+SIM_RUNTIME ?=
+UUID_RE     := [0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}
+SIM_PICK    := import json,sys; \
+  rs=[r for r in json.load(sys.stdin)["runtimes"] if r["name"].startswith("iOS ") and r.get("isAvailable")]; \
+  rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")]); \
+  r=([x for x in rs if x["identifier"]==sys.argv[1]] or rs or [None])[-1]; \
+  ts=[t for t in (r or {}).get("supportedDeviceTypes",[]) if t.get("productFamily")=="iPad"]; \
+  t=([x for x in ts if "iPad Pro" in x["name"]] or ts or [{"identifier":""}])[-1]; \
+  print(r["identifier"] if r else "-", t["identifier"] or "-")
 
 sim:
 	$(MAKE) PLATFORM=simulator
 	@set -e; \
-	xcrun simctl list runtimes | grep -q '^iOS ' || { \
-		echo "no iOS simulator runtime; install one with: xcodebuild -downloadPlatform iOS"; exit 1; }; \
-	U=$$(xcrun simctl list devices | grep -F "    $(SIM_NAME) (" | grep -oE '$(UUID_RE)' | head -1); \
-	if [ -z "$$U" ]; then echo "creating simulator '$(SIM_NAME)' ($(SIM_TYPE))"; U=$$(xcrun simctl create "$(SIM_NAME)" "$(SIM_TYPE)"); fi; \
+	set -- $$(xcrun simctl list -j runtimes | /usr/bin/python3 -c '$(SIM_PICK)' '$(SIM_RUNTIME)'); \
+	RT=$$1; TYPE='$(SIM_TYPE)'; [ -n "$$TYPE" ] || TYPE=$$2; \
+	[ "$$RT" != "-" ] || { \
+		echo "no available iOS simulator runtime; install one with: xcodebuild -downloadPlatform iOS"; exit 1; }; \
+	[ "$$TYPE" != "-" ] || { echo "no iPad device type for $$RT; set SIM_TYPE (see xcrun simctl list devicetypes)"; exit 1; }; \
+	U=$$(xcrun simctl list devices available | grep -F "    $(SIM_NAME) (" | grep -oE '$(UUID_RE)' | head -1); \
+	if [ -z "$$U" ]; then echo "creating simulator '$(SIM_NAME)' ($$TYPE, $$RT)"; U=$$(xcrun simctl create "$(SIM_NAME)" "$$TYPE" "$$RT"); fi; \
 	xcrun simctl boot $$U 2>/dev/null || true; \
 	open -a Simulator; \
 	xcrun simctl bootstatus $$U -b >/dev/null; \
