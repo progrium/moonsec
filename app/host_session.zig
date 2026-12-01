@@ -313,7 +313,8 @@ pub const HostSession = struct {
         const ctl = try gpa.create(rate.Controller);
         errdefer gpa.destroy(ctl);
         if (cfg.rate_control) {
-            ctl.reset(.{ .gcc = .{ .start_bps = @floatFromInt(cfg.bitrate_bps) }, .fps = @floatFromInt(cfg.fps) });
+            const start: f64 = @floatFromInt(cfg.bitrate_bps);
+            ctl.reset(.{ .gcc = .{ .start_bps = start, .app_limited_ceil_bps = start }, .fps = @floatFromInt(cfg.fps) });
         } else ctl.reset(.{});
         const ladder = rate.Ladder.init(.{ .width = cfg.width, .height = cfg.height, .fps = cfg.fps });
         const rec = shared_rec orelse blk: {
@@ -566,7 +567,7 @@ pub const HostSession = struct {
             s.stats.reconnects += 1;
             s.path_changed_at = now;
             s.log.add(now, .reconnect, p.relayed);
-            s.ctl.onPathChange();
+            s.ctl.onPathChange(s.restartBps(p));
             s.last_pacing = 0;
             s.applyPacing(now);
             s.resumeVideo(now, true);
@@ -575,7 +576,7 @@ pub const HostSession = struct {
             s.stats.path_changes += 1;
             s.path_changed_at = now;
             s.log.add(now, .path, p.relayed);
-            s.ctl.onPathChange();
+            s.ctl.onPathChange(s.restartBps(p));
             // A path closed under a stall: what we sent since is lost.
             if (s.paused_at != null) s.resumeVideo(now, false);
         }
@@ -590,6 +591,14 @@ pub const HostSession = struct {
             s.resumeVideo(now, false);
             s.log.add(now, .resume_, p.relayed);
         }
+    }
+
+    /// The rate a new path starts from at least: the start rate on a direct path, so a
+    /// target that a relay (or the stall before the switch) cut down comes back at once
+    /// instead of waiting on a still screen to prove the link; on a relay, where it is.
+    fn restartBps(s: *const HostSession, p: pipe_mod.PathStats) f64 {
+        if (!s.cfg.rate_control or p.relayed) return 0;
+        return @floatFromInt(s.cfg.bitrate_bps);
     }
 
     /// Send video again; the frames held (or, with `lost_in_flight`, any recent frame) are
@@ -665,6 +674,7 @@ pub const HostSession = struct {
             .max_height = d.caps.max_height,
             .fec_overhead = d.overhead,
         };
+        s.ladder.cfg.codec_factor = codecFactor(s.codec);
         const req = s.ladder.update(now, s.ctl.encoderBps(), s.limits);
         if (req.bitrate_bps != 0) {
             s.bitrate_bps = req.bitrate_bps;
@@ -674,6 +684,15 @@ pub const HostSession = struct {
             s.pending_reconfigure = r;
             s.ctl.setFrameRate(@floatFromInt(r.fps));
         }
+    }
+
+    /// The ladder's bits-per-pixel thresholds are for low-latency H.264; HEVC and AV1
+    /// look as good on about 0.65 of the bits (core/rate's README).
+    fn codecFactor(c: api.Codec) f64 {
+        return switch (c) {
+            .hevc, .av1 => 0.65,
+            else => 1.0,
+        };
     }
 
     /// Caps for the ladder. With `loss_policy`, each update takes them from

@@ -117,6 +117,21 @@ pub const Config = struct {
     /// delay). Acked-rate rules divide by it so an app-limited stream isn't
     /// read as a smaller link and spiral down.
     app_share: f64 = 1.0,
+    /// App-limited growth ceiling, bits per second; 0 = off. While the stream
+    /// sends well under the rate (a still screen: acked rate x 1.5 is below the
+    /// rate), the acked rate says nothing about the link, and capping the
+    /// increase at 1.5x it holds a rate that a cut took down for good: the
+    /// encoder has nothing to send, so nothing ever lifts the cap. Below this
+    /// ceiling an app-limited rate grows by `mult_increase` instead, whatever
+    /// the acked rate or the link-capacity estimate (also read from an
+    /// app-limited stream) say. The host sets it to its start rate, a rate it
+    /// was willing to send blind; a real overuse at the next busy frame still
+    /// cuts it to what got through.
+    app_limited_ceil_bps: f64 = 0,
+    /// Per second, while app-limited under that ceiling: from the 0.5 Mbit/s floor
+    /// back to 10 Mbit/s in about 16 s. Nothing is sent at the rate until content
+    /// moves, so this is no harder on the link than starting at the ceiling.
+    app_limited_increase: f64 = 1.2,
     /// Max ever kept in the trendline window.
     pub const max_window = 64;
 };
@@ -229,10 +244,12 @@ pub const Gcc = struct {
 
     /// The transport moved to another network path: its base delay, delay trend and link
     /// capacity are not the old path's. Restart the delay detector and forget the capacity
-    /// and loss window, but keep the rate (the new path is probed from where we were).
-    pub fn onPathChange(self: *Gcc) void {
+    /// and loss window. The rate is kept (the new path is probed from where we were), or
+    /// raised to `restart_bps` when the caller knows the new path is likely better (a
+    /// relay to a direct path) and the old path's cuts would otherwise hold it down.
+    pub fn onPathChange(self: *Gcc, restart_bps: f64) void {
         var g = Gcc.init(self.cfg);
-        g.bitrate = self.bitrate;
+        g.bitrate = std.math.clamp(@max(self.bitrate, restart_bps), self.cfg.min_bps, self.cfg.max_bps);
         g.in_ramp = false;
         g.last_change_us = self.last_change_us;
         g.last_decrease_us = self.last_decrease_us;
@@ -625,6 +642,9 @@ pub const Gcc = struct {
         switch (self.state) {
             .hold => {},
             .increase => {
+                const acked_cap: ?f64 = if (acked) |a| 1.5 * a + 10_000 else null;
+                const app_limited = !self.competing and self.bitrate < self.cfg.app_limited_ceil_bps and
+                    (if (acked_cap) |c| c < self.bitrate else false);
                 if (self.link_cap) |lc| {
                     if (acked) |a| {
                         if (a / 1000 > lc + 3 * @sqrt(self.link_var * lc)) self.link_cap = null;
@@ -632,6 +652,8 @@ pub const Gcc = struct {
                 }
                 if (self.in_ramp) {
                     r = r * std.math.pow(f64, 2.0, dt_s * 10.0);
+                } else if (app_limited) {
+                    r *= std.math.pow(f64, self.cfg.app_limited_increase, dt_s);
                 } else if (self.link_cap != null and !self.competing) {
                     // Additive: about one packet per response time.
                     const bits_per_frame = r / 30.0;
@@ -656,7 +678,9 @@ pub const Gcc = struct {
                 } else {
                     r += @max(r * (std.math.pow(f64, self.cfg.mult_increase, dt_s) - 1), 1000.0 * dt_s);
                 }
-                if (acked) |a| r = @min(r, 1.5 * a + 10_000);
+                if (app_limited) {
+                    r = @min(r, self.cfg.app_limited_ceil_bps);
+                } else if (acked_cap) |c| r = @min(r, c);
                 r = @max(r, self.bitrate); // the acked cap never lowers the rate
             },
             .decrease => {

@@ -45,6 +45,20 @@ S11b's real-qdisc runs added three more (all on by default; see
   can raise the estimate above the median, so under fair queueing the
   train sees the link free up instead of reading our share forever.
 
+Two more keep a still screen from pinning the stream low after a cut (a
+desktop sends little while nothing moves, and GCC caps its increase at 1.5x
+the acked rate, so a cut target never grew back and the ladder stayed at its
+bottom rung):
+
+- **App-limited ceiling** (`app_limited_ceil_bps`, off by default; the host
+  sets it to its start rate). While 1.5x the acked rate is below the rate, the
+  rate grows by `app_limited_increase` (1.2x a second) up to the ceiling,
+  ignoring the acked cap and the app-limited link-capacity estimate. A busy
+  frame afterwards that the link can't carry is an ordinary overuse.
+- **Path restart.** `onPathChange(restart_bps)` raises the target to at least
+  `restart_bps`. The host passes its start rate on a move to a direct path,
+  so cuts a slow relay made don't carry over.
+
 `app_share` is the share of the target the encoder sends. The acked-rate
 rules divide by it, so an app-limited stream isn't read as a smaller link.
 
@@ -75,12 +89,13 @@ if (req.reconfigure) |r| { encoder.configure(... r.width, r.height, r.fps ...); 
 Rungs are the capture size, then 1440/1080/900/720/540/432/360 lines below
 it at full frame rate, then 45 and 30 fps at the smallest size. It steps down
 when bits per pixel fall under 0.05 for 1 s, jumping straight to the first
-rung with enough bits so a halving costs one keyframe, and steps up one rung
-at a time when the next rung up would get 0.08, held 4 s, with at least 2 s
+rung with enough bits so a halving costs one keyframe. It steps up when the
+next rung up would get 0.08, held 4 s, straight to the highest rung that would
+(so coming back from the bottom is one keyframe too), with at least 2 s
 between reconfigures. Coming back, frame rate returns before resolution.
 `Limits` are relay mode's caps (bitrate, a height it moves under at once) and
 the FEC overhead the budget leaves room for. The thresholds are a guess for
-low-latency H.264; scale them with `codec_factor` for HEVC/AV1, and check
+low-latency H.264; `codec_factor` scales them for HEVC/AV1 (the host uses 0.65), and check
 them against NVENC's ladder test (does a resolution change force an IDR, how
 many frames to settle) on the Windows host.
 

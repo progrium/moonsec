@@ -8,8 +8,9 @@
 //! bits per pixel at the current size fall too low, the picture looks better
 //! smaller, so the ladder steps down to a lower resolution. Only at the
 //! lowest resolution does it give up frame rate. Going back up runs the
-//! other way: frame rate first, then resolution, one rung at a time and only
-//! when the next rung up would still have bits to spare.
+//! other way: frame rate first, then resolution, only when the next rung up
+//! would still have bits to spare, and then straight to the highest rung that
+//! would.
 //!
 //! A resolution or frame-rate change is a reconfigure, which costs a
 //! keyframe on most encoders, so changes are held back: a step down waits
@@ -170,10 +171,13 @@ pub const Ladder = struct {
                 if (l.down_since_us < 0) l.down_since_us = now_us;
                 if (spaced and now_us - l.down_since_us >= l.cfg.hold_down_us) next = l.fitFrom(l.cur + 1, b);
             } else l.down_since_us = -1;
-            // Up: the next rung up would still have bits to spare.
+            // Up: the next rung up would still have bits to spare. After the hold, go
+            // straight to the highest rung that would (frame rate first, as the rungs
+            // are ordered), so coming back from the bottom costs one keyframe and one
+            // hold, not one per rung.
             if (l.cur > top and l.bpp(b, l.rungs[l.cur - 1]) >= l.cfg.up_bpp) {
                 if (l.up_since_us < 0) l.up_since_us = now_us;
-                if (spaced and now_us - l.up_since_us >= l.cfg.hold_up_us) next = l.cur - 1;
+                if (spaced and now_us - l.up_since_us >= l.cfg.hold_up_us) next = l.climbTo(top, b);
             } else l.up_since_us = -1;
         }
 
@@ -192,6 +196,13 @@ pub const Ladder = struct {
             req.bitrate_bps = nb;
         }
         return req;
+    }
+
+    /// The highest rung from the current one up to `top` that would get `up_bpp`.
+    fn climbTo(l: *const Ladder, top: usize, b: f64) usize {
+        var i = l.cur;
+        while (i > top and l.bpp(b, l.rungs[i - 1]) >= l.cfg.up_bpp) i -= 1;
+        return i;
     }
 
     /// The first rung from `from` down with enough bits, or the bottom one.
@@ -264,20 +275,37 @@ test "frame rate goes only after the lowest resolution" {
     }
     // 0.5 Mbit/s: 360p at 30 fps (0.072 bpp) is the bottom.
     try testing.expect(last.?.eql(.{ .width = 640, .height = 360, .fps = 30 }));
-    // Coming back, frame rate returns before resolution.
+    // Coming back with bits to spare: one step, held 4 s, straight to the top.
     var ups: [8]Rung = undefined;
     var nu: usize = 0;
+    const back = t;
+    var first_up: i64 = 0;
     while (t < 60 * S) : (t += 100_000) {
         if (l.update(t, 20e6, .{}).reconfigure) |r| {
+            if (nu == 0) first_up = t;
             ups[nu] = r;
             nu += 1;
         }
     }
-    try testing.expect(ups[0].eql(.{ .width = 640, .height = 360, .fps = 45 }));
-    try testing.expect(ups[1].eql(.{ .width = 640, .height = 360, .fps = 60 }));
-    try testing.expect(ups[nu - 1].eql(.{ .width = 1920, .height = 1080, .fps = 60 }));
-    // One rung at a time, each held 4 s.
-    try testing.expectEqual(@as(usize, 7), nu);
+    try testing.expectEqual(@as(usize, 1), nu);
+    try testing.expect(ups[0].eql(.{ .width = 1920, .height = 1080, .fps = 60 }));
+    try testing.expect(first_up - back >= 4 * S and first_up - back < 5 * S);
+}
+
+test "coming back with some bits: frame rate returns before resolution" {
+    var l = ladder1080();
+    var t: i64 = 0;
+    while (t < 10 * S) : (t += 100_000) _ = l.update(t, 500_000, .{});
+    try testing.expectEqual(@as(u32, 30), l.current().fps);
+    // 1.2 Mbit/s: 360p60 gets 0.087 bpp, 432p60 only 0.060.
+    var last: ?Rung = null;
+    var n: usize = 0;
+    while (t < 40 * S) : (t += 100_000) if (l.update(t, 1.2e6, .{}).reconfigure) |r| {
+        last = r;
+        n += 1;
+    };
+    try testing.expectEqual(@as(usize, 1), n);
+    try testing.expect(last.?.eql(.{ .width = 640, .height = 360, .fps = 60 }));
 }
 
 test "hysteresis: a rate between the thresholds holds the rung" {
@@ -300,7 +328,7 @@ test "relay limits: height cap at once, bitrate cap and FEC room in the budget" 
     // It doesn't climb back over the cap.
     var t: i64 = 200_000;
     while (t < 20 * S) : (t += 100_000) try testing.expect(l.update(t, 20e6, lim).reconfigure == null);
-    // Cap lifted: back up, one rung at a time.
+    // Cap lifted: back up.
     var top: u32 = 0;
     while (t < 40 * S) : (t += 100_000) if (l.update(t, 20e6, .{}).reconfigure) |x| {
         top = x.height;

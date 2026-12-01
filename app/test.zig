@@ -311,8 +311,8 @@ test "switches on a lossy WAN: configs and the IDR get through or are repaired" 
 test "the rate ladder resizes the stream end to end" {
     // 960x540 at 60 fps needs ~1.55 Mbit/s before the ladder steps down. The downlink
     // drops from 4 to 1.2 Mbit/s at 3 s and comes back at 8 s; the ladder steps down to
-    // 640x360 (and 45 fps), then back up rung by rung, each step a mid-stream config the
-    // client's decoder follows.
+    // 640x360 (and 45 fps), then back up to the top in one step, each step a
+    // mid-stream config the client's decoder follows.
     const r = try simrun.run(std.testing.allocator, .{
         .seed = 4,
         .profile = .clean,
@@ -326,13 +326,65 @@ test "the rate ladder resizes the stream end to end" {
         .downlink_steps = &.{ .{ .t_us = 0, .bps = 4e6 }, .{ .t_us = 3_000_000, .bps = 1.2e6 }, .{ .t_us = 8_000_000, .bps = 4e6 } },
     }, null);
     errdefer printRun(r);
-    try std.testing.expect(r.host.reconfigures >= 3);
+    try std.testing.expect(r.host.reconfigures >= 2);
     try std.testing.expectEqual(r.host.reconfigures, r.client.config_changes);
     // Every size change reconfigured the decoder (frame-rate-only steps need not).
     try std.testing.expect(r.client.decoder_reconfigures >= 2);
     try std.testing.expectEqual(@as(u64, 0), r.client.corrupt);
     try std.testing.expectEqual(@as(u64, 0), r.client.unreadable);
     // Back at the top by the end.
+    try std.testing.expectEqual(@as(u32, 960), r.client.width);
+    try std.testing.expectEqual(@as(u32, 540), r.client.height);
+    try std.testing.expectEqual(@as(u32, 60), r.host.fps);
+}
+
+test "the rate ladder climbs back on a still screen after a dip" {
+    // A dip to 0.6 Mbit/s takes the ladder to the bottom; the link comes back as the
+    // screen goes still. A still screen sends a repeat every 100 ms, far under the rate,
+    // so the acked rate can't lift the target: before the app-limited ceiling the stream
+    // stayed at 640x360 until something moved.
+    const r = try simrun.run(std.testing.allocator, .{
+        .seed = 5,
+        .profile = .clean,
+        .seconds = 30,
+        .width = 960,
+        .height = 540,
+        .bitrate_bps = 3_000_000,
+        .rate_control = true,
+        .audio = false,
+        .downlink_queue_bytes = 60_000,
+        .downlink_steps = &.{ .{ .t_us = 0, .bps = 4e6 }, .{ .t_us = 3_000_000, .bps = 0.6e6 }, .{ .t_us = 7_000_000, .bps = 4e6 } },
+        .still = &.{.{ .from_us = 7_000_000, .until_us = 30_000_000 }},
+    }, null);
+    errdefer printRun(r);
+    try std.testing.expect(r.host.reconfigures >= 2);
+    try std.testing.expectEqual(@as(u64, 0), r.client.corrupt);
+    try std.testing.expectEqual(@as(u64, 0), r.client.unreadable);
+    try std.testing.expectEqual(@as(u32, 960), r.client.width);
+    try std.testing.expectEqual(@as(u32, 540), r.client.height);
+    try std.testing.expectEqual(@as(u32, 60), r.host.fps);
+}
+
+test "the rate ladder climbs back when a slow relay hands over to the direct path" {
+    // The stream starts direct, moves to a relay at 2.3 s that carries only 0.6 Mbit/s
+    // (the ladder goes to the bottom), and the direct path is back at about 8.5 s with
+    // the screen still. The new direct path restarts the target from the start rate.
+    const r = try runPath(.{
+        .seed = 6,
+        .profile = .lan,
+        .seconds = 20,
+        .width = 960,
+        .height = 540,
+        .bitrate_bps = 3_000_000,
+        .rate_control = true,
+        .audio = false,
+        .downlink_queue_bytes = 60_000,
+        .downlink_steps = &.{ .{ .t_us = 0, .bps = 6e6 }, .{ .t_us = 2_300_000, .bps = 0.6e6 }, .{ .t_us = 8_500_000, .bps = 6e6 } },
+        .still = &.{.{ .from_us = 8_000_000, .until_us = 20_000_000 }},
+        .path = .{ .idle_us = 300_000, .flaps = &.{.{ .at_us = 2_000_000, .outage_us = 6_000_000 }} },
+    });
+    try std.testing.expect(r.host.path_changes >= 2);
+    try std.testing.expect(r.host.reconfigures >= 2);
     try std.testing.expectEqual(@as(u32, 960), r.client.width);
     try std.testing.expectEqual(@as(u32, 540), r.client.height);
     try std.testing.expectEqual(@as(u32, 60), r.host.fps);
