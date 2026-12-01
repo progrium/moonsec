@@ -10,3 +10,4 @@ shim/THIRD_PARTY_NOTICES.md
 zig-pkg/
 .gate-ticket-*
 .fuzz*/
+ios/build/

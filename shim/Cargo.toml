@@ -33,3 +33,7 @@ debug = false
 
 [profile.dev]
 panic = "abort"
+
+# netdev 0.46.3 does not build for iOS (third_party/netdev/PATCHED.md).
+[patch.crates-io]
+netdev = { path = "../third_party/netdev" }

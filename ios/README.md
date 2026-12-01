@@ -85,53 +85,53 @@ custom renderer). An iOS system backend can still come later for lower present l
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
   `SESSION_ENDED` returns to the connect screen.
 
-## Building it (on a Mac with Xcode)
+## Building it
 
-1. **libtelecons for iOS.** The Zig side cross-compiles. From Linux, with Zig's Darwin
-   headers standing in for the SDK (`-Dsdk=DIR`, where `DIR/usr/include` is Zig's
-   `lib/libc/include/any-darwin-any`), `zig build abi-sim -Dtarget=aarch64-ios` produces an
-   arm64 Mach-O `libtelecons-sim.a` (platform ios, minos 15.0, all 39 `telecons_*` exports).
-   Only the shared library fails there, because it needs the SDK's `libSystem`. Two small
-   build fixes are in this branch: libopus gets the SDK's headers on iOS (Zig ships no
-   iOS libc headers), and `rustTriple`, `sharedName`, `artifactSuffix` and `linkShim` know
-   `.ios`. On the Mac:
+There is no Xcode project, as in [NineSwift](https://github.com/progrium/NineSwift): a
+[Makefile](Makefile) builds the libraries with zig, compiles the Swift file with `swiftc`
+against `include/telecons.h`, puts `Telecons.app` together with [Info.plist](Info.plist)
+and signs it. You need macOS with Xcode installed (for the iOS SDKs, `simctl` and
+`devicectl`), Zig, and the Rust iOS targets, once:
 
-   ```sh
-   rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # inside shim/ (pinned toolchain)
-   zig build abi -Dtarget=aarch64-ios -Doptimize=fast \
-       --sysroot "$(xcrun --sdk iphoneos --show-sdk-path)" --prefix out-ios
-   zig build abi -Dtarget=aarch64-ios-simulator -Doptimize=fast \
-       --sysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" --prefix out-ios-sim
-   ```
+```sh
+cd shim && rustup target add aarch64-apple-ios aarch64-apple-ios-sim && cd ..
+```
 
-   build.zig finds the SDK's headers and libraries with `xcrun` on a Mac; `-Dsdk=PATH`
-   picks another SDK (since Zig 0.17 a build script can't read `--sysroot`, which still
-   goes to the compiler and linker). You only need `libtelecons.a` and `libiroh_shim.a` from each. iOS apps can't load
-   loose dylibs, and the step also builds the shared library, which you can ignore if it
-   fails to link.
-2. **The iroh shim for iOS** is the one unverified piece. `cargo build --target
-   aarch64-apple-ios` gets through Rust but `ring`'s C build needs `xcrun` and the iOS
-   SDK, so it has to run on the Mac. iroh supports iOS (n0 ships Swift bindings), so this
-   is expected to work. The crate also lists `cdylib`, which is useless on iOS but harmless.
-3. **Package** both archives per platform into an XCFramework:
-   `libtool -static -o libtelecons-all.a libtelecons.a libiroh_shim.a`, then
-   `xcodebuild -create-xcframework -library out-ios/lib/libtelecons-all.a -headers include
-   -library out-ios-sim/lib/libtelecons-all.a -headers include -output Telecons.xcframework`.
-4. **Xcode app target** (iOS 15+): add `TeleconsClient.swift`, the XCFramework, and a
-   bridging header with `#include "telecons.h"`. Link `SystemConfiguration`, `Security`,
-   `CoreFoundation` and `libresolv`/`libiconv` (the shim's native deps; check
-   `rustc --print native-static-libs`), plus `VideoToolbox`, `AVFoundation` and
-   `GameController`. Delete the template's scene and storyboard files, since the file
-   has its own `@main`.
-5. **Info.plist**: `NSLocalNetworkUsageDescription` (iroh's direct LAN paths trigger the
-   local network prompt), `UIApplicationSupportsIndirectInputEvents = YES` (pointer clicks
-   as touches), and `UIRequiresFullScreen = YES` on iPad, or handle resizing. No scene
-   manifest. If iroh's mDNS local discovery is enabled, add the multicast entitlement
-   (`com.apple.developer.networking.multicast`) or turn that discovery off for iOS.
+Then, from `ios/`:
+
+```sh
+make sim       # simulator build, boots an iPad simulator, installs and launches
+make           # just build/iOS-simulator/Telecons.app
+make device PROFILE=path/to/Telecons.mobileprovision   # a connected iPhone or iPad
+```
+
+`make` first runs `zig build abi-static -Dtarget=aarch64-ios.16.0[-simulator]
+-Doptimize=fast --prefix ../zig-out-ios-<platform>`. It builds `libtelecons.a`, and runs
+cargo for `libiroh_shim.a`. build.zig finds the SDK with `xcrun` (the device or simulator
+one, from the target). `SDK_PATH=...` (zig's `-Dsdk`) picks another. Don't pass
+`--sysroot` too: the linker puts it in front of the SDK paths again, and they come out
+doubled.
+
+A device build needs an Apple Development signing identity and a development provisioning
+profile for the device (developer.apple.com: an App ID, the device, an iOS App Development
+profile). The bundle ID and entitlements are read from the profile. `SIGN_ID` and `DEVICE`
+override the identity and device it picks.
+
+Two build fixes made this work:
+- iroh's `netdev` 0.46.3 does not compile for iOS (`libc` has `in6_ifreq` for macOS
+  only), so `shim/Cargo.toml` patches in a copy with that one function gated
+  ([third_party/netdev/PATCHED.md](../third_party/netdev/PATCHED.md)).
+- `abi-static` installs only the static library and the shim archive, which is all an
+  app links.
+
+Info.plist covers the local network prompt (`NSLocalNetworkUsageDescription`), pointer
+clicks as touches (`UIApplicationSupportsIndirectInputEvents`), full screen, and no
+scene manifest. If iroh's mDNS local discovery is turned on later, the app also needs the
+multicast entitlement (`com.apple.developer.networking.multicast`).
 
 ## Known gaps and risks
 
-- **Not compiled.** Expect a few Swift and C bridging fixes on the first Xcode build:
+- **Not compiled yet.** Expect a few Swift and C bridging fixes on the first build:
   how the macro constants import (`TELECONS_VIDEO_FAILED` is written as `-1`), and the
   optionality of the function-pointer fields.
 - **Audio**: the app backend plays none yet. The next ABI step is an `on_audio` PCM callback
