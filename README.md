@@ -25,6 +25,18 @@ telecons status                           # version, features, state directory, 
 telecons help                             # every option
 ```
 
+When the stream changes, `-v` says why. It adds full stats every 2 s and the rate
+log: each resolution step on the ladder with its reason (a cap, too few bits per pixel, or
+spare bits on the rung above), the controller's state behind the budget, each rate cut and
+its cause (delay rising, loss, queue drain, competing traffic), loss-policy changes, path
+changes, and each reconfigure with where it came from. `-vv` or `TELECONS_LOG` turn on more:
+
+```sh
+telecons share -v                            # stats plus the rate log
+TELECONS_LOG=rate=debug,iroh=debug telecons share   # LEVEL or scope=LEVEL; iroh= is the Rust side
+telecons connect desktop --json              # one JSON object per line: events, stats and logs
+```
+
 Defaults live in `config.toml` in the state directory (`telecons status` prints both):
 top-level keys, then `[share]`, `[connect]` or `[pair]`, then `[host.NAME]` for `connect`;
 `$TELECONS_RELAY` and the command line win over it. Keys are the long options:
