@@ -846,7 +846,7 @@ fn fuzzOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
 fn addOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Opus {
     const src = b.dependency("opus", .{});
     const lib = @import("codec/opus/libopus.zig").library(b, src, target, optimize);
-    // Zig ships no iOS libc headers: they come from the SDK (--sysroot, see examples/ios).
+    // Zig ships no iOS libc headers: they come from the SDK (--sysroot, see ios/README.md).
     if (target.result.os.tag == .ios) addMacosSdkPaths(b, lib.root_module, target);
     const translate = b.addTranslateC(.{ .root_source_file = b.path("codec/opus/ctl.h"), .target = target, .optimize = optimize });
     translate.addIncludePath(src.path("include"));

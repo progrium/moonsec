@@ -2,7 +2,7 @@
 
 A minimal telecons client for iPhone and iPad in one Swift file,
 [TeleconsClient.swift](TeleconsClient.swift), on the public C ABI
-([include/telecons.h](../../include/telecons.h)). Status: **draft, not yet built on a Mac**.
+([include/telecons.h](../include/telecons.h)). Status: **draft, not yet built on a Mac**.
 The ABI addition it needs is implemented and tested over the loopback; the Swift side has
 not been compiled.
 

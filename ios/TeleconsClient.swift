@@ -8,7 +8,7 @@
 // on_video, which decodes it synchronously and returns whether it worked, so the
 // library's loss recovery stays exact.
 //
-// Build: see examples/ios/README.md (an Xcode app target, this file, a bridging header
+// Build: see ios/README.md (an Xcode app target, this file, a bridging header
 // that includes telecons.h, and libtelecons.a + libiroh_shim.a built for iOS).
 //
 // Not here yet: audio (the app backend plays none), AV1 (VideoToolbox needs an av1C
