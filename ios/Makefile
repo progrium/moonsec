@@ -37,14 +37,15 @@ else
 endif
 
 PREFIX := $(abspath $(ROOT))/zig-out-ios-$(PLATFORM)
-LIBS   := $(PREFIX)/lib/libtelecons.a $(PREFIX)/lib/libiroh_shim.a
+LIBS   := $(PREFIX)/lib/libtelecons.a $(PREFIX)/lib/libopus.a $(PREFIX)/lib/libiroh_shim.a
 APP    := build/iOS-$(PLATFORM)/Telecons.app
 
-# What the Swift file and the two archives use. The shim's part comes from
-# `rustc --print native-static-libs` (Security, CoreFoundation, SystemConfiguration, iconv).
+# What the Swift file and the archives use. The shim's part is what its undefined
+# symbols need: Security, CoreFoundation, SystemConfiguration, Network (netwatch's path
+# monitor), the Objective-C runtime and iconv.
 FRAMEWORKS := UIKit AVFoundation VideoToolbox CoreMedia CoreVideo GameController \
-              Security CoreFoundation SystemConfiguration
-LINK := $(LIBS) $(foreach f,$(FRAMEWORKS),-framework $(f)) -liconv -lresolv
+              Security CoreFoundation SystemConfiguration Network
+LINK := $(LIBS) $(foreach f,$(FRAMEWORKS),-framework $(f)) -lobjc -liconv -lresolv
 
 all: $(APP)
 

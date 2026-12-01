@@ -184,6 +184,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    addIosSdkIncludes(b, translate, target);
 
     const iroh_mod = b.addModule("iroh", .{
         .root_source_file = b.path("transport/iroh.zig"),
@@ -363,6 +364,7 @@ pub fn build(b: *std.Build) void {
         .iroh_pipe = iroh_pipe_mod,
         .linux_uinput = linux_uinput_mod,
         .shim_archive = if (shim_link == .static and !(target.result.os.tag == .windows and target.result.abi == .msvc)) shim.lib_dir.path(b, "libiroh_shim.a") else null,
+        .opus = opus.lib,
     };
     const abi_out = @import("abi/build.zig").add(b, target, optimize, abi_deps, test_step);
 

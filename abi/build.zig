@@ -30,6 +30,9 @@ pub const Deps = struct {
     iroh_pipe: *std.Build.Module,
     /// The shim's static library, installed next to libtelecons.a (static consumers link both).
     shim_archive: ?std.Build.LazyPath,
+    /// libopus. The static library leaves it out (Zig doesn't merge archives), so
+    /// abi-static installs it next to libtelecons.a.
+    opus: *std.Build.Step.Compile,
     /// platform/linux/uinput.zig (the Linux backends share it).
     linux_uinput: *std.Build.Module,
 };
@@ -98,9 +101,10 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.O
     abi.dependOn(&b.addInstallArtifact(full.shared, .{}).step);
     if (deps.shim_archive) |a| abi.dependOn(&b.addInstallLibFile(a, "libiroh_shim.a").step);
     // Static only: what an iOS app links (ios/Makefile). No shared library to link.
-    const abi_static = b.step("abi-static", "Install the C ABI's static library, the shim archive and telecons.h (builds the shim)");
+    const abi_static = b.step("abi-static", "Install the C ABI's static library, libopus.a, the shim archive and telecons.h (builds the shim)");
     abi_static.dependOn(&install_header.step);
     abi_static.dependOn(&b.addInstallArtifact(full.static, .{}).step);
+    abi_static.dependOn(&b.addInstallArtifact(deps.opus, .{}).step);
     if (deps.shim_archive) |a| abi_static.dependOn(&b.addInstallLibFile(a, "libiroh_shim.a").step);
 
     // --- tests (no shim) ---

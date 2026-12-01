@@ -117,12 +117,24 @@ profile for the device (developer.apple.com: an App ID, the device, an iOS App D
 profile). The bundle ID and entitlements are read from the profile. `SIGN_ID` and `DEVICE`
 override the identity and device it picks.
 
-Two build fixes made this work:
-- iroh's `netdev` 0.46.3 does not compile for iOS (`libc` has `in6_ifreq` for macOS
-  only), so `shim/Cargo.toml` patches in a copy with that one function gated
-  ([third_party/netdev/PATCHED.md](../third_party/netdev/PATCHED.md)).
-- `abi-static` installs only the static library and the shim archive, which is all an
-  app links.
+What it links: `libtelecons.a`, `libopus.a` (Zig doesn't merge it into libtelecons.a),
+and `libiroh_shim.a`, plus UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo,
+GameController, Security, CoreFoundation, SystemConfiguration, Network, `-lobjc`,
+`-liconv` and `-lresolv`. `zig build abi-static` installs the three archives and the
+header, and nothing else.
+
+Two of iroh's dependencies don't compile for iOS as published, because `libc` gives some
+Apple definitions to macOS only. `shim/Cargo.toml` patches in fixed copies:
+- `netdev` 0.46.3 uses `in6_ifreq` ([third_party/netdev/PATCHED.md](../third_party/netdev/PATCHED.md)).
+- `netwatch` 0.19.3 uses the routing-socket constants `RTM_*`/`RTAX_*`
+  ([third_party/netwatch/PATCHED.md](../third_party/netwatch/PATCHED.md)).
+
+How far this has been checked without a Mac: on Linux, with `zig cc` standing in for
+Xcode's clang and Zig's Darwin headers for the SDK, the whole shim compiles for
+`aarch64-apple-ios` and `aarch64-apple-ios-sim`. `zig build abi-static` produces all three
+archives for both targets. They have no duplicate symbols, and everything they leave
+undefined is in libSystem or the frameworks above. Not checked: the final link and the
+Swift compile, which need the real SDK.
 
 Info.plist covers the local network prompt (`NSLocalNetworkUsageDescription`), pointer
 clicks as touches (`UIApplicationSupportsIndirectInputEvents`), full screen, and no
