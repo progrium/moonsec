@@ -133,6 +133,9 @@ enum {
  * created on the first access unit that carries parameter sets, and recreated when
  * they change in a way the session can't take. */
 macc_status macc_decoder_create(uint32_t codec, int hardware, macc_decoder **out);
+/* Output 10-bit pictures (P010-like 'x420' buffers) for a 10-bit stream (HEVC Main10);
+ * before the first access unit. */
+void macc_decoder_set_ten_bit(macc_decoder *dec, int on);
 void macc_decoder_destroy(macc_decoder *dec);
 /* 1 when the current session decodes in hardware (kVTDecompressionPropertyKey_
  * UsingHardwareAcceleratedVideoDecoder), 0 otherwise or before the first session. */
@@ -182,6 +185,13 @@ int macc_presenter_uses_layer(macc_presenter *p);
 /* Follows the window's size: resizes the drawables when it changed. */
 void macc_presenter_sync_size(macc_presenter *p);
 void macc_presenter_set_mode(macc_presenter *p, uint32_t mode);
+/* HDR10 output: the layer becomes 10-bit (BGR10A2) in the ITU-R 2100 PQ colour space with
+ * extended dynamic range, so PQ-coded BT.2020 pictures are shown as they are; the overlay
+ * and tiles are mapped to SDR white (203 cd/m2) in it. Off: back to 8-bit SDR. The
+ * offscreen target stays 8-bit. */
+void macc_presenter_set_hdr(macc_presenter *p, int on);
+/* 1 when the screen the window is on (or the main screen) can show HDR now. */
+int macc_screen_hdr(macc_window *win);
 /* Takes the next drawable (waiting up to `timeout_ms`; MACC_E_TIMEOUT) if none is
  * held, then draws `frame` (NULL: clear to black), the tile layer while it is shown,
  * and the overlay, if one was set, into it and commits the GPU work. Does not present. */

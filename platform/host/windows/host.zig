@@ -83,6 +83,10 @@ pub const Capture = struct {
     rect: [4]i32 = .{ 0, 0, 0, 0 },
     /// The damage of the last frame (`last.damage` points here).
     damage_buf: [max_damage]api.Rect = undefined,
+    /// Capturing an HDR display in HDR: frames are rgb10a2, PQ BT.2020 (capture.c).
+    hdr: bool = false,
+    /// Told whether frames are HDR, so its caps offer HDR10 and HEVC 10-bit only then.
+    encoder: ?*Encoder = null,
 
     pub const max_damage = 64;
 
@@ -90,12 +94,28 @@ pub const Capture = struct {
         self.stop();
         self.cfg = cfg;
         var dup: ?*c.msw_dup = null;
-        const hr = c.msw_dup_create(dev(self.d3d), cfg.display, &dup);
+        const hr = c.msw_dup_create_hdr(dev(self.d3d), cfg.display, @intFromBool(cfg.hdr), &dup);
         if (!ok(hr)) return hrError("DuplicateOutput", hr);
         self.dup = dup;
         c.msw_dup_size(dup, &self.width, &self.height);
         c.msw_dup_desktop_rect(dup, &self.rect[0], &self.rect[1], &self.rect[2], &self.rect[3]);
-        return .{ .width = self.width, .height = self.height };
+        var info: c.msw_hdr_info = undefined;
+        self.hdr = c.msw_dup_hdr(dup, &info) != 0;
+        if (self.encoder) |e| e.hdr_input = self.hdr;
+        if (!self.hdr) return .{ .width = self.width, .height = self.height };
+        log.info("capturing in HDR (PQ BT.2020, peak {d} cd/m2)", .{info.max_luminance / 10000});
+        return .{
+            .width = self.width,
+            .height = self.height,
+            .color = .hdr10,
+            .hdr = if (info.has_metadata != 0) .{
+                .primaries = info.primaries,
+                .white = info.white,
+                .max_luminance = info.max_luminance,
+                .min_luminance = info.min_luminance,
+                .max_fall = info.max_fall,
+            } else null,
+        };
     }
 
     pub fn acquire(self: *Capture, timeout_us: api.Micros) api.Error!?api.CapturedFrame {
@@ -125,7 +145,10 @@ pub const Capture = struct {
             }
             self.seq += 1;
             self.last = .{
-                .image = .{ .width = f.width, .height = f.height, .format = .bgra8, .gpu = f.texture },
+                .image = if (f.hdr != 0)
+                    .{ .width = f.width, .height = f.height, .format = .rgb10a2, .color = .hdr10, .gpu = f.texture }
+                else
+                    .{ .width = f.width, .height = f.height, .format = .bgra8, .gpu = f.texture },
                 .seq = self.seq,
                 .capture_start_us = start_us,
                 .captured_us = @intCast(f.present_ns / 1000),
@@ -220,6 +243,10 @@ pub const Encoder = struct {
     kind: EncoderKind,
     caps_: c.msw_enc_caps = undefined,
     cfg: ?api.EncoderConfig = null,
+    /// Capture delivers rgb10a2 PQ frames (an HDR display, HDR capture on). Without it
+    /// there is no HDR10 and no HEVC 10-bit: NVENC's HEVC takes 10-bit input only, while
+    /// AV1 converts 8-bit input to a 10-bit encode itself.
+    hdr_input: bool = false,
     slices: [max_slices][]const u8 = undefined,
 
     pub fn create(d3d: win.D3d, kind: EncoderKind) api.Error!Encoder {
@@ -245,8 +272,21 @@ pub const Encoder = struct {
 
     pub fn caps(self: *Encoder) api.EncoderCaps {
         c.msw_enc_caps_get(self.enc, &self.caps_); // the QP map block follows the configured codec
+        var coded: api.FormatCaps = .{};
+        inline for (.{ .{ "h264", 1 }, .{ "hevc", 2 }, .{ "av1", 3 } }) |e| {
+            var f: api.Formats = @bitCast(@as(u8, @truncate(self.caps_.formats[e[1]])));
+            if (!self.hdr_input) {
+                f.hdr10 = false;
+                if (e[1] != 3) {
+                    f.yuv420_10 = false;
+                    f.yuv444_10 = false;
+                }
+            }
+            @field(coded, e[0]) = f;
+        }
         return .{
-            .codecs = .{ .h264 = self.caps_.h264 != 0, .hevc = self.caps_.hevc != 0 },
+            .codecs = .{ .h264 = self.caps_.h264 != 0, .hevc = self.caps_.hevc != 0, .av1 = self.caps_.av1 != 0 },
+            .coded = coded,
             .ltr = self.caps_.ltr != 0,
             .max_slices = @intCast(@min(self.caps_.max_slices, max_slices)),
             .gpu_input = self.caps_.gpu_input != 0,
@@ -260,16 +300,33 @@ pub const Encoder = struct {
         const codec: u32 = switch (cfg.codec) {
             .h264 => c.MSW_CODEC_H264,
             .hevc => c.MSW_CODEC_HEVC,
+            .av1 => c.MSW_CODEC_AV1,
             else => return error.Unsupported,
         };
+        const cp = self.caps();
+        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@intFromEnum(cfg.codec)).supports(cfg.format)) return error.Unsupported;
+        var hdr: c.msw_hdr_metadata = std.mem.zeroes(c.msw_hdr_metadata);
+        if (cfg.format.hdr) |m| hdr = .{
+            .primaries = m.primaries,
+            .white = m.white,
+            .max_luminance = m.max_luminance,
+            .min_luminance = m.min_luminance,
+            .max_cll = m.max_cll,
+            .max_fall = m.max_fall,
+        };
         const cc: c.msw_enc_config = .{
+            .yuv444 = @intFromBool(cfg.format.chroma == .yuv444),
+            .bit_depth = cfg.format.bit_depth,
+            .hdr10 = @intFromBool(cfg.format.color == .hdr10),
+            .has_hdr_metadata = @intFromBool(cfg.format.hdr != null),
+            .hdr = hdr,
             .codec = codec,
             .width = cfg.width,
             .height = cfg.height,
             .fps = cfg.fps,
             .bitrate_bps = cfg.bitrate_bps,
             .slices = @min(@max(cfg.slices, 1), self.caps().max_slices),
-            .ltr = @intFromBool(cfg.ltr),
+            .ltr = @intFromBool(cfg.ltr and self.caps_.ltr_codec[codec] != 0),
         };
         const hr = c.msw_enc_configure(self.enc, &cc);
         if (!ok(hr)) return hrError("encoder configure", hr);
@@ -279,7 +336,12 @@ pub const Encoder = struct {
     pub fn encode(self: *Encoder, frame: *const api.CapturedFrame, params: api.EncodeParams) api.Error!?api.EncodedFrame {
         const cfg = self.cfg orelse return error.BackendFailed;
         const tex = frame.image.gpu orelse return error.Unsupported;
-        if (frame.image.format != .bgra8) return error.Unsupported;
+        const ten_in = cfg.format.color == .hdr10 or (cfg.codec == .hevc and cfg.format.bit_depth == 10);
+        switch (frame.image.format) {
+            .bgra8 => if (ten_in) return error.Unsupported,
+            .rgb10a2 => if (!ten_in) return error.Unsupported,
+            else => return error.Unsupported,
+        }
         const start_us = nowUs();
         const p: c.msw_enc_params = .{
             .force = switch (params.force) {
@@ -352,6 +414,12 @@ fn isVcl(codec: api.Codec, header: u8) bool {
 /// NALs (SPS, PPS, SEI, AUD) ride with the slice that follows them. Beyond `out.len`
 /// slices the rest go in the last one.
 pub fn splitSlices(codec: api.Codec, data: []const u8, out: [][]const u8) []const []const u8 {
+    // AV1: one temporal unit, one tile; it goes out whole.
+    if (codec == .av1 or out.len == 0) {
+        if (out.len == 0) return out[0..0];
+        out[0] = data;
+        return out[0..1];
+    }
     var n: usize = 0;
     var begin: usize = 0;
     var seen_vcl = false;
@@ -603,6 +671,7 @@ pub fn openHost(allocator: std.mem.Allocator, opts: Options) (api.Error || win.E
         .encoder = try Encoder.create(d3d, opts.encoder),
     };
     self.injector.capture = &self.capture;
+    self.capture.encoder = &self.encoder;
     var audio: ?api.AudioSource = null;
     if (opts.audio) {
         // Probe for a render device now so a machine without one gets a null `audio`.

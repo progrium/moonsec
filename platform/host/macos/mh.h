@@ -90,7 +90,7 @@ int mh_window_pixels(uint32_t id, uint32_t *w, uint32_t *h);
 int mh_window_focus(uint32_t id);
 
 /* CVPixelBuffer helpers (tests and the encoder's own scaling). Formats: */
-enum { MH_FMT_BGRA = 1, MH_FMT_NV12 = 2 };
+enum { MH_FMT_BGRA = 1, MH_FMT_NV12 = 2, MH_FMT_P010 = 3 /* 10-bit 4:2:0, video range ('x420') */ };
 /* An IOSurface-backed CVPixelBuffer; release with mh_cf_release. */
 void *mh_pixel_buffer_create(uint32_t width, uint32_t height, uint32_t format);
 /* Fills a moving gradient (noise = 0) or random bytes (noise = 1). */
@@ -112,6 +112,8 @@ typedef struct {
     uint32_t queue_depth;   /* SCStream queueDepth, 3..8 */
     uint32_t window;        /* a CGWindowID to capture alone (mh_windows); 0 = the display.
                              * width/height 0: the window's size in pixels at start */
+    uint32_t hdr;           /* capture in HDR when the display is in an EDR/HDR mode (macOS 15):
+                             * P010 frames, PQ BT.2020 (mh_capture_hdr says whether it took) */
 } mh_capture_config;
 
 /* A CGRect in points (top-left origin). */
@@ -156,6 +158,10 @@ int mh_capture_create(mh_capture **out);
 int mh_capture_start(mh_capture *c, const mh_capture_config *cfg, uint32_t *width, uint32_t *height);
 /* Waits up to timeout_us for a frame newer than the last one acquired. MH_TIMEOUT when none. */
 int mh_capture_acquire(mh_capture *c, int64_t timeout_us, mh_frame *out);
+/* 1 when the running stream captures in HDR (P010, PQ BT.2020). */
+int mh_capture_hdr(mh_capture *c);
+/* 1 when display `index` can show HDR now (NSScreen's potential EDR headroom above 1). */
+int mh_display_hdr(uint32_t index);
 /* Changes size and rate on the running stream (SCStream updateConfiguration). */
 int mh_capture_update(mh_capture *c, uint32_t width, uint32_t height, uint32_t fps);
 void mh_capture_get_stats(mh_capture *c, mh_capture_stats *out);
@@ -206,6 +212,16 @@ typedef struct {
     uint32_t width, height, fps;
     uint64_t bitrate_bps;
     uint32_t ltr;
+    /* HEVC Main10 (10-bit 4:2:0; VideoToolbox converts 8-bit input). */
+    uint32_t ten_bit;
+    /* HDR10: BT.2020 primaries and matrix, PQ transfer; with has_hdr_metadata, the
+     * mastering display colour volume and content light level in their SEI byte layouts
+     * (ST 2086: G, B, R, white xy in 0.00002 then max, min luminance in 0.0001 cd/m2,
+     * big-endian; CTA-861.3: MaxCLL, MaxFALL). */
+    uint32_t hdr10;
+    uint32_t has_hdr_metadata;
+    uint8_t mdcv[24];
+    uint8_t cll[4];
 } mh_enc_config;
 
 enum { MH_FORCE_NONE = 0, MH_FORCE_LTR_REFRESH = 1, MH_FORCE_IDR = 2 };
@@ -240,6 +256,8 @@ int mh_enc_create(const mh_enc_options *opts, mh_enc **out);
 /* Whether a session for `codec` (and with LTR, when asked) can be made with these options,
  * at a small size. Fills *info from the probe session. */
 int mh_enc_probe(const mh_enc_options *opts, uint32_t codec, uint32_t ltr, mh_enc_info *info);
+/* The same for HEVC Main10 (ten_bit) with or without LTR. */
+int mh_enc_probe_main10(const mh_enc_options *opts, uint32_t ltr, mh_enc_info *info);
 /* Creates the session, or keeps it when only bitrate or frame rate changed. */
 int mh_enc_configure(mh_enc *e, const mh_enc_config *cfg);
 /* Encodes one CVPixelBuffer and waits for the output. Frames of another size are scaled

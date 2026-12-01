@@ -30,6 +30,7 @@ typedef struct {
   @public
     uint32_t codec;
     int hardware;
+    int ten_bit;
     // Latest parameter sets by slot: H.264 SPS, PPS; HEVC VPS, SPS, PPS.
     param_set ps[MAX_PS];
     int ps_dirty;
@@ -87,6 +88,8 @@ macc_status macc_decoder_create(uint32_t codec, int hardware, macc_decoder **out
     *out = (__bridge_retained macc_decoder *)d;
     return MACC_OK;
 }
+
+void macc_decoder_set_ten_bit(macc_decoder *dec, int on) { D(dec)->ten_bit = on != 0; }
 
 void macc_decoder_destroy(macc_decoder *dec) {
     if (!dec) return;
@@ -195,7 +198,8 @@ static OSStatus make_session(MaccDecoderObj *d) {
         (__bridge NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @(d->hardware != 0),
     };
     NSDictionary *attrs = @{
-        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(d->ten_bit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                                                                             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
         (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey : @YES,
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
     };

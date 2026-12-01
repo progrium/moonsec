@@ -82,11 +82,17 @@ pub const Decoder = struct {
     hardware: bool,
     dec: ?*c.macc_decoder = null,
     codec: api.Codec = .h264,
+    format: api.VideoFormat = .{},
     held: ?c.macc_frame = null,
 
     pub fn caps(_: *Decoder) api.DecoderCaps {
-        // VideoToolbox has software H.264 and HEVC decoders on every macOS we run on.
-        return .{ .codecs = .{ .h264 = true, .hevc = true }, .gpu_output = true };
+        // VideoToolbox has software H.264 and HEVC decoders on every macOS we run on, HEVC
+        // Main10 included (10-bit output as x420, which the presenter draws, as PQ on an
+        // HDR screen). No 4:4:4: the presenter draws biplanar 4:2:0 only.
+        return .{ .codecs = .{ .h264 = true, .hevc = true }, .gpu_output = true, .coded = .{
+            .h264 = .{ .yuv420_8 = true },
+            .hevc = .{ .yuv420_8 = true, .yuv420_10 = true, .hdr10 = true },
+        } };
     }
 
     pub fn configure(d: *Decoder, cfg: api.DecoderConfig) api.Error!void {
@@ -95,11 +101,16 @@ pub const Decoder = struct {
             .hevc => c.MACC_CODEC_HEVC,
             else => return error.Unsupported,
         };
+        const f = cfg.format;
+        if (f.chroma != .yuv420 or (f.bit_depth != 8 and f.bit_depth != 10)) return error.Unsupported;
+        if (cfg.codec == .h264 and (f.bit_depth != 8 or f.color == .hdr10)) return error.Unsupported;
         d.close();
         var h: ?*c.macc_decoder = null;
         try ok("macc_decoder_create", c.macc_decoder_create(codec, @intFromBool(d.hardware), &h));
         d.dec = h;
         d.codec = cfg.codec;
+        d.format = f;
+        c.macc_decoder_set_ten_bit(h.?, @intFromBool(f.bit_depth == 10));
         log.info("decoder: {s}", .{@tagName(cfg.codec)});
     }
 
@@ -128,7 +139,7 @@ pub const Decoder = struct {
         d.held = f;
         return .{
             .frame_id = @truncate(@as(u64, @bitCast(f.pts))),
-            .image = .{ .width = f.width, .height = f.height, .format = .nv12, .gpu = f.pixel_buffer },
+            .image = .{ .width = f.width, .height = f.height, .format = if (d.format.bit_depth == 10) .p010 else .nv12, .color = d.format.color, .gpu = f.pixel_buffer },
             .decoded_us = nowUs(),
         };
     }
@@ -177,6 +188,7 @@ pub const Presenter = struct {
             .lowest_latency => c.MACC_PRESENT_LOWEST_LATENCY,
             .smooth => c.MACC_PRESENT_SMOOTH,
         });
+        c.macc_presenter_set_hdr(p.pr, @intFromBool(cfg.format.color == .hdr10));
         if (p.window) |w| if (cfg.windowed != p.windowed) {
             c.macc_window_set_fullscreen(w, @intFromBool(!cfg.windowed));
             p.windowed = cfg.windowed;
@@ -190,7 +202,7 @@ pub const Presenter = struct {
 
         const img = frame.image;
         const pb = img.gpu orelse return error.Unsupported;
-        if (img.format != .nv12) return error.Unsupported;
+        if (img.format != .nv12 and img.format != .p010) return error.Unsupported;
         var f = std.mem.zeroes(c.macc_frame);
         f.pixel_buffer = pb;
         f.width = img.width;
@@ -375,6 +387,9 @@ pub const Client = struct {
             .presenter = api.bind(api.Presenter, Presenter, &cl.presenter),
             .audio = api.bind(api.AudioSink, AudioSink, &cl.audio),
             .input = api.bind(api.InputSource, InputSource, &cl.input),
+            // HDR10 is shown as PQ on an EDR layer; macOS maps it down on an SDR screen,
+            // so only an HDR-capable screen asks for it.
+            .display = .{ .hdr10 = if (cl.window) |w| c.macc_screen_hdr(w) != 0 else false },
             .deinit_ptr = cl,
             .deinitFn = &deinitOpaque,
         };

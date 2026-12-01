@@ -17,12 +17,19 @@
 // only bitrate or frame rate change (AverageBitRate is set live, no keyframe), and makes
 // a new one for a new codec, size or LTR setting. Frames that arrive at another size than
 // the session's (capture not yet resized) are scaled with a VTPixelTransferSession.
+//
+// Formats: HEVC Main10 (`ten_bit`) takes 10-bit P010 input and converts 8-bit itself;
+// HDR10 sets BT.2020 / PQ / BT.2020 colour properties and, when the source reports them,
+// MasteringDisplayColorVolume and ContentLightLevelInfo (VideoToolbox writes the SEI).
+// VideoToolbox has no HEVC 4:4:4 or AV1 encoder. Whether the low-latency path keeps LTR at
+// Main10 is probed (mh_enc_probe_main10); without it Main10 sessions recover with IDRs.
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include "mh_internal.h"
 
 struct mh_enc {
@@ -191,12 +198,14 @@ static int make_session(const mh_enc_options *o, const mh_enc_config *cfg, struc
         const int ll = o->mode != MH_ENC_REGULAR;
         NSMutableDictionary *spec = [NSMutableDictionary dictionary];
         if (ll) spec[(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = @YES;
+        if (cfg->ten_bit && cfg->codec != MH_CODEC_HEVC) return mh_fail(MH_ERR_UNSUPPORTED, "10-bit needs HEVC");
         if (o->require_hw)
             spec[(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder] = @YES;
         else
             spec[(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder] = @YES;
         NSDictionary *src = @{
-            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            (id)kCVPixelBufferPixelFormatTypeKey: @(cfg->ten_bit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                                                                  : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             (id)kCVPixelBufferWidthKey: @(cfg->width),
             (id)kCVPixelBufferHeightKey: @(cfg->height),
             (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
@@ -211,8 +220,18 @@ static int make_session(const mh_enc_options *o, const mh_enc_config *cfg, struc
         SETP(kVTCompressionPropertyKey_AllowFrameReordering, @NO, 1);
         SETP(kVTCompressionPropertyKey_ProfileLevel,
              cfg->codec == MH_CODEC_H264 ? (__bridge NSString *)kVTProfileLevel_H264_ConstrainedHigh_AutoLevel
+             : cfg->ten_bit              ? (__bridge NSString *)kVTProfileLevel_HEVC_Main10_AutoLevel
                                          : (__bridge NSString *)kVTProfileLevel_HEVC_Main_AutoLevel,
-             0);
+             cfg->ten_bit);
+        if (cfg->hdr10) {
+            SETP(kVTCompressionPropertyKey_ColorPrimaries, (__bridge NSString *)kCVImageBufferColorPrimaries_ITU_R_2020, 1);
+            SETP(kVTCompressionPropertyKey_TransferFunction, (__bridge NSString *)kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, 1);
+            SETP(kVTCompressionPropertyKey_YCbCrMatrix, (__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_2020, 1);
+            if (cfg->has_hdr_metadata) {
+                SETP(kVTCompressionPropertyKey_MasteringDisplayColorVolume, [NSData dataWithBytes:cfg->mdcv length:sizeof cfg->mdcv], 0);
+                SETP(kVTCompressionPropertyKey_ContentLightLevelInfo, [NSData dataWithBytes:cfg->cll length:sizeof cfg->cll], 0);
+            }
+        }
         SETP(kVTCompressionPropertyKey_AverageBitRate, @(cfg->bitrate_bps), 1);
         uint32_t expected = ll ? (o->expected_fps ? o->expected_fps : 1000) : (cfg->fps ? cfg->fps : 60);
         SETP(kVTCompressionPropertyKey_ExpectedFrameRate, @(expected), 0);
@@ -247,6 +266,18 @@ int mh_enc_create(const mh_enc_options *opts, mh_enc **out) {
     return MH_OK;
 }
 
+int mh_enc_probe_main10(const mh_enc_options *opts, uint32_t ltr, mh_enc_info *info) {
+    mh_clear_error();
+    mh_enc_config cfg = {.codec = MH_CODEC_HEVC, .width = 640, .height = 360, .fps = 60, .bitrate_bps = 2000000, .ltr = ltr, .ten_bit = 1};
+    VTCompressionSessionRef s = NULL;
+    mh_enc_info tmp;
+    int rc = make_session(opts, &cfg, NULL, &s, info ? info : &tmp);
+    if (rc != MH_OK) return rc;
+    VTCompressionSessionInvalidate(s);
+    CFRelease(s);
+    return MH_OK;
+}
+
 int mh_enc_probe(const mh_enc_options *opts, uint32_t codec, uint32_t ltr, mh_enc_info *info) {
     mh_clear_error();
     mh_enc_config cfg = {.codec = codec, .width = 640, .height = 360, .fps = 60, .bitrate_bps = 2000000, .ltr = ltr};
@@ -271,7 +302,9 @@ static void drop_session(struct mh_enc *e) {
 int mh_enc_configure(mh_enc *e, const mh_enc_config *cfg) {
     mh_clear_error();
     if (!cfg->width || !cfg->height || !cfg->bitrate_bps) return mh_fail(MH_ERR_UNSUPPORTED, "bad config");
-    if (e->session && e->cfg.codec == cfg->codec && e->cfg.width == cfg->width && e->cfg.height == cfg->height && e->cfg.ltr == cfg->ltr) {
+    if (e->session && e->cfg.codec == cfg->codec && e->cfg.width == cfg->width && e->cfg.height == cfg->height && e->cfg.ltr == cfg->ltr &&
+        e->cfg.ten_bit == cfg->ten_bit && e->cfg.hdr10 == cfg->hdr10 && e->cfg.has_hdr_metadata == cfg->has_hdr_metadata &&
+        memcmp(e->cfg.mdcv, cfg->mdcv, sizeof cfg->mdcv) == 0 && memcmp(e->cfg.cll, cfg->cll, sizeof cfg->cll) == 0) {
         // Same session: bitrate and frame rate change live, no keyframe.
         if (cfg->bitrate_bps != e->current_bps) {
             OSStatus st = VTSessionSetProperty(e->session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFTypeRef) @(cfg->bitrate_bps));

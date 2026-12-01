@@ -16,6 +16,12 @@
 //
 // The shaders are compiled from source when the presenter is created, so the build
 // needs no Metal toolchain.
+//
+// 10-bit pictures (HEVC Main10, 'x420' buffers) are wrapped as R16 and RG16 planes. HDR10
+// (macc_presenter_set_hdr): the layer is BGR10A2 in the ITU-R 2100 PQ colour space with
+// EDR on, so the PQ-coded BT.2020 picture goes out as decoded (BT.2020 matrix) and macOS
+// maps it to the display's headroom; the sRGB overlay and tiles are converted to PQ at
+// SDR reference white (203 cd/m2, ITU-R BT.2408). Untested on an HDR display.
 
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
@@ -51,6 +57,25 @@ static NSString *const shader_source = @"#include <metal_stdlib>\n"
                                         "fragment float4 fs_tiles(VOut in [[stage_in]], texture2d<float> t [[texture(0)]],\n"
                                         "                         sampler s [[sampler(0)]]) {\n"
                                         "  return t.sample(s, in.uv);\n"
+                                        "}\n"
+                                        "float3 srgb_to_pq(float3 c) {\n"
+                                        "  float3 lin = select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);\n"
+                                        "  const float3x3 to2020 = float3x3(float3(0.627404, 0.069097, 0.016391),\n"
+                                        "                                   float3(0.329283, 0.919540, 0.088013),\n"
+                                        "                                   float3(0.043313, 0.011362, 0.895595));\n"
+                                        "  float3 l = saturate(to2020 * lin * (203.0 / 10000.0));\n"
+                                        "  float3 p = pow(l, 0.1593017578125);\n"
+                                        "  return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);\n"
+                                        "}\n"
+                                        "fragment float4 fs_overlay_pq(VOut in [[stage_in]], texture2d<float> t [[texture(0)]],\n"
+                                        "                              sampler s [[sampler(0)]]) {\n"
+                                        "  return float4(srgb_to_pq(t.sample(s, in.uv).rgb), 1.0);\n"
+                                        "}\n"
+                                        "fragment float4 fs_tiles_pq(VOut in [[stage_in]], texture2d<float> t [[texture(0)]],\n"
+                                        "                            sampler s [[sampler(0)]]) {\n"
+                                        "  float4 c = t.sample(s, in.uv);\n"
+                                        "  float3 rgb = c.a > 0.0 ? c.rgb / c.a : float3(0.0);\n"
+                                        "  return float4(srgb_to_pq(rgb) * c.a, c.a);\n"
                                         "}\n";
 
 typedef struct {
@@ -85,6 +110,9 @@ static conv conversion(uint32_t matrix, int full_range) {
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
     id<MTLRenderPipelineState> nv12_ps, overlay_ps, tiles_ps;
+    // The same for the HDR10 (BGR10A2, PQ) layer.
+    id<MTLRenderPipelineState> nv12_hdr_ps, overlay_hdr_ps, tiles_hdr_ps;
+    int hdr;
     id<MTLSamplerState> linear, nearest;
     CVMetalTextureCacheRef cache;
     macc_window *win;
@@ -165,7 +193,15 @@ macc_status macc_presenter_create(macc_window *win, uint32_t w, uint32_t h, uint
         ca.sourceRGBBlendFactor = ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
         ca.destinationRGBBlendFactor = ca.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         p->tiles_ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
-        if (!p->nv12_ps || !p->overlay_ps || !p->tiles_ps) {
+        d.colorAttachments[0].pixelFormat = MTLPixelFormatBGR10A2Unorm;
+        d.fragmentFunction = [lib newFunctionWithName:@"fs_tiles_pq"];
+        p->tiles_hdr_ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+        ca.blendingEnabled = NO;
+        d.fragmentFunction = [lib newFunctionWithName:@"fs_nv12"];
+        p->nv12_hdr_ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+        d.fragmentFunction = [lib newFunctionWithName:@"fs_overlay_pq"];
+        p->overlay_hdr_ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+        if (!p->nv12_ps || !p->overlay_ps || !p->tiles_ps || !p->nv12_hdr_ps || !p->overlay_hdr_ps || !p->tiles_hdr_ps) {
             NSLog(@"telecons: Metal pipeline failed: %@", err);
             return MACC_E_METAL;
         }
@@ -251,6 +287,21 @@ void macc_presenter_set_mode(macc_presenter *pr, uint32_t mode) {
     if (p->mode == mode) return;
     p->mode = mode;
     if (p->layer) apply_layer_mode(p);
+}
+
+void macc_presenter_set_hdr(macc_presenter *pr, int on) {
+    MaccPresenterObj *p = P(pr);
+    on = on != 0;
+    if (!p->layer || p->hdr == on) return;
+    p->hdr = on;
+    CAMetalLayer *l = p->layer;
+    macc_on_main(^{
+      l.pixelFormat = on ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
+      CGColorSpaceRef cs = on ? CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ) : NULL;
+      l.colorspace = cs;
+      if (cs) CGColorSpaceRelease(cs);
+      if (@available(macOS 10.11, *)) l.wantsExtendedDynamicRangeContent = on ? YES : NO;
+    });
 }
 
 void macc_presenter_sync_size(macc_presenter *pr) {
@@ -381,15 +432,22 @@ macc_status macc_presenter_draw(macc_presenter *pr, const macc_frame *frame, uin
 
         CVMetalTextureRef tex_y = NULL, tex_uv = NULL;
         CVPixelBufferRef pb = frame ? (CVPixelBufferRef)frame->pixel_buffer : NULL;
+        const int hdr_target = target.pixelFormat == MTLPixelFormatBGR10A2Unorm;
+        int full_range = 0;
         if (pb) {
             if (CVPixelBufferGetPlaneCount(pb) != 2) return MACC_E_UNSUPPORTED;
+            const OSType pf = CVPixelBufferGetPixelFormatType(pb);
+            const int ten = pf == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || pf == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+            full_range = pf == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || pf == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
             size_t w0 = CVPixelBufferGetWidthOfPlane(pb, 0), h0 = CVPixelBufferGetHeightOfPlane(pb, 0);
             size_t w1 = CVPixelBufferGetWidthOfPlane(pb, 1), h1 = CVPixelBufferGetHeightOfPlane(pb, 1);
+            // 10-bit samples sit in the high bits of 16, so R16Unorm reads them on the
+            // 8-bit scale the conversion assumes (within 0.4%).
             CVReturn r = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, p->cache, pb, NULL,
-                                                                   MTLPixelFormatR8Unorm, w0, h0, 0, &tex_y);
+                                                                   ten ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm, w0, h0, 0, &tex_y);
             if (r == kCVReturnSuccess)
                 r = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, p->cache, pb, NULL,
-                                                              MTLPixelFormatRG8Unorm, w1, h1, 1, &tex_uv);
+                                                              ten ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm, w1, h1, 1, &tex_uv);
             if (r != kCVReturnSuccess) {
                 if (tex_y) CFRelease(tex_y);
                 return r;
@@ -411,13 +469,12 @@ macc_status macc_presenter_draw(macc_presenter *pr, const macc_frame *frame, uin
             double scale = fmin(tw / fw, th / fh);
             double vw = floor(fw * scale + 0.5), vh = floor(fh * scale + 0.5);
             [enc setViewport:(MTLViewport){floor((tw - vw) / 2), floor((th - vh) / 2), vw, vh, 0, 1}];
-            [enc setRenderPipelineState:p->nv12_ps];
+            [enc setRenderPipelineState:hdr_target ? p->nv12_hdr_ps : p->nv12_ps];
             // Sample only the display (clean) area of the buffer.
             float uvscale[2] = {(float)(fw / (double)CVPixelBufferGetWidth(pb)),
                                 (float)(fh / (double)CVPixelBufferGetHeight(pb))};
             [enc setVertexBytes:uvscale length:sizeof uvscale atIndex:0];
-            conv c = conversion(macc_matrix_of(pb), CVPixelBufferGetPixelFormatType(pb) ==
-                                                             kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+            conv c = conversion(macc_matrix_of(pb), full_range);
             [enc setFragmentBytes:&c length:sizeof c atIndex:0];
             [enc setFragmentTexture:CVMetalTextureGetTexture(tex_y) atIndex:0];
             [enc setFragmentTexture:CVMetalTextureGetTexture(tex_uv) atIndex:1];
@@ -425,7 +482,7 @@ macc_status macc_presenter_draw(macc_presenter *pr, const macc_frame *frame, uin
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             if (p->tiles_on && p->tiles_tex) {
                 // Same viewport and sampler as the video, the whole texture.
-                [enc setRenderPipelineState:p->tiles_ps];
+                [enc setRenderPipelineState:hdr_target ? p->tiles_hdr_ps : p->tiles_ps];
                 float whole[2] = {1.0f, 1.0f};
                 [enc setVertexBytes:whole length:sizeof whole atIndex:0];
                 [enc setFragmentTexture:p->tiles_tex atIndex:0];
@@ -436,7 +493,7 @@ macc_status macc_presenter_draw(macc_presenter *pr, const macc_frame *frame, uin
         if (p->overlay_w && p->overlay_h) {
             double ow = fmin(p->overlay_w, tw), oh = fmin(p->overlay_h, th);
             [enc setViewport:(MTLViewport){0, 0, ow, oh, 0, 1}];
-            [enc setRenderPipelineState:p->overlay_ps];
+            [enc setRenderPipelineState:hdr_target ? p->overlay_hdr_ps : p->overlay_ps];
             float uvscale[2] = {(float)(ow / OVERLAY_W), (float)(oh / OVERLAY_H)};
             [enc setVertexBytes:uvscale length:sizeof uvscale atIndex:0];
             [enc setFragmentTexture:p->overlay_tex[p->overlay_cur] atIndex:0];

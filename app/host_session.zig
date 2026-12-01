@@ -64,6 +64,24 @@ const refine = core.refine;
 const PacketPipe = pipe_mod.PacketPipe;
 const Micros = i64;
 
+/// What a host streams, which sets the rate controller's encoder share.
+pub const Content = enum {
+    /// Desktop work: the most bitrate (sharpest text and video) at about a frame interval
+    /// of transport delay per frame, with idle refinement and tiles for still text.
+    desktop,
+    /// Games and other latency-first content: about 30% less bitrate for about 40% less
+    /// frame delay (S11: 16 ms to 10 ms frame p50 at 60 fps).
+    game,
+
+    /// The encoder share for this content (`Config.encoder_share` overrides it).
+    pub fn encoderShare(c: Content) f64 {
+        return switch (c) {
+            .desktop => 1.0,
+            .game => 0.7,
+        };
+    }
+};
+
 pub const Config = struct {
     /// The codec and format to stream, and the encoder is configured with. With
     /// `negotiate`, only the start: each hello picks them anew.
@@ -87,6 +105,12 @@ pub const Config = struct {
     /// Drive the encoder bitrate from the rate controller through the ladder, starting
     /// at `bitrate_bps`. Off: `bitrate_bps` is fixed, as in Phase 2.
     rate_control: bool = false,
+    /// What is on screen, for the rate controller's encoder share (`encoderShare`).
+    content: Content = .desktop,
+    /// The share of the rate controller's target the encoder sends, in (0, 1]; null: by
+    /// `content`. Frame transport time is about this share x the target's share of the
+    /// link x the frame interval (S11), so a lower share trades bitrate for frame delay.
+    encoder_share: ?f64 = null,
     /// The pipe never paces below this × the encoder bitrate: a frame then takes at most
     /// 1/pace_floor of a frame interval to leave. The controller's rate (link capacity
     /// from frame trains) is used when it is higher.
@@ -127,6 +151,14 @@ pub const Config = struct {
     tile_peer: refine.host.PeerConfig = .{},
     /// No tiles on a relayed path below this target rate.
     tile_relay_min_bps: f64 = 2_000_000,
+
+    /// The encoder's share of the rate controller's target: `encoder_share` clamped to
+    /// [0.3, 1], else `content`'s.
+    pub fn encoderShare(c: Config) f64 {
+        const v = c.encoder_share orelse return c.content.encoderShare();
+        if (!(v > 0)) return c.content.encoderShare();
+        return std.math.clamp(v, 0.3, 1.0);
+    }
 };
 
 pub const Negotiate = struct {
@@ -317,7 +349,7 @@ pub const HostSession = struct {
         errdefer gpa.destroy(ctl);
         if (cfg.rate_control) {
             const start: f64 = @floatFromInt(cfg.bitrate_bps);
-            ctl.reset(.{ .gcc = .{ .start_bps = start, .app_limited_ceil_bps = start }, .fps = @floatFromInt(cfg.fps) });
+            ctl.reset(.{ .gcc = .{ .start_bps = start, .app_limited_ceil_bps = start }, .fps = @floatFromInt(cfg.fps), .app_share = cfg.encoderShare() });
         } else ctl.reset(.{});
         const ladder = rate.Ladder.init(.{ .width = cfg.width, .height = cfg.height, .fps = cfg.fps });
         const rec = shared_rec orelse blk: {

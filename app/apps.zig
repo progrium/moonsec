@@ -75,6 +75,10 @@ pub const HostOptions = struct {
     /// Stream the backend's audio source, if it has one.
     audio: bool = true,
     session: struct { peer_timeout_us: Micros = 5_000_000, pace: bool = true, rate_control: bool = false, loss_policy: bool = false } = .{},
+    /// What is on screen, for the rate controller's encoder share (host_session.Content).
+    content: host_session.Content = .desktop,
+    /// Override the encoder share of the rate target, in (0, 1]; null: by `content`.
+    encoder_share: ?f64 = null,
     /// Hold video while the path is stalled (host_session.Config.pause_on_stall).
     pause_on_stall: bool = true,
     /// The reliable control stream next to the pipe (spec/control-v0.md). Null: no
@@ -271,6 +275,8 @@ pub const HostApp = struct {
             .ltr = caps.ltr,
             .pace = o.session.pace,
             .rate_control = o.session.rate_control,
+            .content = o.content,
+            .encoder_share = o.encoder_share,
             .peer_timeout_us = o.session.peer_timeout_us,
             .loss_policy = o.session.loss_policy,
             .pause_on_stall = o.pause_on_stall,

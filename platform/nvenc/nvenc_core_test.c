@@ -8,7 +8,8 @@
 
 static NV_ENC_PIC_PARAMS last_pic;
 static int encodes, reconfigs, reconfig_idr, registered, unregistered;
-static NV_ENC_CONFIG last_reconfig;
+static NV_ENC_CONFIG last_reconfig, last_init;
+static GUID last_codec;
 static uint8_t payload[4] = {0, 0, 1, 0x65};
 
 static NVENCSTATUS NVENCAPI f_open(NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS *p, void **enc) {
@@ -18,7 +19,7 @@ static NVENCSTATUS NVENCAPI f_open(NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS *p, void
 }
 static NVENCSTATUS NVENCAPI f_guid_count(void *e, uint32_t *n) {
     (void)e;
-    *n = 2;
+    *n = 3;
     return NV_ENC_SUCCESS;
 }
 static NVENCSTATUS NVENCAPI f_guids(void *e, GUID *g, uint32_t size, uint32_t *n) {
@@ -26,7 +27,8 @@ static NVENCSTATUS NVENCAPI f_guids(void *e, GUID *g, uint32_t size, uint32_t *n
     (void)size;
     g[0] = NV_ENC_CODEC_H264_GUID;
     g[1] = NV_ENC_CODEC_HEVC_GUID;
-    *n = 2;
+    g[2] = NV_ENC_CODEC_AV1_GUID;
+    *n = 3;
     return NV_ENC_SUCCESS;
 }
 static NVENCSTATUS NVENCAPI f_caps(void *e, GUID g, NV_ENC_CAPS_PARAM *p, int *v) {
@@ -45,7 +47,10 @@ static NVENCSTATUS NVENCAPI f_preset(void *e, GUID c, GUID p, NV_ENC_TUNING_INFO
 }
 static NVENCSTATUS NVENCAPI f_init(void *e, NV_ENC_INITIALIZE_PARAMS *p) {
     (void)e;
-    if (p->encodeConfig->rcParams.qpMapMode != NV_ENC_QP_MAP_DELTA) return NV_ENC_ERR_INVALID_PARAM;
+    last_init = *p->encodeConfig;
+    last_codec = p->encodeGUID;
+    const int av1 = memcmp(&p->encodeGUID, &NV_ENC_CODEC_AV1_GUID, sizeof(GUID)) == 0;
+    if (p->encodeConfig->rcParams.qpMapMode != (av1 ? NV_ENC_QP_MAP_DISABLED : NV_ENC_QP_MAP_DELTA)) return NV_ENC_ERR_INVALID_PARAM;
     return p->encodeConfig->frameIntervalP == 1 && p->encodeConfig->rcParams.rateControlMode == NV_ENC_PARAMS_RC_CBR
                ? NV_ENC_SUCCESS
                : NV_ENC_ERR_INVALID_PARAM;
@@ -248,6 +253,86 @@ int main(void) {
     frame(&n, NVC_FORCE_NONE, NULL, 0, 0);
     o = frame(&n, NVC_FORCE_LTR_REFRESH, NULL, 0, 0);
     CHECK(o.keyframe && !o.has_ltr_token && !o.ltr_refresh);
+
+    /* Formats: the fake says yes to every cap, so H.264 gets 4:4:4 8-bit only, HEVC every
+     * format, AV1 4:2:0 8/10-bit and HDR10; AV1 has no long-term references. */
+    CHECK(n.av1);
+    CHECK(n.formats[NVC_CODEC_H264] == (NVC_FMT_420_8 | NVC_FMT_444_8));
+    CHECK(n.formats[NVC_CODEC_HEVC] == 0x1f);
+    CHECK(n.formats[NVC_CODEC_AV1] == (NVC_FMT_420_8 | NVC_FMT_420_10 | NVC_FMT_HDR10));
+    CHECK(n.ltr_codec[NVC_CODEC_H264] && n.ltr_codec[NVC_CODEC_HEVC] && !n.ltr_codec[NVC_CODEC_AV1]);
+    /* H.264 10-bit and AV1 4:4:4 are refused; HDR10 needs 10-bit. */
+    const nvc_config h264_10 = {.codec = NVC_CODEC_H264, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .bit_depth = 10};
+    CHECK(nvc_configure(&n, &h264_10) == NV_ENC_ERR_UNSUPPORTED_PARAM);
+    const nvc_config av1_444 = {.codec = NVC_CODEC_AV1, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .yuv444 = 1};
+    CHECK(nvc_configure(&n, &av1_444) == NV_ENC_ERR_UNSUPPORTED_PARAM);
+    const nvc_config hdr8 = {.codec = NVC_CODEC_HEVC, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .hdr10 = 1};
+    CHECK(nvc_configure(&n, &hdr8) == NV_ENC_ERR_INVALID_PARAM);
+
+    /* H.264 High 4:4:4. */
+    const nvc_config h444 = {.codec = NVC_CODEC_H264, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .yuv444 = 1, .ltr = 1};
+    CHECK(nvc_configure(&n, &h444) == NV_ENC_SUCCESS);
+    CHECK(memcmp(&last_init.profileGUID, &NV_ENC_H264_PROFILE_HIGH_444_GUID, sizeof(GUID)) == 0);
+    CHECK(last_init.encodeCodecConfig.h264Config.chromaFormatIDC == 3);
+    CHECK(nvc_input_format(&h444) == NV_ENC_BUFFER_FORMAT_ARGB);
+
+    /* HEVC Main 4:4:4 10 with HDR10: FREXT, BT.2020/PQ VUI, ABGR10 input, and on the IDR
+     * the mastering display (G, B, R order, as given) and light level SEI. */
+    nvc_config hevc_hdr = {.codec = NVC_CODEC_HEVC, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .ltr = 1,
+                           .yuv444 = 1, .bit_depth = 10, .hdr10 = 1, .has_hdr_metadata = 1};
+    hevc_hdr.hdr = (nvc_hdr_metadata){.primaries = {{35400, 14600}, {8500, 39850}, {6550, 2300}}, .white = {15635, 16450},
+                                      .max_luminance = 10000000, .min_luminance = 50, .max_cll = 1000, .max_fall = 400};
+    CHECK(nvc_configure(&n, &hevc_hdr) == NV_ENC_SUCCESS);
+    CHECK(memcmp(&last_init.profileGUID, &NV_ENC_HEVC_PROFILE_FREXT_GUID, sizeof(GUID)) == 0);
+    CHECK(last_init.encodeCodecConfig.hevcConfig.chromaFormatIDC == 3 && last_init.encodeCodecConfig.hevcConfig.pixelBitDepthMinus8 == 2);
+    CHECK(last_init.encodeCodecConfig.hevcConfig.hevcVUIParameters.transferCharacteristics == NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084);
+    CHECK(last_init.encodeCodecConfig.hevcConfig.hevcVUIParameters.colourPrimaries == NV_ENC_VUI_COLOR_PRIMARIES_BT2020);
+    CHECK(nvc_input_format(&hevc_hdr) == NV_ENC_BUFFER_FORMAT_ABGR10);
+    o = frame(&n, NVC_FORCE_NONE, NULL, 0, 0);
+    {
+        const NV_ENC_PIC_PARAMS_HEVC *h = &last_pic.codecPicParams.hevcPicParams;
+        CHECK(o.keyframe && h->seiPayloadArrayCnt == 2);
+        CHECK(h->seiPayloadArray[0].payloadType == 137 && h->seiPayloadArray[0].payloadSize == 24);
+        const uint8_t *m = h->seiPayloadArray[0].payload;
+        CHECK(m[0] == (8500 >> 8) && m[1] == (8500 & 0xff)); /* green x first */
+        CHECK(m[8] == (35400 >> 8) && m[9] == (35400 & 0xff)); /* red x third */
+        CHECK(m[16] == 0x00 && m[17] == 0x98 && m[18] == 0x96 && m[19] == 0x80); /* 10,000,000 */
+        CHECK(h->seiPayloadArray[1].payloadType == 144 && h->seiPayloadArray[1].payload[0] == (1000 >> 8));
+    }
+    o = frame(&n, NVC_FORCE_NONE, NULL, 0, 0);
+    CHECK(!o.keyframe && last_pic.codecPicParams.hevcPicParams.seiPayloadArrayCnt == 0);
+
+    /* AV1 10-bit HDR10: Main profile, 10-bit from 10-bit input, one tile, metadata OBUs
+     * (HDR_MDCV 2, HDR_CLL 1) on the IDR; no QP maps, and a refresh is an IDR. */
+    nvc_config av1 = hevc_hdr;
+    av1.codec = NVC_CODEC_AV1;
+    av1.yuv444 = 0;
+    CHECK(nvc_configure(&n, &av1) == NV_ENC_SUCCESS);
+    CHECK(memcmp(&last_codec, &NV_ENC_CODEC_AV1_GUID, sizeof(GUID)) == 0);
+    CHECK(memcmp(&last_init.profileGUID, &NV_ENC_AV1_PROFILE_MAIN_GUID, sizeof(GUID)) == 0);
+    CHECK(last_init.encodeCodecConfig.av1Config.pixelBitDepthMinus8 == 2 && last_init.encodeCodecConfig.av1Config.inputPixelBitDepthMinus8 == 2);
+    CHECK(last_init.encodeCodecConfig.av1Config.numTileColumns == 1 && last_init.encodeCodecConfig.av1Config.repeatSeqHdr == 1);
+    CHECK(nvc_qp_map_block(NVC_CODEC_AV1) == 0);
+    o = frame(&n, NVC_FORCE_NONE, NULL, 0, 0);
+    {
+        const NV_ENC_PIC_PARAMS_AV1 *a = &last_pic.codecPicParams.av1PicParams;
+        CHECK(o.keyframe && !o.has_ltr_token && a->obuPayloadArrayCnt == 2);
+        CHECK(a->obuPayloadArray[0].payloadType == 2 && a->obuPayloadArray[1].payloadType == 1);
+        const uint8_t *m = a->obuPayloadArray[0].payload;
+        const uint32_t rx = (uint32_t)(35400 * 1.31072 + 0.5); /* red x first, 0.16 */
+        CHECK(m[0] == (rx >> 8) && m[1] == (rx & 0xff));
+    }
+    frame(&n, NVC_FORCE_NONE, NULL, 0, 0);
+    o = frame(&n, NVC_FORCE_LTR_REFRESH, NULL, 0, 0);
+    CHECK(o.keyframe && !o.ltr_refresh);
+    /* Idle refinement on AV1 caps the qindex: QP 24 is qindex 120. */
+    o = frame_with(&n, NVC_FORCE_NONE, NULL, 0, 0, 24, 0);
+    CHECK(last_reconfig.rcParams.enableMaxQP && last_reconfig.rcParams.maxQP.qpInterP == 120);
+    /* 8-bit AV1 from 8-bit input; 10-bit AV1 SDR converts 8-bit input itself. */
+    const nvc_config av1_10_sdr = {.codec = NVC_CODEC_AV1, .width = 64, .height = 64, .fps = 60, .bitrate_bps = 1000000, .bit_depth = 10};
+    CHECK(nvc_configure(&n, &av1_10_sdr) == NV_ENC_SUCCESS);
+    CHECK(last_init.encodeCodecConfig.av1Config.pixelBitDepthMinus8 == 2 && last_init.encodeCodecConfig.av1Config.inputPixelBitDepthMinus8 == 0);
+    CHECK(nvc_input_format(&av1_10_sdr) == NV_ENC_BUFFER_FORMAT_ARGB);
     nvc_close(&n);
     if (failures) return 1;
     printf("nvenc core: %d encodes, all checks passed\n", encodes);

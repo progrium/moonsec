@@ -309,6 +309,18 @@ int macc_window_open(macc_window *win) {
     return atomic_load(&W(win)->open);
 }
 
+int macc_screen_hdr(macc_window *win) {
+    __block int hdr = 0;
+    macc_on_main(^{
+      NSScreen *s = win ? W(win)->window.screen : nil;
+      if (!s) s = [NSScreen mainScreen];
+      // Above 1 when the display has headroom over SDR white now (an HDR mode, or an
+      // XDR panel); 1 on an SDR display.
+      if (s && s.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0) hdr = 1;
+    });
+    return hdr;
+}
+
 void macc_window_set_fullscreen(macc_window *win, int on) {
     MaccWindowObj *o = W(win);
     macc_on_main(^{

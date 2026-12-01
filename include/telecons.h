@@ -176,6 +176,7 @@ typedef struct telecons_input {
 #define TELECONS_HOST_INSECURE_NO_PAIRING 0x0100u /* iroh: admit any client that reaches the endpoint (tests and labs only) */
 #define TELECONS_HOST_FOCUS_WINDOW 0x0200u  /* with `window`: bring that window to the front when a session starts (macOS) */
 #define TELECONS_HOST_TILES 0x0400u         /* send lossless tiles of still screen areas (sharp text) to clients that ask, in spare bandwidth */
+#define TELECONS_HOST_GAME 0x0800u          /* latency first: with RATE_CONTROL the encoder sends 70% of the rate target, for ~40% less frame delay */
 
 typedef struct telecons_host_config {
     uint32_t struct_size; /* sizeof(telecons_host_config) */

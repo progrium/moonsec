@@ -80,7 +80,7 @@ fn fmtToC(f: api.PixelFormat) api.Error!u32 {
 }
 
 fn fmtFromC(f: u32) api.PixelFormat {
-    return if (f == c.MH_FMT_NV12) .nv12 else .bgra8;
+    return if (f == c.MH_FMT_NV12) .nv12 else if (f == c.MH_FMT_P010) .p010 else .bgra8;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +133,7 @@ pub const Capture = struct {
             .format = try fmtToC(self.format),
             .queue_depth = self.queue_depth,
             .window = @intCast(cfg.window),
+            .hdr = @intFromBool(cfg.hdr),
         };
         var w: u32 = 0;
         var h: u32 = 0;
@@ -143,6 +144,12 @@ pub const Capture = struct {
         self.cfg = cfg;
         self.started = true;
         self.size = .{ .width = w, .height = h };
+        // HDR capture (macOS 15, a display in an EDR mode): P010 frames, PQ BT.2020. The
+        // display's mastering metadata isn't available, so the stream carries none.
+        if (c.mh_capture_hdr(self.cap) != 0) {
+            self.size.color = .hdr10;
+            log.info("capturing in HDR (PQ BT.2020)", .{});
+        }
         if (self.input) |in| {
             c.mh_input_set_display(in, cfg.display);
             c.mh_input_set_window(in, @intCast(cfg.window));
@@ -196,7 +203,7 @@ pub const Capture = struct {
         }
         try check("capture acquire", rc);
         const frame: api.CapturedFrame = .{
-            .image = .{ .width = f.width, .height = f.height, .format = fmtFromC(f.format), .gpu = f.pixel_buffer },
+            .image = .{ .width = f.width, .height = f.height, .format = fmtFromC(f.format), .color = if (f.format == c.MH_FMT_P010) .hdr10 else .sdr_bt709, .gpu = f.pixel_buffer },
             .seq = f.seq,
             .capture_start_us = @min(start_us, f.arrived_us),
             .captured_us = f.captured_us,
@@ -340,12 +347,33 @@ pub const EncoderOptions = struct {
     expected_fps: u32 = 1000,
 };
 
+/// HDR10 static metadata in HEVC's SEI byte layouts: mastering_display_colour_volume
+/// (primaries G, B, R then white, x and y in 0.00002; max and min luminance in 0.0001
+/// cd/m², big-endian) and content_light_level_info (MaxCLL, MaxFALL).
+pub fn seiHdr(m: api.HdrMetadata, mdcv: *[24]u8, cll: *[4]u8) void {
+    const order = [3]usize{ 1, 2, 0 };
+    for (order, 0..) |k, i| {
+        std.mem.writeInt(u16, mdcv[i * 4 ..][0..2], m.primaries[k][0], .big);
+        std.mem.writeInt(u16, mdcv[i * 4 + 2 ..][0..2], m.primaries[k][1], .big);
+    }
+    std.mem.writeInt(u16, mdcv[12..14], m.white[0], .big);
+    std.mem.writeInt(u16, mdcv[14..16], m.white[1], .big);
+    std.mem.writeInt(u32, mdcv[16..20], m.max_luminance, .big);
+    std.mem.writeInt(u32, mdcv[20..24], m.min_luminance, .big);
+    std.mem.writeInt(u16, cll[0..2], m.max_cll, .big);
+    std.mem.writeInt(u16, cll[2..4], m.max_fall, .big);
+}
+
 pub const Encoder = struct {
     enc: *c.mh_enc,
     mode: EncoderMode,
     hardware: bool,
     codecs: api.CodecSet,
     ltr: bool,
+    /// HEVC Main10 sessions can be made (10-bit, and HDR10 with an HDR source), and
+    /// whether they keep long-term references on this path.
+    main10: bool = false,
+    main10_ltr: bool = false,
     cfg: ?api.EncoderConfig = null,
     slice: [1][]const u8 = undefined,
 
@@ -390,31 +418,46 @@ pub const Encoder = struct {
                     hevc,
                     ltr,
                 });
-                return .{ .enc = e.?, .mode = m, .hardware = probe.hardware != 0, .codecs = .{ .h264 = h264, .hevc = hevc }, .ltr = ltr };
+                const main10 = hevc and c.mh_enc_probe_main10(&co, 0, &probe) == c.MH_OK;
+                const main10_ltr = main10 and ltr and c.mh_enc_probe_main10(&co, 1, &probe) == c.MH_OK;
+                if (hevc) log.info("encoder: HEVC Main10 {} (ltr {})", .{ main10, main10_ltr });
+                return .{ .enc = e.?, .mode = m, .hardware = probe.hardware != 0, .codecs = .{ .h264 = h264, .hevc = hevc }, .ltr = ltr, .main10 = main10, .main10_ltr = main10_ltr };
             }
         }
         return error.Unsupported;
     }
 
     pub fn caps(self: *Encoder) api.EncoderCaps {
+        var coded: api.FormatCaps = .{};
+        if (self.codecs.hevc and self.main10) coded.hevc = .{ .yuv420_8 = true, .yuv420_10 = true, .hdr10 = true };
         return .{
             .codecs = self.codecs,
+            .coded = coded,
             .ltr = self.ltr,
             .max_slices = 1,
             .gpu_input = true,
-            .formats = &.{ .nv12, .bgra8 },
+            .formats = &.{ .nv12, .bgra8, .p010 },
         };
     }
 
     pub fn configure(self: *Encoder, cfg: api.EncoderConfig) api.Error!void {
         if (!self.codecs.has(cfg.codec)) return error.Unsupported;
-        const cc: c.mh_enc_config = .{
+        const cp = self.caps();
+        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@intFromEnum(cfg.codec)).supports(cfg.format)) return error.Unsupported;
+        const ten = cfg.format.bit_depth == 10;
+        var cc: c.mh_enc_config = .{
             .codec = if (cfg.codec == .hevc) c.MH_CODEC_HEVC else c.MH_CODEC_H264,
             .width = cfg.width & ~@as(u32, 1),
             .height = cfg.height & ~@as(u32, 1),
             .fps = cfg.fps,
             .bitrate_bps = cfg.bitrate_bps,
-            .ltr = @intFromBool(cfg.ltr and self.ltr),
+            .ltr = @intFromBool(cfg.ltr and self.ltr and (!ten or self.main10_ltr)),
+            .ten_bit = @intFromBool(ten),
+            .hdr10 = @intFromBool(cfg.format.color == .hdr10),
+        };
+        if (cfg.format.color == .hdr10) if (cfg.format.hdr) |m| {
+            cc.has_hdr_metadata = 1;
+            seiHdr(m, &cc.mdcv, &cc.cll);
         };
         try check("encoder configure", c.mh_enc_configure(self.enc, &cc));
         self.cfg = cfg;
