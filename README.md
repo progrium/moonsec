@@ -6,7 +6,7 @@ Rust [iroh](https://github.com/n0-computer/iroh) through a small in-repo shim.
 Design and plan: [docs/design.md](docs/design.md). Wire protocol: [spec/wire-v0.md](spec/wire-v0.md) (audio: [spec/audio-v0.md](spec/audio-v0.md); pairing: [spec/pairing-v0.md](spec/pairing-v0.md); lossless tiles for sharp text: [spec/refine-v0.md](spec/refine-v0.md)). Spike write-ups, code and results:
 [spikes/](spikes) (status table in the design doc's "Spike status" section).
 
-Zig is pinned to **0.16.0** (`build.zig.zon` `minimum_zig_version`).
+Zig is pinned to **0.17.1** in CI (`build.zig.zon` `minimum_zig_version` is 0.17.0).
 
 ## Using it
 
@@ -72,7 +72,7 @@ pattern) are `telecons dev ...` (`telecons dev help`; the old spellings still wo
 zig build test            # core unit tests (pure Zig, no Rust needed)
 zig build check-wasm      # compile the core for wasm32 (and libopus for wasm32-wasi)
 zig build test-audio      # libopus binding + audio stream scenarios over the sim
-zig build audio-sim -Doptimize=ReleaseSafe   # audio scenario table at full length
+zig build audio-sim -Doptimize=safe   # audio scenario table at full length
 zig build check-opus      # cross-compile libopus for every target
 zig build test-shim       # build the shim with cargo, run its loopback tests and the Phase 1 gate
 zig build gate-sim        # Phase 1 gate over the simulated network only (two processes, no Rust)

@@ -364,7 +364,7 @@ test "openClient: H.264 through the platform interface" {
     const snap = tel.snapshot();
     try testing.expectEqual(@as(u64, n), snap.counters.frames);
     std.debug.print("llvmpipe + software decode: decode p50 {d} us, present p50 {d} us\n", .{ snap.stage(.decode).p50, snap.stage(.present).p50 });
-    try testing.expectError(error.Unsupported, be.decoder.configure(.{ .codec = @enumFromInt(77), .width = 1, .height = 1 }));
+    try testing.expectError(error.Unsupported, be.decoder.configure(.{ .codec = @fromBackingInt(@intCast(77)), .width = 1, .height = 1 }));
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +654,7 @@ test "evdev: a uinput keyboard's keys and motion arrive as HID events" {
 
 test "gamepads: a uinput pad goes to the gamepad source, not the keyboard/mouse side" {
     var name_buf: [48]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "telecons test pad {d}", .{std.os.linux.getpid()}) catch unreachable;
+    const name = std.mem.print(&name_buf, "telecons test pad {d}", .{std.os.linux.getpid()}) catch unreachable;
     const pad = uinput.Device.createPad(name) catch |e| return skip("uinput", @errorName(e));
     defer pad.destroy();
     // The keyboard/mouse side leaves the pad's node alone.

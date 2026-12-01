@@ -345,7 +345,7 @@ pub const InputSource = struct {
 
 pub fn record(r: c.macc_event) nsinput.Record {
     return .{
-        .kind = @enumFromInt(r.kind),
+        .kind = @fromBackingInt(@intCast(r.kind)),
         .key_code = r.key_code,
         .modifier_flags = r.modifier_flags,
         .repeat = r.repeat != 0,

@@ -6,7 +6,7 @@ const builtin = @import("builtin");
 const options = @import("clipboard_options");
 const root = @import("root.zig");
 
-const os = builtin.os.tag;
+const os = builtin.target.os.tag;
 
 const Impl = switch (os) {
     .windows => @import("win32.zig").Win32,

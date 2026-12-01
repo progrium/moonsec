@@ -109,7 +109,7 @@ test "HID usages map to macOS virtual key codes" {
 }
 
 test "letters, digits and modifiers each get their own key" {
-    var seen = std.StaticBitSet(128).initEmpty();
+    var seen = std.bit_set.Static(128).empty;
     var u: u16 = 0x04;
     while (u <= 0x27) : (u += 1) {
         const k = toKeyCode(u).?;

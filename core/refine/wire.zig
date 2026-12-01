@@ -48,7 +48,7 @@ pub const TilePiece = struct {
         try e.int(u32, p.epoch);
         try e.int(u16, p.cell);
         try e.int(u32, p.since);
-        try e.int(u8, @intFromEnum(p.codec));
+        try e.int(u8, @backingInt(p.codec));
         try e.int(u8, p.piece);
         try e.int(u8, p.pieces);
         try e.int(u16, p.total_len);
@@ -62,7 +62,7 @@ pub const TilePiece = struct {
             .epoch = try d.int(u32),
             .cell = try d.int(u16),
             .since = try d.int(u32),
-            .codec = @enumFromInt(try d.int(u8)),
+            .codec = @fromBackingInt(@intCast(try d.int(u8))),
             .piece = try d.int(u8),
             .pieces = try d.int(u8),
             .total_len = try d.int(u16),

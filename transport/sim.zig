@@ -282,7 +282,7 @@ const Link = struct {
     reno_last_cut: i64 = std.math.minInt(i64) / 2,
 
     fn random(self: *Link, which: Rng) std.Random {
-        return self.rng[@intFromEnum(which)].random();
+        return self.rng[@backingInt(which)].random();
     }
 };
 
@@ -330,10 +330,10 @@ pub const End = struct {
     stream_reset: bool = false,
 
     fn out(self: *End) *Link {
-        return &self.net.links[@intFromEnum(self.side)];
+        return &self.net.links[@backingInt(self.side)];
     }
     fn in(self: *End) *Link {
-        return &self.net.links[@intFromEnum(self.side.other())];
+        return &self.net.links[@backingInt(self.side.other())];
     }
 
     fn send(ptr: *anyopaque, data: []const u8) pipe.SendError!void {
@@ -391,7 +391,7 @@ pub const End = struct {
             self.stream_reset = false;
             return error.Reset;
         }
-        const d = &self.net.streams[@intFromEnum(self.side)];
+        const d = &self.net.streams[@backingInt(self.side)];
         if (d.fin_at != null) return error.Closed;
         const n = @min(data.len, stream_window -| d.bytes);
         if (n == 0) return 0;
@@ -412,7 +412,7 @@ pub const End = struct {
             self.stream_reset = false;
             return error.Reset;
         }
-        const d = &self.net.streams[@intFromEnum(self.side.other())];
+        const d = &self.net.streams[@backingInt(self.side.other())];
         var got: usize = 0;
         while (got < buf.len and d.head < d.chunks.items.len) {
             const c = d.chunks.items[d.head];
@@ -439,7 +439,7 @@ pub const End = struct {
 
     fn streamFinish(ptr: *anyopaque) void {
         const self: *End = @ptrCast(@alignCast(ptr));
-        const d = &self.net.streams[@intFromEnum(self.side)];
+        const d = &self.net.streams[@backingInt(self.side)];
         if (d.fin_at == null) d.fin_at = @max(d.last_at, self.net.t + self.out().cfg.delay_us);
     }
 
@@ -531,12 +531,12 @@ pub const Net = struct {
 
     /// The endpoint's `PacketPipe`.
     pub fn pipeFor(self: *Net, side: Side) pipe.PacketPipe {
-        return .{ .ptr = &self.ends[@intFromEnum(side)], .vtable = &End.vtable };
+        return .{ .ptr = &self.ends[@backingInt(side)], .vtable = &End.vtable };
     }
 
     /// The endpoint's reliable byte stream (see `StreamDir`).
     pub fn streamFor(self: *Net, side: Side) pipe.ByteStream {
-        return .{ .ptr = &self.ends[@intFromEnum(side)], .vtable = &End.stream_vtable };
+        return .{ .ptr = &self.ends[@backingInt(side)], .vtable = &End.stream_vtable };
     }
 
     /// Replaces the stream, as a reconnect does: bytes in flight are lost and each side's
@@ -548,7 +548,7 @@ pub const Net = struct {
 
     /// Observe datagrams leaving `side`'s pacer (see `PacedHook`); null clears it.
     pub fn setPacedHook(self: *Net, side: Side, hook: ?PacedHook) void {
-        self.ends[@intFromEnum(side)].on_paced = hook;
+        self.ends[@backingInt(side)].on_paced = hook;
     }
 
     /// Simulated time (µs since start).
@@ -558,7 +558,7 @@ pub const Net = struct {
 
     /// An endpoint's local clock.
     pub fn localTime(self: *const Net, side: Side) i64 {
-        return self.t + self.ends[@intFromEnum(side)].cfg.clock_offset_us;
+        return self.t + self.ends[@backingInt(side)].cfg.clock_offset_us;
     }
 
     /// When the network next changes state, or null when it is idle forever.
@@ -582,18 +582,18 @@ pub const Net = struct {
 
     /// Ground-truth counters for the direction `from` sends on.
     pub fn linkStats(self: *const Net, from: Side) LinkStats {
-        return self.links[@intFromEnum(from)].stats;
+        return self.links[@backingInt(from)].stats;
     }
 
     /// Current bottleneck capacity of the direction `from` sends on.
     pub fn capacity(self: *const Net, from: Side) f64 {
-        return self.links[@intFromEnum(from)].cap;
+        return self.links[@backingInt(from)].cap;
     }
 
     /// Capacity left for media: capacity less expected stall airtime and less
     /// active on/off UDP, halved while a Reno flow runs (its fair share).
     pub fn available(self: *const Net, from: Side) f64 {
-        const l = &self.links[@intFromEnum(from)];
+        const l = &self.links[@backingInt(from)];
         var a = l.cap;
         if (l.cfg.wifi) |w| a *= 1 - w.stallDuty();
         switch (l.cfg.cross) {
@@ -610,7 +610,7 @@ pub const Net = struct {
 
     /// Bytes in the bottleneck queue right now.
     pub fn queueBytes(self: *const Net, from: Side) u64 {
-        return self.links[@intFromEnum(from)].qbytes;
+        return self.links[@backingInt(from)].qbytes;
     }
 
     /// A hash over every media delivery and drop so far (side, sequence, time,
@@ -673,7 +673,7 @@ pub const Net = struct {
     }
 
     fn sendMedia(self: *Net, e: *End, data: []const u8) !void {
-        const li: u1 = @intFromEnum(e.side);
+        const li: u1 = @backingInt(e.side);
         const l = &self.links[li];
         try self.reserveFree();
         const copy = try self.gpa.dupe(u8, data);
@@ -995,7 +995,7 @@ test "recv timestamp is on the receiver clock" {
     var net: Net = undefined;
     try net.init(testing.allocator, .{ .b = .{ .clock_offset_us = 987 * SEC }, .a_to_b = .{ .delay_us = 5 * MS } });
     defer net.deinit();
-    try net.pipeFor(.a).send("x" ** 8);
+    try net.pipeFor(.a).send(&@as([8]u8, @splat('x')));
     try net.runUntil(SEC);
     var buf: [64]u8 = undefined;
     const r = (try net.pipeFor(.b).recv(&buf)).?;
@@ -1184,7 +1184,7 @@ test "send buffer evicts the oldest and receive buffer drops when full" {
     defer seqs.deinit(testing.allocator);
     try drain(b, &seqs);
     try testing.expectEqualSlices(u64, &.{ 20, 21, 22, 23, 24 }, seqs.items);
-    try testing.expectError(error.TooLarge, a.send(&([_]u8{0} ** 1201)));
+    try testing.expectError(error.TooLarge, a.send(&(@as([1201]u8, @splat(0)))));
 }
 
 test "blackouts drop everything inside the window" {

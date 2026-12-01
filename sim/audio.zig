@@ -157,7 +157,7 @@ pub fn run(gpa: std.mem.Allocator, sc: Scenario, seed: u64) !Result {
             const m = proto.decode(rx_buf[0..r.len]) catch continue;
             const env = m.envelope();
             if (env.stream != .audio) continue;
-            if (env.kind == @intFromEnum(audio.Kind.frame)) {
+            if (env.kind == @backingInt(audio.Kind.frame)) {
                 const f = try audio.Frame.parse(m.other.payload);
                 if (f.header.seq < n_frames) arrived[f.header.seq] = true;
             }

@@ -180,7 +180,7 @@ pub const Translator = struct {
 
 /// Keys and buttons currently held, so focus loss can release them.
 pub const Held = struct {
-    keys: std.StaticBitSet(256) = .initEmpty(),
+    keys: std.bit_set.Static(256) = .empty,
     buttons: u8 = 0,
 
     pub fn note(h: *Held, w: api.InputEvent.What) void {
@@ -299,7 +299,7 @@ pub const Devices = struct {
             const bit = @as(u64, 1) << @intCast(node);
             if (d.skip & bit != 0 or d.isOpen(node) or d.n == max_devices) continue;
             var path_buf: [32]u8 = undefined;
-            const path = std.fmt.bufPrintZ(&path_buf, "/dev/input/event{d}", .{node}) catch unreachable;
+            const path = std.mem.printSentinel(&path_buf, "/dev/input/event{d}", .{node}, 0) catch unreachable;
             const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
             switch (linux.errno(rc)) {
                 .SUCCESS => {},
@@ -330,7 +330,7 @@ pub const Devices = struct {
                 d.skip |= bit;
                 continue;
             }
-            var clk: c_int = @intFromEnum(linux.CLOCK.MONOTONIC);
+            var clk: c_int = @backingInt(linux.CLOCK.MONOTONIC);
             if (!sysOk(linux.ioctl(fd, eviocsclockid, @intFromPtr(&clk)))) {
                 // Without it the timestamps are wall-clock time: not ours to use.
                 std.log.scoped(.client_linux).warn("event{d}: EVIOCSCLOCKID failed; skipping", .{node});

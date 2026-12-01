@@ -66,7 +66,7 @@ pub fn check(what: []const u8, rc: c_int) api.Error!void {
 /// The restore token's file in a host state directory (app/pairing.zig's, next to
 /// `identity.key`). Caller frees.
 pub fn tokenPath(gpa: std.mem.Allocator, state_dir: []const u8) ![:0]u8 {
-    return std.fmt.allocPrintSentinel(gpa, "{s}/screencast.token", .{state_dir}, 0);
+    return gpa.printSentinel("{s}/screencast.token", .{state_dir}, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +189,7 @@ pub const Capture = struct {
         }
         const po: c.mlh_portal_options = .{
             .restore_token = token,
-            .persist_mode = if (window) @min(@intFromEnum(self.opts.persist), c.MLH_PERSIST_TRANSIENT) else @intFromEnum(self.opts.persist),
+            .persist_mode = if (window) @min(@backingInt(self.opts.persist), c.MLH_PERSIST_TRANSIENT) else @backingInt(self.opts.persist),
             .cursor_mode = if (cfg.cursor) c.MLH_CURSOR_EMBEDDED else c.MLH_CURSOR_METADATA,
             .multiple = @intFromBool(self.opts.multiple and !window),
             .timeout_ms = self.opts.dialog_timeout_ms,
@@ -392,7 +392,7 @@ pub fn streamDisplay(index: u32, si: *const c.mlh_stream_info, pixels: api.Size)
         4 => "Virtual display",
         else => "Monitor",
     };
-    d.setName(std.fmt.bufPrint(&buf, "{s} {d}", .{ kind, index + 1 }) catch kind);
+    d.setName(std.mem.print(&buf, "{s} {d}", .{ kind, index + 1 }) catch kind);
     return d;
 }
 

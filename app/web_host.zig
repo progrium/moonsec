@@ -159,7 +159,7 @@ pub const WebHost = struct {
 
     // pairing
     io: [io_len]u8 = undefined,
-    host_id: pair.Id = [_]u8{0} ** 32,
+    host_id: pair.Id = @as([32]u8, @splat(0)),
     name_buf: [ex.max_name]u8 = undefined,
     name_len: usize = 0,
     window: ?*SharedWindow = null,
@@ -196,7 +196,7 @@ export fn mh_host_new(codec: u32, width: u32, height: u32, fps: u32, bitrate_bps
     };
     const cfg: multi_host.Config = .{
         .session = .{
-            .codec = @enumFromInt(@as(u8, @truncate(codec))),
+            .codec = @fromBackingInt(@intCast(@as(u8, @truncate(codec)))),
             .width = width,
             .height = height,
             .fps = fps,
@@ -206,7 +206,7 @@ export fn mh_host_new(codec: u32, width: u32, height: u32, fps: u32, bitrate_bps
             .rate_control = rate_control != 0,
             .loss_policy = true,
         },
-        .roster = .{ .policy = @enumFromInt(@as(u8, @intCast(policy))), .max_members = @intCast(max_members) },
+        .roster = .{ .policy = @fromBackingInt(@intCast(@as(u8, @intCast(policy)))), .max_members = @intCast(max_members) },
     };
     w.m = MultiHost.init(gpa, cfg) catch {
         if (w.audio) |*a| a.deinit(gpa);
@@ -290,12 +290,12 @@ export fn mh_pipe_closed(p: *WebPeer) void {
 /// 0 waiting for the client's hello, 1 streaming, 2 ended (or left the session).
 export fn mh_peer_state(p: *WebPeer) u32 {
     if (p.peer.left) return 2;
-    return @intFromEnum(p.peer.s.state);
+    return @backingInt(p.peer.s.state);
 }
 
 /// host_session.End order: none, client_bye, peer_timeout, pipe_closed, closed, failed.
 export fn mh_peer_end(p: *WebPeer) u32 {
-    return @intFromEnum(p.peer.s.end);
+    return @backingInt(p.peer.s.end);
 }
 
 /// End one member's session (the host's user removed it).
@@ -528,8 +528,8 @@ export fn mh_peer_stats(p: *WebPeer) *const StatsOut {
     const s = &p.peer.s;
     const st = s.stats;
     var o: StatsOut = std.mem.zeroes(StatsOut);
-    inline for (@typeInfo(host_session.Stats).@"struct".fields) |fl| {
-        if (@hasField(StatsOut, fl.name)) @field(o, fl.name) = f(@field(st, fl.name));
+    inline for (@typeInfo(host_session.Stats).@"struct".field_names) |fl_name| {
+        if (@hasField(StatsOut, fl_name)) @field(o, fl_name) = f(@field(st, fl_name));
     }
     const path = p.pipe.path;
     o.pacing_bps = f(path.pacing_bps);
@@ -555,8 +555,8 @@ export fn mh_peer_stats(p: *WebPeer) *const StatsOut {
 export fn mh_multi_stats(w: *WebHost) *const MultiStatsOut {
     const st = w.m.stats;
     var o: MultiStatsOut = std.mem.zeroes(MultiStatsOut);
-    inline for (@typeInfo(multi_host.Stats).@"struct".fields) |fl| {
-        if (@hasField(MultiStatsOut, fl.name)) @field(o, fl.name) = f(@field(st, fl.name));
+    inline for (@typeInfo(multi_host.Stats).@"struct".field_names) |fl_name| {
+        if (@hasField(MultiStatsOut, fl_name)) @field(o, fl_name) = f(@field(st, fl_name));
     }
     o.members = f(mh_members(w));
     o.owner = f(w.m.roster.owner);
@@ -752,7 +752,7 @@ export fn mh_conn_step(c: *Conn, now_us: f64) i32 {
         },
         .failed => |x| {
             if (x.reply) |b| reply(c, b);
-            c.reason = @intFromEnum(x.reason);
+            c.reason = @backingInt(x.reason);
             c.state = .done;
             return 3;
         },

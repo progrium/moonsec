@@ -51,7 +51,7 @@ pub const Record = struct {
 
 // kVK_* virtual key code to HID usage (keyboard page 0x07). 0: unmapped.
 const keymap: [128]u8 = blk: {
-    var t = [_]u8{0} ** 128;
+    var t = @as([128]u8, @splat(0));
     const pairs = [_][2]u8{
         .{ 0x00, 0x04 }, .{ 0x01, 0x16 }, .{ 0x02, 0x07 }, .{ 0x03, 0x09 }, .{ 0x04, 0x0B }, // A S D F H
         .{ 0x05, 0x0A }, .{ 0x06, 0x1D }, .{ 0x07, 0x1B }, .{ 0x08, 0x06 }, .{ 0x09, 0x19 }, // G Z X C V
@@ -261,7 +261,7 @@ test "letters, digits and navigation keys map to HID usages" {
 }
 
 test "every letter and digit is mapped once" {
-    var seen = [_]bool{false} ** 256;
+    var seen = @as([256]bool, @splat(false));
     for (keymap) |u| {
         if (u >= 0x04 and u <= 0x27) {
             try testing.expect(!seen[u]);

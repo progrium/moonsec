@@ -131,7 +131,7 @@ pub fn Host(comptime history_len: usize) type {
             if (self.want != .none or self.inFlight(req)) {
                 // Already answering, or the answer is on its way: a copy of the same request.
                 self.stats.duplicate_requests += 1;
-                if (@intFromEnum(w) > @intFromEnum(self.want) and self.want != .none) self.want = w;
+                if (@backingInt(w) > @backingInt(self.want) and self.want != .none) self.want = w;
                 return;
             }
             self.stats.requests += 1;

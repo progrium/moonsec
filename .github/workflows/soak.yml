@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
 
 jobs:
   soak:
@@ -33,4 +33,4 @@ jobs:
         with:
           version: ${{ env.ZIG_VERSION }}
       - name: Soak
-        run: zig build soak -Doptimize=ReleaseSafe -- soak --seconds ${{ inputs.seconds || '3600' }} --profile ${{ inputs.profile || 'lan' }}
+        run: zig build soak -Doptimize=safe -- soak --seconds ${{ inputs.seconds || '3600' }} --profile ${{ inputs.profile || 'lan' }}

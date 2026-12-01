@@ -264,7 +264,7 @@ Static linking is the default and works on all five targets (S1); a dynamic libr
 - Windows: Zig `*-windows-gnu` pairs with Rust `*-pc-windows-gnullvm`; link `ws2_32`, `bcrypt`, `ntdll`, `userenv`.
 - macOS: same `MACOSX_DEPLOYMENT_TARGET` on both sides; `lipo` into a universal library.
 - Linux: build against an old glibc or musl; link Zig's bundled libunwind instead of `libgcc_s`.
-- CI on Windows arm64 runs the x86_64 Zig under emulation, because the native Zig 0.16.0 binary segfaults there. Revisit on each Zig upgrade.
+- CI on Windows arm64 runs the x86_64 Zig under emulation, because the native Zig 0.16.0 binary segfaulted there (not rechecked on 0.17.1). Revisit on each Zig upgrade.
 
 **Licensing**
 

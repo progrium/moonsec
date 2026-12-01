@@ -36,7 +36,7 @@ pub const TrainCap = struct {
     sn: usize = 0,
     sh: usize = 0,
     // Probe frames still in flight, and the two newest probe samples.
-    probe_ids: [4]u32 = [_]u32{std.math.maxInt(u32)} ** 4,
+    probe_ids: [4]u32 = @as([4]u32, @splat(std.math.maxInt(u32))),
     probe_next: usize = 0,
     cur_probe: bool = false,
     probe_t: [2]i64 = .{ std.math.minInt(i64), std.math.minInt(i64) },

@@ -25,6 +25,6 @@ detector, which only runs at complexity 7 or more.
 ```sh
 zig build test-opus       # binding tests
 zig build test-audio      # binding tests + audio scenarios over the sim
-zig build audio-sim -Doptimize=ReleaseSafe   # full-length scenario table
+zig build audio-sim -Doptimize=safe   # full-length scenario table
 zig build check-opus      # cross-compile for every target
 ```

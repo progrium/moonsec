@@ -39,7 +39,7 @@ const PacketPipe = pipe_mod.PacketPipe;
 pub const Role = enum { host, client };
 
 /// The gate's own stream: hello, bye and bye-ack.
-pub const gate_stream: proto.StreamId = @enumFromInt(240);
+pub const gate_stream: proto.StreamId = @fromBackingInt(@intCast(240));
 pub const GateKind = enum(u8) { hello = 1, bye = 2, bye_ack = 3, _ };
 pub const AudioKind: u8 = 1;
 pub const audio_payload_len = 160;
@@ -116,20 +116,20 @@ pub const Summary = struct {
     nacks: u32 = 0,
     feedback: u32 = 0,
 
-    const n_fields = @typeInfo(Summary).@"struct".fields.len;
+    const n_fields = @typeInfo(Summary).@"struct".field_names.len;
     pub const wire_len = 4 * n_fields;
 
     fn encode(s: Summary, out: *[wire_len]u8) void {
-        inline for (@typeInfo(Summary).@"struct".fields, 0..) |f, i| {
-            std.mem.writeInt(u32, out[i * 4 ..][0..4], @field(s, f.name), .little);
+        inline for (@typeInfo(Summary).@"struct".field_names, 0..) |f_name, i| {
+            std.mem.writeInt(u32, out[i * 4 ..][0..4], @field(s, f_name), .little);
         }
     }
 
     fn decode(buf: []const u8) ?Summary {
         if (buf.len != wire_len) return null;
         var s: Summary = .{};
-        inline for (@typeInfo(Summary).@"struct".fields, 0..) |f, i| {
-            @field(s, f.name) = std.mem.readInt(u32, buf[i * 4 ..][0..4], .little);
+        inline for (@typeInfo(Summary).@"struct".field_names, 0..) |f_name, i| {
+            @field(s, f_name) = std.mem.readInt(u32, buf[i * 4 ..][0..4], .little);
         }
         return s;
     }
@@ -410,7 +410,7 @@ pub const Session = struct {
                     };
                     return;
                 }
-                if (o.envelope.stream == .input and o.envelope.kind == @intFromEnum(input.Kind.events)) {
+                if (o.envelope.stream == .input and o.envelope.kind == @backingInt(input.Kind.events)) {
                     var actions: [input.Receiver.max_actions]input.Action = undefined;
                     const n = h.input_rx.process(o.payload, &actions) catch {
                         s.rx.malformed += 1;
@@ -426,10 +426,10 @@ pub const Session = struct {
                     };
                     var ack: [input.ack_wire_len]u8 = undefined;
                     input.encodeAck(h.input_rx.nextExpected(), &ack);
-                    s.sendOther(.input, @intFromEnum(input.Kind.ack), &ack, now);
+                    s.sendOther(.input, @backingInt(input.Kind.ack), &ack, now);
                     return;
                 }
-                if (o.envelope.stream == gate_stream) switch (@as(GateKind, @enumFromInt(o.envelope.kind))) {
+                if (o.envelope.stream == gate_stream) switch (@as(GateKind, @fromBackingInt(@intCast(o.envelope.kind)))) {
                     .hello => {
                         if (o.payload.len != 12 or
                             std.mem.readInt(u64, o.payload[0..8], .little) != s.cfg.seed or
@@ -446,7 +446,7 @@ pub const Session = struct {
                         if (h.bye_at == null) h.bye_at = now;
                         var out: [Summary.wire_len]u8 = undefined;
                         s.mine.encode(&out);
-                        s.sendOther(gate_stream, @intFromEnum(GateKind.bye_ack), &out, now);
+                        s.sendOther(gate_stream, @backingInt(GateKind.bye_ack), &out, now);
                     },
                     else => {},
                 };
@@ -566,13 +566,13 @@ pub const Session = struct {
                         c.audio_seen.set(n);
                         s.mine.audio_received += 1;
                     }
-                } else if (o.envelope.stream == .input and o.envelope.kind == @intFromEnum(input.Kind.ack)) {
+                } else if (o.envelope.stream == .input and o.envelope.kind == @backingInt(input.Kind.ack)) {
                     const next = input.decodeAck(o.payload) catch {
                         s.rx.malformed += 1;
                         return;
                     };
                     c.sender.onAck(next);
-                } else if (o.envelope.stream == gate_stream and o.envelope.kind == @intFromEnum(GateKind.bye_ack)) {
+                } else if (o.envelope.stream == gate_stream and o.envelope.kind == @backingInt(GateKind.bye_ack)) {
                     s.theirs = Summary.decode(o.payload) orelse return s.fail("malformed bye ack");
                     s.clientVerdict();
                 }
@@ -587,7 +587,7 @@ pub const Session = struct {
             var hello: [12]u8 = undefined;
             std.mem.writeInt(u64, hello[0..8], s.cfg.seed, .little);
             std.mem.writeInt(u32, hello[8..12], s.cfg.frames, .little);
-            s.sendOther(gate_stream, @intFromEnum(GateKind.hello), &hello, now);
+            s.sendOther(gate_stream, @backingInt(GateKind.hello), &hello, now);
             c.next_hello = now + s.cfg.hello_interval_us;
         }
         // Frames and losses, in order; check every byte of the first `cfg.frames`.
@@ -622,7 +622,7 @@ pub const Session = struct {
         if (c.sender.shouldSend(now)) {
             var ibuf: [input.maxPacketLen(32)]u8 = undefined;
             const pkt = c.sender.build(now, &ibuf);
-            s.sendOther(.input, @intFromEnum(input.Kind.events), pkt, now);
+            s.sendOther(.input, @backingInt(input.Kind.events), pkt, now);
         }
         if (now >= s.next_feedback) {
             s.sendFeedback(now);
@@ -641,7 +641,7 @@ pub const Session = struct {
             if (now >= c.next_bye) {
                 var out: [Summary.wire_len]u8 = undefined;
                 s.mine.encode(&out);
-                s.sendOther(gate_stream, @intFromEnum(GateKind.bye), &out, now);
+                s.sendOther(gate_stream, @backingInt(GateKind.bye), &out, now);
                 c.next_bye = now + s.cfg.bye_interval_us;
             }
         }

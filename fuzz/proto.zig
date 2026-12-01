@@ -104,7 +104,7 @@ fn datagramSeeds(ss: *c.Seeds) void {
     ss.bytes(proto.encodeFeedback(&buf, 3, .{ .feedback_seq = 4, .base_seq = 100, .ref_time_us = 50, .arrivals = &.{ 60, null, 75, 74, null, null, null, null, 90 } }) catch unreachable);
     ss.bytes((core.media.nack.encodeMessage(&buf, 4, &.{ 10, 11, 13, 40, 0xffffffff }) catch unreachable).?);
     // Other streams pass through.
-    ss.bytes(&.{ 0, @intFromEnum(proto.StreamId.audio), 1, 0, 5, 0, 0, 0, 0xaa });
+    ss.bytes(&.{ 0, @backingInt(proto.StreamId.audio), 1, 0, 5, 0, 0, 0, 0xaa });
 }
 
 /// LEB128 varints: every value that decodes was minimally encoded, so re-encoding it gives

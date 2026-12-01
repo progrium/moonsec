@@ -367,7 +367,7 @@ test "format negotiation: every combination of decoder formats, preferences and 
         };
         const r = try expectPass(o);
         const want = fmt.negotiate(.{
-            .codecs = .of(&.{@intFromEnum(api.Codec.passthrough)}),
+            .codecs = .of(&.{@backingInt(api.Codec.passthrough)}),
             .yuv444 = y444,
             .ten_bit = ten,
             .source_is_hdr = hdr,

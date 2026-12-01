@@ -36,7 +36,7 @@ const frameworks: []const []const u8 = &.{
 
 /// The macOS host backend ("mac_host", platform/host/macos/host.zig). With `native`, the
 /// Objective-C files are compiled and the frameworks linked (macOS SDK required).
-pub fn macosHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules, native: bool) *std.Build.Module {
+pub fn macosHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules, native: bool) *std.Build.Module {
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/host/macos/mh.h"), .target = target, .optimize = optimize });
     const mod = b.createModule(.{
         .root_source_file = b.path("platform/host/macos/host.zig"),
@@ -57,7 +57,7 @@ pub fn macosHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize
     return mod;
 }
 
-fn testModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules, native: bool) *std.Build.Module {
+fn testModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules, native: bool) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("platform/host/macos/test.zig"),
         .target = target,
@@ -72,7 +72,7 @@ fn testModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 }
 
 /// Core and platform modules for another target.
-fn modulesFor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Modules {
+fn modulesFor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) Modules {
     const core = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = target, .optimize = optimize });
     const platform = b.createModule(.{
         .root_source_file = b.path("platform/api.zig"),
@@ -83,7 +83,7 @@ fn modulesFor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     return .{ .core = core, .platform = platform };
 }
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: Modules, test_step: *std.Build.Step) void {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: Modules, test_step: *std.Build.Step) void {
     const keymap = b.createModule(.{ .root_source_file = b.path("platform/host/macos/keymap.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "mac-keymap-test", .root_module = keymap })).step);
     // Dirty rectangles in points to frame pixels (damage.zig): portable.

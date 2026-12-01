@@ -16,7 +16,7 @@ const HostState = struct {
     my: i64 = 0,
     scroll_y: i64 = 0,
     abs: ?[2]u16 = null,
-    pads: [input.max_pads]?input.Gamepad = .{null} ** input.max_pads,
+    pads: [input.max_pads]?input.Gamepad = @splat(null),
     log: std.ArrayListUnmanaged(Action) = .empty,
 
     fn deinit(h: *HostState) void {

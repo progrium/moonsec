@@ -44,9 +44,9 @@ pub const header_len = 56;
 /// The coded format as the access unit header carries it: chroma, bit depth and colour
 /// space at bytes 5–7, HDR light levels at 44–47 (0 without metadata).
 fn putFormat(f: api.VideoFormat, out: *[header_len]u8) void {
-    out[5] = @intFromEnum(f.chroma);
+    out[5] = @backingInt(f.chroma);
     out[6] = f.bit_depth;
-    out[7] = @intFromEnum(f.color);
+    out[7] = @backingInt(f.color);
     const m = f.hdr orelse return;
     std.mem.writeInt(u16, out[44..46], m.max_cll, .little);
     std.mem.writeInt(u16, out[46..48], m.max_fall, .little);
@@ -54,7 +54,7 @@ fn putFormat(f: api.VideoFormat, out: *[header_len]u8) void {
 
 fn formatMatches(b: []const u8, f: api.VideoFormat) bool {
     const m = f.hdr orelse api.HdrMetadata{ .primaries = undefined, .white = undefined, .max_luminance = 0, .min_luminance = 0 };
-    return b[5] == @intFromEnum(f.chroma) and b[6] == f.bit_depth and b[7] == @intFromEnum(f.color) and
+    return b[5] == @backingInt(f.chroma) and b[6] == f.bit_depth and b[7] == @backingInt(f.color) and
         std.mem.readInt(u16, b[44..46], .little) == m.max_cll and std.mem.readInt(u16, b[46..48], .little) == m.max_fall;
 }
 
@@ -266,7 +266,7 @@ pub const Capture = struct {
         for (sizes[0..@min(sizes.len, max_displays)]) |sz| {
             var d: api.DisplayInfo = .{ .id = @intCast(c.n_displays), .width = sz.width, .height = sz.height, .refresh_mhz = 60_000, .x = x, .primary = c.n_displays == 0 };
             var nb: [24]u8 = undefined;
-            d.setName(std.fmt.bufPrint(&nb, "Synthetic {d}", .{c.n_displays + 1}) catch "Synthetic");
+            d.setName(std.mem.print(&nb, "Synthetic {d}", .{c.n_displays + 1}) catch "Synthetic");
             c.display_list[c.n_displays] = d;
             c.n_displays += 1;
             x += @intCast(sz.width);

@@ -55,7 +55,7 @@ fn numRawDataModules(ver: u32) u32 {
 }
 
 fn numDataCodewords(ver: u32, ecc: Ecc) u32 {
-    const e = @intFromEnum(ecc);
+    const e = @backingInt(ecc);
     return numRawDataModules(ver) / 8 - @as(u32, ecc_per_block[e][ver]) * num_blocks[e][ver];
 }
 
@@ -155,8 +155,8 @@ pub const Code = struct {
     size: u8,
     ecc: Ecc,
     mask: u3,
-    dark: std.StaticBitSet(max_size * max_size) = .initEmpty(),
-    func: std.StaticBitSet(max_size * max_size) = .initEmpty(),
+    dark: std.bit_set.Static(max_size * max_size) = .empty,
+    func: std.bit_set.Static(max_size * max_size) = .empty,
 
     pub fn get(c: *const Code, x: usize, y: usize) bool {
         return c.dark.isSet(y * max_size + x);
@@ -188,7 +188,7 @@ pub const Code = struct {
         const used = segmentBits(mode, text.len, ver);
         if (opts.boost_ecc) {
             for ([_]Ecc{ .medium, .quartile, .high }) |e| {
-                if (@intFromEnum(e) > @intFromEnum(ecc) and used <= numDataCodewords(ver, e) * 8) ecc = e;
+                if (@backingInt(e) > @backingInt(ecc) and used <= numDataCodewords(ver, e) * 8) ecc = e;
             }
         }
 
@@ -461,7 +461,7 @@ fn alignmentPositions(ver: u8, buf: *[7]u8) []const u8 {
 }
 
 fn addEccAndInterleave(data: []const u8, ver: u8, ecc: Ecc, out: *[max_raw_codewords]u8) usize {
-    const e = @intFromEnum(ecc);
+    const e = @backingInt(ecc);
     const nb: usize = num_blocks[e][ver];
     const ecc_len: usize = ecc_per_block[e][ver];
     const raw: usize = numRawDataModules(ver) / 8;
@@ -548,11 +548,11 @@ test "automatic version and mask; tickets fit; too long fails" {
     try testing.expectEqual(@as(u8, 1), code.version);
     try testing.expectEqual(@as(u8, 21), code.size);
     // A ticket with a typical iroh address (~150 chars) lands well under version 20.
-    const t = "TELECONS1:" ++ "A" ** 330;
-    try code.encode(t, .{});
+    const t = "TELECONS1:".* ++ @as([330]u8, @splat('A'));
+    try code.encode(&t, .{});
     try testing.expect(code.version <= 12);
-    const huge = "x" ** 3000;
-    try testing.expectError(error.DataTooLong, code.encode(huge, .{}));
+    const huge: [3000]u8 = @splat('x');
+    try testing.expectError(error.DataTooLong, code.encode(&huge, .{}));
     try testing.expectError(error.BadOptions, code.encode("x", .{ .min_version = 0 }));
 }
 

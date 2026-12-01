@@ -245,7 +245,7 @@ pub const HostApp = struct {
         try be.encoder.configure(.{ .codec = o.codec, .width = size.width, .height = size.height, .fps = o.fps, .bitrate_bps = o.bitrate_bps, .slices = slices, .ltr = caps.ltr });
         var order: api.format.Order = .{};
         for ([_]api.Codec{ o.codec, .hevc, .h264, .av1, .passthrough }) |c| {
-            if (caps.codecs.has(c)) order.add(@intFromEnum(c));
+            if (caps.codecs.has(c)) order.add(@backingInt(c));
         }
         var app: HostApp = .{ .be = be, .s = undefined, .opts = o, .size = size, .slices = slices, .ltr = caps.ltr, .display = o.display, .fps = o.fps, .window = o.window, .qp = .init(gpa, o.qp_refine_cfg), .refiner = .init(o, caps) };
         if (o.window != 0 and o.width == 0 and o.height == 0) app.window_size = size;

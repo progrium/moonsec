@@ -71,7 +71,7 @@ const VirtualPad = struct {
             var s: UinputAbsSetup = .{ .code = a[0], .absinfo = .{ .minimum = a[1], .maximum = a[2] } };
             try check(linux.ioctl(fd, UI_ABS_SETUP, @intFromPtr(&s)));
         }
-        var setup: UinputSetup = .{ .id = .{ .bustype = 0x03, .vendor = vendor, .product = 0x1234, .version = 1 }, .name = .{0} ** 80, .ff_effects_max = 0 };
+        var setup: UinputSetup = .{ .id = .{ .bustype = 0x03, .vendor = vendor, .product = 0x1234, .version = 1 }, .name = @splat(0), .ff_effects_max = 0 };
         @memcpy(setup.name[0..name.len], name);
         try check(linux.ioctl(fd, UI_DEV_SETUP, @intFromPtr(&setup)));
         try check(linux.ioctl(fd, UI_DEV_CREATE, 0));
@@ -127,7 +127,7 @@ fn skipOrFail(why: []const u8) !void {
 
 fn runPad(vendor: u16, north_bit: u32) !void {
     var name_buf: [64]u8 = undefined;
-    const name = try std.fmt.bufPrint(&name_buf, "telecons test pad {d}-{x}", .{ linux.getpid(), vendor });
+    const name = try std.mem.print(&name_buf, "telecons test pad {d}-{x}", .{ linux.getpid(), vendor });
 
     var src = try evdev.Source.open(.{ .nowFn = monoNow }, .{ .name_filter = name });
     defer src.close();
@@ -199,19 +199,19 @@ fn runPad(vendor: u16, north_bit: u32) !void {
 }
 
 test "uinput: virtual pad plugs in, reports and unplugs" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     try runPad(0x1209, B.y);
 }
 
 test "uinput: Microsoft pads swap NORTH/WEST back to xpad's X/Y" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     try runPad(evdev.vendor_microsoft, B.x);
 }
 
 test "uinput: a pad already plugged in is found at open, and the state it has" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     var name_buf: [64]u8 = undefined;
-    const name = try std.fmt.bufPrint(&name_buf, "telecons test pad {d}-early", .{linux.getpid()});
+    const name = try std.mem.print(&name_buf, "telecons test pad {d}-early", .{linux.getpid()});
     const pad = VirtualPad.create(name, 0x1209) catch |e| return skipOrFail(@errorName(e));
     defer pad.destroy();
     try pad.emit(evdev.EV_KEY, evdev.BTN_START, 1);
@@ -229,11 +229,11 @@ test "uinput: a pad already plugged in is found at open, and the state it has" {
 }
 
 test "uinput: the Linux host's virtual pad is skipped unless asked for" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     // Named the way platform/host/linux/input.zig names its pads, plus our pid so the
     // filter below sees only this one.
     var name_buf: [64]u8 = undefined;
-    const name = try std.fmt.bufPrint(&name_buf, "telecons pad {d} (Xbox 360 layout)", .{linux.getpid()});
+    const name = try std.mem.print(&name_buf, "telecons pad {d} (Xbox 360 layout)", .{linux.getpid()});
     try testing.expect(evdev.isHostPad(name));
     const pad = VirtualPad.create(name, 0x045e) catch |e| return skipOrFail(@errorName(e));
     defer pad.destroy();

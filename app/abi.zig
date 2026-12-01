@@ -71,7 +71,7 @@ threadlocal var err_buf: [512]u8 = undefined;
 threadlocal var err_len: usize = 0;
 
 fn fail(status: Status, comptime fmt: []const u8, args: anytype) Status {
-    const s = std.fmt.bufPrint(&err_buf, fmt, args) catch err_buf[0..];
+    const s = std.mem.print(&err_buf, fmt, args) catch err_buf[0..];
     err_len = s.len;
     return status;
 }
@@ -300,7 +300,7 @@ fn envMap() !std.process.Environ.Map {
 }
 
 fn dupZ(s: [*c]const u8) !?[:0]u8 {
-    return if (span(s)) |t| try gpa.dupeZ(u8, t) else null;
+    return if (span(s)) |t| try gpa.dupeSentinel(u8, t, 0) else null;
 }
 
 fn createEndpoint(role: Role, state_dir: [*c]const u8, name: [*c]const u8, relay_url: [*c]const u8, relay_ca: [*c]const u8, bind_addr: [*c]const u8) !*Endpoint {
@@ -346,9 +346,9 @@ fn createEndpoint(role: Role, state_dir: [*c]const u8, name: [*c]const u8, relay
 }
 
 fn hostName(buf: *[256]u8, fallback: []const u8) []const u8 {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         if (std.c.getenv("COMPUTERNAME")) |n| return std.mem.span(n);
-    } else if (builtin.os.tag != .wasi) {
+    } else if (builtin.target.os.tag != .wasi) {
         if (std.posix.gethostname(buf[0..std.posix.HOST_NAME_MAX])) |n| return n else |_| {}
     }
     return fallback;
@@ -385,7 +385,7 @@ pub export fn telecons_host_create(config: ?*const c.telecons_host_config, out: 
     }
     if (cfg.max_clients > core.multi.max_members) return invalid("max_clients is more than 32");
     if (cfg.max_clients > 1 and !options.iroh) return fail(c.TELECONS_ERR_UNSUPPORTED, "multi-user hosts need iroh (TELECONS_FEATURE_MULTI_USER)", .{});
-    if (cfg.codec != 0 and (cfg.codec > 255 or !api.CodecSet.has(.{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, @enumFromInt(@as(u8, @intCast(cfg.codec))))))
+    if (cfg.codec != 0 and (cfg.codec > 255 or !api.CodecSet.has(.{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, @fromBackingInt(@intCast(@as(u8, @intCast(cfg.codec)))))))
         return invalid("unknown codec");
     if (cfg.flags & c.TELECONS_HOST_REQUIRE_PAIRED != 0 and cfg.flags & c.TELECONS_HOST_INSECURE_NO_PAIRING != 0)
         return invalid("TELECONS_HOST_REQUIRE_PAIRED and TELECONS_HOST_INSECURE_NO_PAIRING contradict each other");
@@ -706,9 +706,9 @@ const FramePresenter = struct {
     format: c.telecons_video_format = std.mem.zeroes(c.telecons_video_format),
 
     pub fn configure(self: *FramePresenter, cfg: api.PresenterConfig) api.Error!void {
-        self.format.chroma = @intFromEnum(cfg.format.chroma);
+        self.format.chroma = @backingInt(cfg.format.chroma);
         self.format.bit_depth = cfg.format.bit_depth;
-        self.format.color = @intFromEnum(cfg.format.color);
+        self.format.color = @backingInt(cfg.format.color);
         return self.inner.configure(cfg);
     }
 
@@ -778,7 +778,7 @@ const NetLink = if (options.iroh) struct {
             return err;
         };
         n.* = .{ .ep = e, .peer = peer };
-        if (addr) |a| n.addr = gpa.dupeZ(u8, a) catch |err| {
+        if (addr) |a| n.addr = gpa.dupeSentinel(u8, a, 0) catch |err| {
             gpa.destroy(n);
             conn.deinit(0);
             return err;
@@ -841,9 +841,9 @@ const AppVideo = struct {
             v.height = cfg.height;
             v.format = .{
                 .codec = codecId(cfg.codec),
-                .chroma = @intFromEnum(cfg.format.chroma),
+                .chroma = @backingInt(cfg.format.chroma),
                 .bit_depth = cfg.format.bit_depth,
-                .color = @intFromEnum(cfg.format.color),
+                .color = @backingInt(cfg.format.color),
             };
         }
         pub fn decode(d: *Dec, au: *const api.AccessUnit) api.Error!?api.DecodedFrame {
@@ -888,7 +888,7 @@ const AppVideo = struct {
             .hevc => c.TELECONS_CODEC_HEVC,
             .av1 => c.TELECONS_CODEC_AV1,
             .passthrough => c.TELECONS_CODEC_PASSTHROUGH,
-            _ => @intFromEnum(k),
+            _ => @backingInt(k),
         };
     }
 };
@@ -1060,7 +1060,7 @@ const Session = struct {
 };
 
 fn vf(codec: api.Codec, f: api.VideoFormat) c.telecons_video_format {
-    return .{ .codec = @intFromEnum(codec), .chroma = @intFromEnum(f.chroma), .bit_depth = f.bit_depth, .color = @intFromEnum(f.color) };
+    return .{ .codec = @backingInt(codec), .chroma = @backingInt(f.chroma), .bit_depth = f.bit_depth, .color = @backingInt(f.color) };
 }
 
 fn sessionOf(p: ?*c.telecons_session) ?*Session {
@@ -1137,7 +1137,7 @@ fn hookCheck(p: *anyopaque) void {
 
 fn pickCodec(caps: api.EncoderCaps, want: u32) ?api.Codec {
     if (want != 0) {
-        const cd: api.Codec = @enumFromInt(@as(u8, @truncate(want)));
+        const cd: api.Codec = @fromBackingInt(@intCast(@as(u8, @truncate(want))));
         return if (caps.codecs.has(cd)) cd else null;
     }
     for ([_]api.Codec{ .hevc, .h264, .av1, .passthrough }) |cd| if (caps.codecs.has(cd)) return cd;
@@ -2235,9 +2235,9 @@ fn decodeTicket(text: []const u8) !Target {
     if (std.mem.startsWith(u8, t, "TELECONS")) {
         var scratch: [pair.ticket.max_binary]u8 = undefined;
         const tk = try pair.Ticket.decode(t, &scratch);
-        return .{ .host_id = tk.host_id, .addr = try gpa.dupeZ(u8, tk.addr), .secret = tk.secret, .expired = tk.expired(pair_cmd.unixNow(io())) };
+        return .{ .host_id = tk.host_id, .addr = try gpa.dupeSentinel(u8, tk.addr, 0), .secret = tk.secret, .expired = tk.expired(pair_cmd.unixNow(io())) };
     }
-    return .{ .host_id = null, .addr = try gpa.dupeZ(u8, t), .secret = null, .expired = false };
+    return .{ .host_id = null, .addr = try gpa.dupeSentinel(u8, t, 0), .secret = null, .expired = false };
 }
 
 pub export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]const u8, timeout_ms: u32, out: ?*?*c.telecons_session) Status {

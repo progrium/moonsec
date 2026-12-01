@@ -205,7 +205,7 @@ pub const Gcc = struct {
     lw_start: i64 = -1,
     batch_lost: u32 = 0,
     /// Probe frames (set by the controller): left out of the delay signals.
-    probe_frames: [4]u32 = [_]u32{std.math.maxInt(u32)} ** 4,
+    probe_frames: [4]u32 = @as([4]u32, @splat(std.math.maxInt(u32))),
     /// Lowest rate the controller keeps (train-estimate floor), 0 = none.
     floor_bps: f64 = 0,
     /// Last standing-queue reading, for telemetry.

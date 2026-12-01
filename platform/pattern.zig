@@ -42,7 +42,7 @@ pub fn crc16(time_us: u64, frame: u32) u16 {
     var b: [12]u8 = undefined;
     std.mem.writeInt(u64, b[0..8], time_us, .little);
     std.mem.writeInt(u32, b[8..12], frame, .little);
-    return std.hash.crc.Crc16IbmSdlc.hash(&b);
+    return std.hash.crc.@"CRC-16/IBM-SDLC".hash(&b);
 }
 
 const Layout = struct {

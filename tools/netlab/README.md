@@ -12,7 +12,7 @@ x3c client 192.168.9.2 -- x3cn NAT -- x3d delay line -- x3i
 ```
 
 ```sh
-zig build install-telecons delayline -Doptimize=ReleaseSafe
+zig build install-telecons delayline -Doptimize=safe
 sudo IROH_RELAY=$(which iroh-relay) tools/netlab/run.sh all      # ~2 minutes; CI runs it on linux-x86_64
 sudo tools/netlab/run.sh switch                                    # one scenario
 sudo ONEWAY_MS=125 tools/netlab/run.sh blackouts                   # 250 ms RTT

@@ -37,7 +37,7 @@ pub const Stamp = struct {
     /// `a` is newer than `b`: higher clock, or the same clock and the client's copy.
     pub fn newer(a: Stamp, b: Stamp) bool {
         if (a.clock != b.clock) return a.clock > b.clock;
-        return @intFromEnum(a.origin) > @intFromEnum(b.origin);
+        return @backingInt(a.origin) > @backingInt(b.origin);
     }
 };
 
@@ -79,7 +79,7 @@ pub const Set = struct {
 
 pub fn writeSetHeader(out: *[set_header_len]u8, clock: u64, format: Format) void {
     std.mem.writeInt(u64, out[0..8], clock, .little);
-    out[8] = @intFromEnum(format);
+    out[8] = @backingInt(format);
     @memset(out[9..12], 0);
 }
 
@@ -89,7 +89,7 @@ pub fn parseSet(body: []const u8) error{Malformed}!ParsedSet {
     if (body.len < set_header_len) return error.Malformed;
     return .{
         .clock = std.mem.readInt(u64, body[0..8], .little),
-        .format = @enumFromInt(body[8]),
+        .format = @fromBackingInt(@intCast(body[8])),
         .data = body[set_header_len..],
     };
 }

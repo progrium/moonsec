@@ -113,11 +113,11 @@ pub const Encoder = struct {
         const mem = try gpa.alignedAlloc(u8, .@"16", size);
         errdefer gpa.free(mem);
         var e: Encoder = .{ .mem = mem, .channels = o.channels };
-        _ = try check(c.opus_encoder_init(e.st(), sample_rate, o.channels, @intFromEnum(o.application)));
+        _ = try check(c.opus_encoder_init(e.st(), sample_rate, o.channels, @backingInt(o.application)));
         try e.set(c.OPUS_SET_BITRATE_REQUEST, o.bitrate);
         try e.set(c.OPUS_SET_COMPLEXITY_REQUEST, o.complexity);
-        try e.set(c.OPUS_SET_SIGNAL_REQUEST, @intFromEnum(o.signal));
-        try e.set(c.OPUS_SET_INBAND_FEC_REQUEST, @intFromEnum(o.inband_fec));
+        try e.set(c.OPUS_SET_SIGNAL_REQUEST, @backingInt(o.signal));
+        try e.set(c.OPUS_SET_INBAND_FEC_REQUEST, @backingInt(o.inband_fec));
         try e.set(c.OPUS_SET_PACKET_LOSS_PERC_REQUEST, o.packet_loss_pct);
         try e.set(c.OPUS_SET_VBR_REQUEST, @intFromBool(!o.cbr));
         return e;
@@ -151,7 +151,7 @@ pub const Encoder = struct {
     }
 
     pub fn setInbandFec(e: *Encoder, mode: InbandFec) Error!void {
-        try e.set(c.OPUS_SET_INBAND_FEC_REQUEST, @intFromEnum(mode));
+        try e.set(c.OPUS_SET_INBAND_FEC_REQUEST, @backingInt(mode));
     }
 
     /// Samples per channel the encoder looks ahead (algorithmic delay) at 48 kHz.

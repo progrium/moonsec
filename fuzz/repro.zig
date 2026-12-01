@@ -22,14 +22,14 @@ pub fn main(init: std.process.Init) !void {
         var failed = false;
         for (args[2..]) |path| {
             const data = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(16 << 20));
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var smith: std.testing.Smith = .{ .in = data };
             h[1](dbg.allocator(), &smith) catch |e| {
                 std.debug.print("{s}: {s}: error.{t}\n", .{ h[0], path, e });
                 if (@errorReturnTrace()) |t| std.debug.dumpErrorReturnTrace(t);
                 failed = true;
             };
-            if (dbg.deinit() == .leak) {
+            if (dbg.deinit() != 0) {
                 std.debug.print("{s}: {s}: leaked memory\n", .{ h[0], path });
                 failed = true;
             }

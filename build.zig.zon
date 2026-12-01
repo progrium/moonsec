@@ -2,7 +2,7 @@
     .name = .telecons,
     .version = "0.0.0",
     .fingerprint = 0xe238a602e78df9d2,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         // libopus v1.5.2 source (git tree, tag commit), built by codec/opus/libopus.zig.
         .opus = .{

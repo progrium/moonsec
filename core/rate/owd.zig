@@ -11,8 +11,8 @@ pub const OwdTracker = struct {
     base_window_us: i64 = 10_000_000,
     filter_us: i64 = 20_000,
     // The base window as 10 buckets of per-bucket minimum.
-    bucket_min: [10]i64 = [_]i64{std.math.maxInt(i64)} ** 10,
-    bucket_t: [10]i64 = [_]i64{-1} ** 10,
+    bucket_min: [10]i64 = @as([10]i64, @splat(std.math.maxInt(i64))),
+    bucket_t: [10]i64 = @as([10]i64, @splat(-1)),
     // Recent (arrival, OWD) samples for the short filter.
     rt: [R]i64 = undefined,
     ro: [R]i64 = undefined,

@@ -62,7 +62,7 @@ test "HID usages map to scan codes" {
     try testing.expectEqual(@as(u32, 0x11D), c.msw_hid_to_scancode(0xE4)); // right ctrl (E0)
     try testing.expectEqual(@as(u32, 0), c.msw_hid_to_scancode(0x01));
     // Every usage from a to right GUI that is mapped has a distinct scan code.
-    var seen = std.StaticBitSet(512).initEmpty();
+    var seen = std.bit_set.Static(512).empty;
     var u: u16 = 0x04;
     while (u <= 0xE7) : (u += 1) {
         const sc = c.msw_hid_to_scancode(u);

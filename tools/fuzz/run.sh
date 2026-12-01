@@ -14,7 +14,7 @@
 #   HARNESS     only these harnesses (names from `fuzz-repro --list`)
 #
 # Each harness runs in its own fuzzer process (`zig build fuzz --fuzz=<runs>
-# -Dfuzz-filter=<harness>`): Zig 0.16's unlimited mode runs one slow instance behind its
+# -Dfuzz-filter=<harness>`): Zig's unlimited mode runs one slow instance behind its
 # web UI, so the script does the scheduling itself. A crash stops that harness for the
 # rest of the run; the others carry on. Each crash is saved raw, minimized with
 # tools/fuzz/minimize.py, and copied to fuzz/corpus/<harness>/crash-<hash>, where

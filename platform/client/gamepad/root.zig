@@ -16,7 +16,7 @@ pub const evdev = @import("evdev.zig");
 pub const gamecontroller = @import("gamecontroller.zig");
 
 /// This OS's gamepad source type.
-pub const Native = switch (builtin.os.tag) {
+pub const Native = switch (builtin.target.os.tag) {
     .windows => xinput.Source,
     .macos => gamecontroller.Source,
     .linux => evdev.Source,
@@ -28,5 +28,5 @@ test {
     _ = xinput;
     _ = evdev;
     _ = gamecontroller;
-    if (builtin.os.tag == .linux) _ = @import("uinput_test.zig");
+    if (builtin.target.os.tag == .linux) _ = @import("uinput_test.zig");
 }

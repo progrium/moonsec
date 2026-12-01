@@ -46,7 +46,7 @@ export fn telecons_host_on_datagram(len: u32) i32 {
     if (len > in_buf.len) return -1;
     var d = proto.wire.Decoder.init(in_buf[0..len]);
     const env = proto.Envelope.decode(&d) catch return -1;
-    if (env.stream != .input or env.kind != @intFromEnum(input.Kind.events)) return -2;
+    if (env.stream != .input or env.kind != @backingInt(input.Kind.events)) return -2;
     const n = rx.process(in_buf[proto.Envelope.size..len], &actions) catch return -1;
     for (actions[0..n], 0..) |a, i| {
         const w = words[i * action_words ..][0..action_words];
@@ -67,7 +67,7 @@ export fn telecons_host_on_datagram(len: u32) i32 {
 /// its length (written to the out buffer).
 export fn telecons_host_build_ack(seq: u32) u32 {
     var e = proto.wire.Encoder.init(&out_buf);
-    (proto.Envelope{ .stream = .input, .kind = @intFromEnum(input.Kind.ack), .seq = seq }).encode(&e) catch unreachable;
+    (proto.Envelope{ .stream = .input, .kind = @backingInt(input.Kind.ack), .seq = seq }).encode(&e) catch unreachable;
     var ack: [input.ack_wire_len]u8 = undefined;
     input.encodeAck(rx.nextExpected(), &ack);
     e.bytes(&ack) catch unreachable;

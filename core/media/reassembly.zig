@@ -76,7 +76,7 @@ const Group = struct {
     /// Data shards in (received or rebuilt), and parity shards in.
     have: u16 = 0,
     have_parity: u16 = 0,
-    bits: std.StaticBitSet(256) = .initEmpty(),
+    bits: std.bit_set.Static(256) = .empty,
     /// `data_shards` × shard size: the data, zero-padded after `len`.
     data: []u8 = &.{},
     /// `parity_shards` × shard size, allocated with the first parity shard.

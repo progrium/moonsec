@@ -223,7 +223,7 @@ pub const Layer = struct {
 
     /// A refine-stream datagram's payload (after the envelope), by kind.
     pub fn onRefine(l: *Layer, kind: u8, payload: []const u8) void {
-        switch (@as(proto.RefineKind, @enumFromInt(kind))) {
+        switch (@as(proto.RefineKind, @fromBackingInt(@intCast(kind)))) {
             .tile_piece => l.onPiece(wire.TilePiece.decode(payload) catch {
                 l.stats.malformed += 1;
                 return;
@@ -607,11 +607,11 @@ const Sim = struct {
             s.e.offer(c, s.pixels[(r.y * s.w + r.x) * 4 ..], s.w * 4);
         }
         var buf: [1200]u8 = undefined;
-        if (s.e.damageMessage(id, &buf)) |m| if (!s.lost()) s.l.onRefine(@intFromEnum(proto.RefineKind.damage), m);
+        if (s.e.damageMessage(id, &buf)) |m| if (!s.lost()) s.l.onRefine(@backingInt(proto.RefineKind.damage), m);
         var round: usize = 0;
         while (s.peer.next(&s.e, .{ .now = s.now, .ok = true, .target_bps = 50e6 }, round, &buf)) |b| {
             round += b.len;
-            if (!s.lost()) s.l.onRefine(@intFromEnum(proto.RefineKind.tile_piece), b);
+            if (!s.lost()) s.l.onRefine(@backingInt(proto.RefineKind.tile_piece), b);
         }
         // The client presents the frame and acks.
         const u = s.l.present(id);
@@ -621,7 +621,7 @@ const Sim = struct {
             if (s.lost()) continue;
             var es: [wire.TileAck.max_entries]wire.AckEntry = undefined;
             const ack = try wire.TileAck.decode(a, &es);
-            if (s.peer.onAck(&s.e, ack)) if (s.e.unionMessage(ack.covered_to, &buf)) |m| s.l.onRefine(@intFromEnum(proto.RefineKind.damage), m);
+            if (s.peer.onAck(&s.e, ack)) if (s.e.unionMessage(ack.covered_to, &buf)) |m| s.l.onRefine(@backingInt(proto.RefineKind.damage), m);
         }
     }
 

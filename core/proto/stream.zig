@@ -65,7 +65,7 @@ pub const Envelope = struct {
     pub fn encode(self: Envelope, e: *wire.Encoder) wire.EncodeError!void {
         std.debug.assert(self.stream != .invalid);
         try e.int(u8, version);
-        try e.int(u8, @intFromEnum(self.stream));
+        try e.int(u8, @backingInt(self.stream));
         try e.int(u8, self.kind);
         try e.int(u8, self.flags);
         try e.int(u32, self.seq);
@@ -75,7 +75,7 @@ pub const Envelope = struct {
 
     pub fn decode(d: *wire.Decoder) DecodeError!Envelope {
         if (try d.int(u8) != version) return error.UnsupportedVersion;
-        const stream: StreamId = @enumFromInt(try d.int(u8));
+        const stream: StreamId = @fromBackingInt(@intCast(try d.int(u8)));
         if (stream == .invalid) return error.InvalidStream;
         return .{
             .stream = stream,
@@ -122,7 +122,7 @@ test "envelope rejects bad version, zero stream, short buffer" {
 test "unknown streams and kinds decode" {
     var d = wire.Decoder.init(&.{ 0, 200, 77, 0x80, 1, 0, 0, 0 });
     const env = try Envelope.decode(&d);
-    try testing.expectEqual(@as(u8, 200), @intFromEnum(env.stream));
+    try testing.expectEqual(@as(u8, 200), @backingInt(env.stream));
     try testing.expectEqual(@as(u8, 77), env.kind);
     try testing.expectEqual(@as(u8, 0x80), env.flags);
 }

@@ -37,7 +37,7 @@ fn monoNs() u64 {
 
 fn ifIndex(name: []const u8) i32 {
     var path_buf: [128]u8 = undefined;
-    const path = std.fmt.bufPrintZ(&path_buf, "/sys/class/net/{s}/ifindex", .{name}) catch fail("interface name too long", .{});
+    const path = std.mem.printSentinel(&path_buf, "/sys/class/net/{s}/ifindex", .{name}, 0) catch fail("interface name too long", .{});
     const fd: i32 = @intCast(sysOk(linux.open(path, .{}, 0), "open ifindex"));
     defer _ = linux.close(fd);
     var buf: [16]u8 = undefined;

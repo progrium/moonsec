@@ -46,7 +46,7 @@ pub const RawMouse = extern struct {
 
 // Set-1 make code (no prefix) to HID usage (keyboard page 0x07). 0: unmapped.
 const plain: [128]u8 = blk: {
-    var t = [_]u8{0} ** 128;
+    var t = @as([128]u8, @splat(0));
     const pairs = [_][2]u8{
         .{ 0x01, 0x29 }, // Escape
         .{ 0x02, 0x1E }, .{ 0x03, 0x1F }, .{ 0x04, 0x20 }, .{ 0x05, 0x21 }, .{ 0x06, 0x22 }, // 1-5
@@ -79,7 +79,7 @@ const plain: [128]u8 = blk: {
 
 // E0-prefixed make code to HID usage.
 const extended: [128]u8 = blk: {
-    var t = [_]u8{0} ** 128;
+    var t = @as([128]u8, @splat(0));
     const pairs = [_][2]u8{
         .{ 0x1C, 0x58 }, .{ 0x1D, 0xE4 }, .{ 0x35, 0x54 }, .{ 0x37, 0x46 }, .{ 0x38, 0xE6 }, // KPEnter RCtrl KP/ PrtSc RAlt
         .{ 0x45, 0x53 }, // NumLock (some keyboards send it extended)
@@ -221,7 +221,7 @@ test "letters, modifiers and extended keys map to HID usages" {
 }
 
 test "every plain letter and digit is mapped once" {
-    var seen = [_]bool{false} ** 256;
+    var seen = @as([256]bool, @splat(false));
     for (plain) |u| {
         if (u == 0) continue;
         if (u >= 0x04 and u <= 0x27) {

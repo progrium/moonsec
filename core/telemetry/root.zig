@@ -29,7 +29,7 @@ pub const Stage = enum(u8) {
     /// Input event captured on the client to injected on the host (cross-clock).
     input,
 
-    pub const count = @typeInfo(Stage).@"enum".fields.len;
+    pub const count = @typeInfo(Stage).@"enum".field_names.len;
 };
 
 /// Timestamps of one video frame. Host fields are on the host clock, client
@@ -49,16 +49,16 @@ pub const no_value: Micros = std.math.minInt(Micros);
 /// Stage durations of one frame; `no_value` where a stage is unknown.
 pub const Breakdown = extern struct {
     frame_id: u32 = 0,
-    us: [Stage.count]Micros = .{no_value} ** Stage.count,
+    us: [Stage.count]Micros = @splat(no_value),
 
     pub fn get(b: Breakdown, s: Stage) ?Micros {
-        const v = b.us[@intFromEnum(s)];
+        const v = b.us[@backingInt(s)];
         return if (v == no_value) null else v;
     }
 };
 
 fn set(b: *Breakdown, s: Stage, v: ?Micros) void {
-    if (v) |x| b.us[@intFromEnum(s)] = x;
+    if (v) |x| b.us[@backingInt(s)] = x;
 }
 
 fn toLocal(host: ?Micros, host_minus_client: Micros) ?Micros {
@@ -105,13 +105,13 @@ pub const Counters = extern struct {
 };
 
 pub const Snapshot = extern struct {
-    stages: [Stage.count]StageStats = .{StageStats{}} ** Stage.count,
+    stages: [Stage.count]StageStats = @splat(StageStats{}),
     /// The most recent frame, for a per-frame overlay line.
     last: Breakdown = .{},
     counters: Counters = .{},
 
     pub fn stage(s: *const Snapshot, st: Stage) StageStats {
-        return s.stages[@intFromEnum(st)];
+        return s.stages[@backingInt(st)];
     }
 };
 
@@ -132,7 +132,7 @@ pub fn Telemetry(comptime window: usize) type {
             }
         };
 
-        rings: [Stage.count]Ring = .{Ring{}} ** Stage.count,
+        rings: [Stage.count]Ring = @splat(Ring{}),
         last: Breakdown = .{},
         counters: Counters = .{},
 
@@ -152,7 +152,7 @@ pub fn Telemetry(comptime window: usize) type {
         /// at host time `host_injected`.
         pub fn recordInput(t: *Self, client_time: Micros, host_injected: Micros, host_minus_client: Micros) void {
             t.counters.inputs += 1;
-            t.rings[@intFromEnum(Stage.input)].push(host_injected - host_minus_client - client_time);
+            t.rings[@backingInt(Stage.input)].push(host_injected - host_minus_client - client_time);
         }
 
         /// Statistics over the window. Sorts a copy of each stage's samples,

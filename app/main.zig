@@ -315,15 +315,15 @@ fn parseArgs(args: []const [:0]const u8) !Args {
 }
 
 /// Windows sleeps in 15.6 ms ticks by default; ask for 1 ms (see tools/gate).
-const winmm = if (builtin.os.tag == .windows) struct {
+const winmm = if (builtin.target.os.tag == .windows) struct {
     extern "winmm" fn timeBeginPeriod(period: u32) callconv(.winapi) u32;
 } else struct {};
 
 pub fn main(init: std.process.Init) !void {
-    if (builtin.os.tag == .windows) _ = winmm.timeBeginPeriod(1);
+    if (builtin.target.os.tag == .windows) _ = winmm.timeBeginPeriod(1);
     const gpa = init.gpa;
     const io = init.io;
-    const all_argv = try init.minimal.args.toSlice(init.arena.allocator());
+    const all_argv = try withDefaultArgs(init.arena.allocator(), init.environ_map, try init.minimal.args.toSlice(init.arena.allocator()));
     environ = init.environ_map;
     if (comptime cli_enabled) {
         if (try cli.run(gpa, io, init.environ_map, all_argv)) |code| std.process.exit(code);
@@ -359,6 +359,18 @@ pub fn main(init: std.process.Init) !void {
         return usage();
     try w.flush();
     std.process.exit(if (ok) 0 else 1);
+}
+
+/// `zig build STEP` without `-- args` runs with the step's defaults, which build.zig
+/// passes in TELECONS_DEFAULT_ARGS (Zig 0.17 build scripts can't see the passthru args).
+fn withDefaultArgs(arena: std.mem.Allocator, environ_map: *const std.process.Environ.Map, argv: []const [:0]const u8) ![]const [:0]const u8 {
+    if (argv.len != 1) return argv;
+    const defaults = environ_map.get("TELECONS_DEFAULT_ARGS") orelse return argv;
+    var out: std.ArrayList([:0]const u8) = .empty;
+    try out.append(arena, argv[0]);
+    var it = std.mem.tokenizeScalar(u8, defaults, ' ');
+    while (it.next()) |t| try out.append(arena, try arena.dupeSentinel(u8, t, 0));
+    return out.items;
 }
 
 var environ: *std.process.Environ.Map = undefined;
@@ -459,7 +471,7 @@ const PeerArgs = struct {
 
     fn add(p: *PeerArgs, k: []const u8, comptime fmt: []const u8, v: anytype) void {
         p.list[p.n] = k;
-        p.list[p.n + 1] = std.fmt.bufPrint(&p.buf[p.n / 2], fmt, .{v}) catch unreachable;
+        p.list[p.n + 1] = std.mem.print(&p.buf[p.n / 2], fmt, .{v}) catch unreachable;
         p.n += 2;
     }
 
@@ -471,7 +483,7 @@ const PeerArgs = struct {
         p.add("--bitrate", "{d}", a.bitrate);
         p.add("--slices", "{d}", a.slices);
         p.list[p.n] = "--size";
-        p.list[p.n + 1] = std.fmt.bufPrint(&p.buf[5], "{d}x{d}", .{ a.width, a.height }) catch unreachable;
+        p.list[p.n + 1] = std.mem.print(&p.buf[5], "{d}x{d}", .{ a.width, a.height }) catch unreachable;
         p.n += 2;
         inline for (.{ .{ "--displays", "displays_arg" }, .{ "--switch", "switch_arg" } }) |f| if (@field(a, f[1])) |v| {
             p.list[p.n] = f[0];
@@ -570,7 +582,7 @@ fn runSim(gpa: std.mem.Allocator, io: Io, self_exe: []const u8, a: Args) !bool {
         hub_task.await(io) catch {};
     };
     var port_buf: [8]u8 = undefined;
-    const port = try std.fmt.bufPrint(&port_buf, "{d}", .{hub.port()});
+    const port = try std.mem.print(&port_buf, "{d}", .{hub.port()});
     var pa: PeerArgs = .{};
     pa.fill(a);
     var argv: [36][]const u8 = undefined;
@@ -609,7 +621,7 @@ fn warmLonghaul(net: *simnet.Net) void {
 fn runIroh(io: Io, self_exe: []const u8, a: Args) !bool {
     std.debug.print("== two processes over iroh, loopback, relays off (seed {d}) ==\n", .{a.seed});
     var name_buf: [64]u8 = undefined;
-    const ticket_file = try std.fmt.bufPrint(&name_buf, ".telecons-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
+    const ticket_file = try std.mem.print(&name_buf, ".telecons-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
     Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
     defer Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
     var pa: PeerArgs = .{};
@@ -1023,7 +1035,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args, role: Role) !bool {
     const ca_pem: ?[:0]u8 = if (a.relay_ca) |path| blk: {
         const text = try Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20));
         defer gpa.free(text);
-        break :blk try gpa.dupeZ(u8, text);
+        break :blk try gpa.dupeSentinel(u8, text, 0);
     } else null;
     defer if (ca_pem) |t| gpa.free(t);
     const ep = iroh.Endpoint.bind(.{
@@ -1053,7 +1065,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args, role: Role) !bool {
             var tbuf: [4096]u8 = undefined;
             const t = try ep.ticket(&tbuf);
             var tmp_buf: [256]u8 = undefined;
-            const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.tmp", .{a.ticket_file});
+            const tmp = try std.mem.print(&tmp_buf, "{s}.tmp", .{a.ticket_file});
             try Io.Dir.cwd().writeFile(io, .{ .sub_path = tmp, .data = t });
             try Io.Dir.rename(.cwd(), tmp, .cwd(), a.ticket_file, io);
         },
@@ -1066,7 +1078,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args, role: Role) !bool {
                 io.sleep(.fromMilliseconds(25), .awake) catch {};
             }
             const t = ticket orelse return error.NoTicket;
-            ticket_z = try gpa.dupeZ(u8, std.mem.trim(u8, t, " \r\n"));
+            ticket_z = try gpa.dupeSentinel(u8, std.mem.trim(u8, t, " \r\n"), 0);
         },
     }
     const wait_ms: u32 = if (role == .host and a.relay) 600_000 else 30_000;

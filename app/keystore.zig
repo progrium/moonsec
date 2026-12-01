@@ -76,7 +76,7 @@ pub const FileKeyStore = struct {
 
     fn fileName(name: []const u8, buf: []u8) Error![]const u8 {
         for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return error.Io;
-        return std.fmt.bufPrint(buf, "{s}.key", .{name}) catch error.Io;
+        return std.mem.print(buf, "{s}.key", .{name}) catch error.Io;
     }
 
     fn load(ptr: *anyopaque, name: []const u8, out: *[32]u8) Error!bool {
@@ -170,7 +170,7 @@ pub fn writeFileAtomic(io: Io, dir: Io.Dir, name: []const u8, data: []const u8, 
     var tb: [256]u8 = undefined;
     var rnd: [4]u8 = undefined;
     io.random(&rnd);
-    const tmp = try std.fmt.bufPrint(&tb, ".{s}.{x}.tmp", .{ name, std.mem.readInt(u32, &rnd, .little) });
+    const tmp = try std.mem.print(&tb, ".{s}.{x}.tmp", .{ name, std.mem.readInt(u32, &rnd, .little) });
     const perms: Io.File.Permissions = if (private and comptime Io.File.Permissions.has_executable_bit) .fromMode(0o600) else .default_file;
     {
         var f = try dir.createFile(io, tmp, .{ .exclusive = true, .permissions = perms });

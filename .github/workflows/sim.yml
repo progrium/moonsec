@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
 
 jobs:
   sim:
@@ -32,18 +32,18 @@ jobs:
         if: runner.os == 'Linux'
         run: zig fmt --check transport/pipe.zig transport/sim.zig transport/simlink.zig transport/iroh_pipe.zig tools/gate sim app platform
       - name: Scenarios against sim/golden.txt
-        run: zig build sim-check -Doptimize=ReleaseSafe
+        run: zig build sim-check -Doptimize=safe
       - name: core/rate against S11's numbers
-        run: zig build sim-rate -Doptimize=ReleaseSafe -- --check
+        run: zig build sim-rate -Doptimize=safe -- --check
       - name: Phase 1 gate over the sim (two processes)
         timeout-minutes: 5
-        run: zig build gate-sim -Doptimize=ReleaseSafe
+        run: zig build gate-sim -Doptimize=safe
       - name: Phase 2 apps over the sim (two processes, wall clock, pipeline threads)
         timeout-minutes: 5
-        run: zig build telecons-sim -Doptimize=ReleaseSafe -- run sim --seconds 8
+        run: zig build telecons-sim -Doptimize=safe -- run sim --seconds 8
       - name: Soak, 10 minutes of simulated LAN (virtual time)
         timeout-minutes: 10
-        run: zig build soak -Doptimize=ReleaseSafe -- soak --seconds 600
+        run: zig build soak -Doptimize=safe -- soak --seconds 600
       - name: 2 minutes over the lossy WAN profile
         timeout-minutes: 5
-        run: zig build telecons-sim -Doptimize=ReleaseSafe -- sim --profile wan --seconds 120
+        run: zig build telecons-sim -Doptimize=safe -- sim --profile wan --seconds 120

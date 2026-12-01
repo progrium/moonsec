@@ -29,7 +29,7 @@ const gpa = std.testing.allocator;
 var init_done = false;
 
 fn skipUnlessRoot() !void {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     if (std.os.linux.geteuid() != 0) {
         std.debug.print("netns tests need root; skipping\n", .{});
         return error.SkipZigTest;
@@ -89,7 +89,7 @@ fn topology(comptime links: []const u8) !void {
 fn blackhole(link: u8, on: bool) !void {
     var buf: [256]u8 = undefined;
     const op: u8 = if (on) 'I' else 'D';
-    try sh(try std.fmt.bufPrint(&buf, "ip netns exec " ++ ns ++ " iptables -{c} INPUT -i ms-{c}1 -j DROP && ip netns exec " ++ ns ++ " iptables -{c} OUTPUT -o ms-{c}1 -j DROP", .{ op, link, op, link }));
+    try sh(try std.mem.print(&buf, "ip netns exec " ++ ns ++ " iptables -{c} INPUT -i ms-{c}1 -j DROP && ip netns exec " ++ ns ++ " iptables -{c} OUTPUT -o ms-{c}1 -j DROP", .{ op, link, op, link }));
 }
 
 const Peer = struct {
@@ -118,7 +118,7 @@ const Peer = struct {
             sleepMs(25);
         }
         const t = ticket orelse return error.NoTicket;
-        const tz = try gpa.dupeZ(u8, t);
+        const tz = try gpa.dupeSentinel(u8, t, 0);
         defer gpa.free(tz);
         var o = client_opts;
         o.relay_mode = if (relay != null) .custom_only else .disabled;
@@ -276,8 +276,8 @@ const Relay = struct {
         const root = try std.process.currentPathAlloc(io, gpa);
         defer gpa.free(root);
         var buf: [1024]u8 = undefined;
-        try sh(try std.fmt.bufPrint(&buf, "{s}/relay/lab-cert.sh " ++ lab_dir ++ " >/dev/null", .{root}));
-        const config = try std.fmt.bufPrint(&buf, "{s}/relay/lab.toml", .{root});
+        try sh(try std.mem.print(&buf, "{s}/relay/lab-cert.sh " ++ lab_dir ++ " >/dev/null", .{root}));
+        const config = try std.mem.print(&buf, "{s}/relay/lab.toml", .{root});
         const child = std.process.spawn(io, .{
             .argv = &.{ bin, "--config-path", config },
             .cwd = .{ .path = lab_dir },
@@ -301,9 +301,9 @@ const Relay = struct {
     fn waitReady(self: *const Relay) !void {
         var buf: [1024]u8 = undefined;
         const cmd = if (self.ca_path) |ca|
-            try std.fmt.bufPrint(&buf, "for i in $(seq 1 100); do curl -sf --cacert {s} {s}/ping >/dev/null && exit 0; sleep 0.1; done; exit 1", .{ ca, self.url })
+            try std.mem.print(&buf, "for i in $(seq 1 100); do curl -sf --cacert {s} {s}/ping >/dev/null && exit 0; sleep 0.1; done; exit 1", .{ ca, self.url })
         else
-            try std.fmt.bufPrint(&buf, "for i in $(seq 1 100); do curl -sf {s}/ping >/dev/null && exit 0; sleep 0.1; done; exit 1", .{self.url});
+            try std.mem.print(&buf, "for i in $(seq 1 100); do curl -sf {s}/ping >/dev/null && exit 0; sleep 0.1; done; exit 1", .{self.url});
         try sh(cmd);
     }
 

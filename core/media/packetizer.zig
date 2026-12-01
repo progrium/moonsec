@@ -217,7 +217,7 @@ test "every shard of odd sizes is valid and fits" {
 test "empty and oversized slices" {
     var p: Packetizer = .{ .max_payload = 1, .group_shards = 1 };
     try std.testing.expectError(error.EmptySlice, p.slice(.{ .frame_id = 0, .slice = 0, .slice_count = 1 }, &.{}));
-    const big = [_]u8{0} ** 256;
+    const big = @as([256]u8, @splat(0));
     try std.testing.expectError(error.SliceTooLarge, p.slice(.{ .frame_id = 0, .slice = 0, .slice_count = 1 }, &big));
 }
 

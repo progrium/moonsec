@@ -90,15 +90,15 @@ fn sessionConfig(a: Args) session.Config {
 /// Windows sleeps in 15.6 ms ticks by default, which turns the hub's and the peers'
 /// sub-millisecond waits into 16 ms bursts (frames and deliveries batch up, and the
 /// rate controller reads the batching as queueing). Ask for 1 ms ticks.
-const winmm = if (builtin.os.tag == .windows) struct {
+const winmm = if (builtin.target.os.tag == .windows) struct {
     extern "winmm" fn timeBeginPeriod(period: u32) callconv(.winapi) u32;
 } else struct {};
 
 pub fn main(init: std.process.Init) !void {
-    if (builtin.os.tag == .windows) _ = winmm.timeBeginPeriod(1);
+    if (builtin.target.os.tag == .windows) _ = winmm.timeBeginPeriod(1);
     const gpa = init.gpa;
     const io = init.io;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const args = try withDefaultArgs(init.arena.allocator(), init.environ_map, try init.minimal.args.toSlice(init.arena.allocator()));
     const a = try parseArgs(args);
     if (std.mem.eql(u8, a.cmd, "run")) {
         const self_exe = try std.process.executablePathAlloc(io, init.arena.allocator());
@@ -124,6 +124,18 @@ pub fn main(init: std.process.Init) !void {
         };
         std.process.exit(if (passed) 0 else 1);
     } else return usage();
+}
+
+/// `zig build STEP` without `-- args` runs with the step's defaults, which build.zig
+/// passes in TELECONS_DEFAULT_ARGS (Zig 0.17 build scripts can't see the passthru args).
+fn withDefaultArgs(arena: std.mem.Allocator, environ_map: *const std.process.Environ.Map, argv: []const [:0]const u8) ![]const [:0]const u8 {
+    if (argv.len != 1) return argv;
+    const defaults = environ_map.get("TELECONS_DEFAULT_ARGS") orelse return argv;
+    var out: std.ArrayList([:0]const u8) = .empty;
+    try out.append(arena, argv[0]);
+    var it = std.mem.tokenizeScalar(u8, defaults, ' ');
+    while (it.next()) |t| try out.append(arena, try arena.dupeSentinel(u8, t, 0));
+    return out.items;
 }
 
 // --- orchestration ------------------------------------------------------------
@@ -157,11 +169,11 @@ fn runSim(gpa: std.mem.Allocator, io: Io, self_exe: []const u8, a: Args) !bool {
     };
 
     var port_buf: [8]u8 = undefined;
-    const port = try std.fmt.bufPrint(&port_buf, "{d}", .{hub.port()});
+    const port = try std.mem.print(&port_buf, "{d}", .{hub.port()});
     var seed_buf: [24]u8 = undefined;
-    const seed = try std.fmt.bufPrint(&seed_buf, "{d}", .{a.seed});
+    const seed = try std.mem.print(&seed_buf, "{d}", .{a.seed});
     var frames_buf: [12]u8 = undefined;
-    const frames = try std.fmt.bufPrint(&frames_buf, "{d}", .{a.frames});
+    const frames = try std.mem.print(&frames_buf, "{d}", .{a.frames});
 
     var host = try spawnPeer(io, &.{ self_exe, "peer", "sim", "host", "--hub", port, "--seed", seed, "--frames", frames });
     var client = spawnPeer(io, &.{ self_exe, "peer", "sim", "client", "--hub", port, "--seed", seed, "--frames", frames }) catch |e| {
@@ -191,14 +203,14 @@ fn runIroh(gpa: std.mem.Allocator, io: Io, self_exe: []const u8, a: Args) !bool 
     _ = gpa;
     std.debug.print("== gate over iroh, loopback, relays off (seed {d}, {d} frames) ==\n", .{ a.seed, a.frames });
     var name_buf: [64]u8 = undefined;
-    const ticket_file = try std.fmt.bufPrint(&name_buf, ".gate-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
+    const ticket_file = try std.mem.print(&name_buf, ".gate-ticket-{d}", .{Io.Clock.awake.now(io).toNanoseconds()});
     Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
     defer Io.Dir.cwd().deleteFile(io, ticket_file) catch {};
 
     var seed_buf: [24]u8 = undefined;
-    const seed = try std.fmt.bufPrint(&seed_buf, "{d}", .{a.seed});
+    const seed = try std.mem.print(&seed_buf, "{d}", .{a.seed});
     var frames_buf: [12]u8 = undefined;
-    const frames = try std.fmt.bufPrint(&frames_buf, "{d}", .{a.frames});
+    const frames = try std.mem.print(&frames_buf, "{d}", .{a.frames});
     var host = try spawnPeer(io, &.{ self_exe, "peer", "iroh", "host", "--ticket-file", ticket_file, "--seed", seed, "--frames", frames });
     var client = spawnPeer(io, &.{ self_exe, "peer", "iroh", "client", "--ticket-file", ticket_file, "--seed", seed, "--frames", frames }) catch |e| {
         host.kill(io);
@@ -269,7 +281,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args) !bool {
             const t = try ep.ticket(&tbuf);
             // Write then rename, so the client never reads half a ticket.
             var tmp_buf: [256]u8 = undefined;
-            const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.tmp", .{a.ticket_file});
+            const tmp = try std.mem.print(&tmp_buf, "{s}.tmp", .{a.ticket_file});
             try Io.Dir.cwd().writeFile(io, .{ .sub_path = tmp, .data = t });
             try Io.Dir.rename(.cwd(), tmp, .cwd(), a.ticket_file, io);
             break :blk ep.accept(30_000) catch |e| {
@@ -286,7 +298,7 @@ fn peerIroh(gpa: std.mem.Allocator, io: Io, a: Args) !bool {
                 io.sleep(.fromMilliseconds(25), .awake) catch {};
             }
             const t = ticket orelse return error.NoTicket;
-            const tz = try gpa.dupeZ(u8, t);
+            const tz = try gpa.dupeSentinel(u8, t, 0);
             defer gpa.free(tz);
             break :blk ep.connect(tz, alpn, 30_000) catch |e| {
                 std.debug.print("connect: {s}\n", .{iroh.lastError()});

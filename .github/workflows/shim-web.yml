@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -57,7 +57,7 @@ jobs:
       - name: Build shim-web (wasm, bindings, pairing module)
         run: shim-web/build.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the native peers (shim-echo, telecons)
-        run: zig build install install-telecons -Doptimize=ReleaseSafe
+        run: zig build install install-telecons -Doptimize=safe
       - name: Playwright and browsers
         working-directory: shim-web/test
         run: |

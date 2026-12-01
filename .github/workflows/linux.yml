@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
 
 jobs:
   client:
@@ -45,7 +45,7 @@ jobs:
       - name: zig fmt
         run: zig fmt --check platform/client platform/host/linux platform/linux app build.zig
       - name: Build (VAAPI path included; compile-only without a GPU)
-        run: zig build telecons-linux -Doptimize=ReleaseSafe --summary all
+        run: zig build telecons-linux -Doptimize=safe --summary all
       - name: Client backend tests (Wayland, PipeWire and uinput required)
         env:
           TELECONS_REQUIRE: wayland,pipewire,uinput

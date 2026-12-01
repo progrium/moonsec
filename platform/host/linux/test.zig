@@ -137,7 +137,7 @@ fn startCapture(cap: *host.Capture, cfg: api.CaptureConfig) !api.Size {
 fn tokenFile(buf: []u8) ![:0]const u8 {
     const dir = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse "/tmp");
     // Fixed, so a second run on a real desktop restores the first run's choice.
-    return std.fmt.bufPrintSentinel(buf, "{s}/telecons-host-test/screencast.token", .{dir}, 0);
+    return std.mem.printSentinel(buf, "{s}/telecons-host-test/screencast.token", .{dir}, 0);
 }
 
 fn loadToken(path: [:0]const u8, buf: []u8) ?[]const u8 {
@@ -566,7 +566,7 @@ test "uinput: a gamepad appears on connect, reports the Xbox 360 layout, goes on
     var waited: u32 = 0;
     while (!gone and waited < 2000) : (waited += 10) {
         var p: [32]u8 = undefined;
-        const path = std.fmt.bufPrintZ(&p, "/dev/input/event{d}", .{node}) catch unreachable;
+        const path = std.mem.printSentinel(&p, "/dev/input/event{d}", .{node}, 0) catch unreachable;
         const rc = std.os.linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
         if (std.os.linux.errno(rc) != .SUCCESS) gone = true else {
             _ = std.os.linux.close(@intCast(rc));

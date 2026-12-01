@@ -11,12 +11,30 @@ pub const ShimSource = enum {
 
 pub const ShimLink = enum { static, dynamic };
 
+/// -Dsdk: the Apple SDK root. Build scripts can't read `--sysroot` since Zig 0.17, so
+/// it has its own option; without it, macOS hosts ask xcrun.
+var apple_sdk: ?[]const u8 = null;
+
+/// Environment variable carrying a run step's default arguments (space-separated). Zig
+/// 0.17 build scripts can't see `zig build STEP -- args`, so the program applies these
+/// itself when it gets no arguments (`withDefaultArgs` in app/main.zig, tools/gate and
+/// tools/shim-echo).
+pub const default_args_env = "TELECONS_DEFAULT_ARGS";
+
+/// Passes `zig build STEP -- args` to `run`, or `defaults` when there are none.
+fn defaultArgs(run: *std.Build.Step.Run, defaults: []const []const u8) void {
+    const b = run.step.owner;
+    run.setEnvironmentVariable(default_args_env, std.mem.join(b.allocator, " ", defaults) catch @panic("OOM"));
+    run.addPassthruArgs();
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const shim_source = b.option(ShimSource, "shim", "Where the iroh shim comes from (default: source)") orelse .source;
     const shim_link = b.option(ShimLink, "shim-link", "Link the shim statically or as a shared library (default: static)") orelse .static;
     const shim_dir_opt = b.option([]const u8, "shim-dir", "Prebuilt shim directory for -Dshim=dir");
+    apple_sdk = b.option([]const u8, "sdk", "Apple SDK root for macOS and iOS targets (default: xcrun on macOS hosts)");
 
     // Core: pure Zig, no shim, no libc. Other modules import it as "core".
     const core_mod = b.addModule("core", .{
@@ -85,7 +103,7 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("core/wasm.zig"),
             .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
-            .optimize = .ReleaseSmall,
+            .optimize = .small,
         }),
     });
     wasm_step.dependOn(&wasm_lib.step);
@@ -105,7 +123,7 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("core/wasm.zig"),
             .target = wasm_free,
-            .optimize = .ReleaseSmall,
+            .optimize = .small,
         }),
     });
     web_core.entry = .disabled;
@@ -116,8 +134,8 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("web/e2e/host_stub.zig"),
             .target = wasm_free,
-            .optimize = .ReleaseSmall,
-            .imports = &.{.{ .name = "core", .module = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_free, .optimize = .ReleaseSmall }) }},
+            .optimize = .small,
+            .imports = &.{.{ .name = "core", .module = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_free, .optimize = .small }) }},
         }),
     });
     web_host_stub.entry = .disabled;
@@ -132,8 +150,8 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("shim-web/pair/pair.zig"),
             .target = wasm_free,
-            .optimize = .ReleaseSmall,
-            .imports = &.{.{ .name = "core", .module = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_free, .optimize = .ReleaseSmall }) }},
+            .optimize = .small,
+            .imports = &.{.{ .name = "core", .module = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_free, .optimize = .small }) }},
         }),
     });
     web_pair.entry = .disabled;
@@ -155,7 +173,7 @@ pub fn build(b: *std.Build) void {
     const check_opus = b.step("check-opus", "Cross-compile libopus and its binding for every target");
     for (opus_targets) |q| {
         const t = b.resolveTargetQuery(q);
-        check_opus.dependOn(&b.addTest(.{ .root_module = addOpus(b, t, .ReleaseSafe).module }).step);
+        check_opus.dependOn(&b.addTest(.{ .root_module = addOpus(b, t, .safe).module }).step);
     }
 
     const shim = resolveShim(b, target, shim_source, shim_link, shim_dir_opt);
@@ -202,9 +220,9 @@ pub fn build(b: *std.Build) void {
     const fec_bench = b.addExecutable(.{ .name = "fec-bench", .root_module = b.createModule(.{
         .root_source_file = b.path("core/media/fec_bench.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     }) });
-    b.step("fec-bench", "Benchmark the Reed-Solomon FEC codec (ReleaseFast)").dependOn(&b.addRunArtifact(fec_bench).step);
+    b.step("fec-bench", "Benchmark the Reed-Solomon FEC codec (always built with optimize=fast)").dependOn(&b.addRunArtifact(fec_bench).step);
     if (shim_link == .dynamic) {
         // Ship the shared shim next to the executable.
         const ext = sharedName(target.result);
@@ -212,7 +230,7 @@ pub fn build(b: *std.Build) void {
     }
 
     const run_echo = b.addRunArtifact(echo);
-    run_echo.addArgs(if (b.args) |a| a else &.{"selftest"});
+    defaultArgs(run_echo, &.{"selftest"});
     b.step("echo", "Run the S1 datagram echo (default: selftest over loopback)").dependOn(&run_echo.step);
 
     const run_test = b.addRunArtifact(echo);
@@ -256,7 +274,7 @@ pub fn build(b: *std.Build) void {
     const sim_imports: []const std.Build.Module.Import = &.{.{ .name = "simnet", .module = simnet_mod }};
     const sim_exe = b.addExecutable(.{ .name = "sim", .root_module = b.createModule(.{ .root_source_file = b.path("sim/main.zig"), .target = target, .optimize = optimize, .imports = sim_imports }) });
     const run_sim = b.addRunArtifact(sim_exe);
-    if (b.args) |a| run_sim.addArgs(a);
+    run_sim.addPassthruArgs();
     b.step("sim", "Run the simulated-network scenarios (options: see sim/main.zig)").dependOn(&run_sim.step);
     const check_sim = b.addRunArtifact(sim_exe);
     check_sim.addArg("--check");
@@ -279,7 +297,6 @@ pub fn build(b: *std.Build) void {
         .{ .name = "simnet", .module = simnet_mod },
         .{ .name = "simlink", .module = simlink_mod },
     };
-    const gate_args: []const []const u8 = if (b.args) |a| a else &.{ "run", "all" };
     for ([_]bool{ false, true }) |with_iroh| {
         const opts = b.addOptions();
         opts.addOption(bool, "iroh", with_iroh);
@@ -293,13 +310,13 @@ pub fn build(b: *std.Build) void {
         const exe = b.addExecutable(.{ .name = if (with_iroh) "gate" else "gate-sim", .root_module = m });
         const run = b.addRunArtifact(exe);
         if (with_iroh) {
-            run.addArgs(gate_args);
+            defaultArgs(run, &.{ "run", "all" });
             b.step("gate", "Run the Phase 1 gate over iroh and the sim (builds the shim; args: see tools/gate/main.zig)").dependOn(&run.step);
             const run_all = b.addRunArtifact(exe);
             run_all.addArgs(&.{ "run", "all" });
             b.top_level_steps.get("test-shim").?.step.dependOn(&run_all.step);
         } else {
-            run.addArgs(if (b.args) |a| a else &.{ "run", "sim" });
+            defaultArgs(run, &.{ "run", "sim" });
             b.step("gate-sim", "Run the Phase 1 gate over the simulated network only (no Rust needed)").dependOn(&run.step);
         }
     }
@@ -313,7 +330,7 @@ pub fn build(b: *std.Build) void {
     const audio_imports: []const std.Build.Module.Import = &.{ .{ .name = "simnet", .module = simnet_mod }, .{ .name = "core", .module = core_mod }, .{ .name = "opus", .module = opus.module }, .{ .name = "audio_stage", .module = audio_stage_mod } };
     const audio_sim = b.addExecutable(.{ .name = "audio-sim", .root_module = b.createModule(.{ .root_source_file = b.path("sim/audio_main.zig"), .target = target, .optimize = optimize, .imports = audio_imports }) });
     const run_audio_sim = b.addRunArtifact(audio_sim);
-    if (b.args) |a| run_audio_sim.addArgs(a);
+    run_audio_sim.addPassthruArgs();
     b.step("audio-sim", "Run the audio scenarios with libopus over the sim and print a table").dependOn(&run_audio_sim.step);
     const audio_tests = b.addRunArtifact(b.addTest(.{ .name = "audio-sim-test", .root_module = b.createModule(.{ .root_source_file = b.path("sim/audio.zig"), .target = target, .optimize = optimize, .imports = audio_imports }) }));
     b.step("test-audio", "Run the libopus binding tests and the audio sim scenarios").dependOn(&audio_tests.step);
@@ -371,9 +388,8 @@ pub fn build(b: *std.Build) void {
         if (target.result.os.tag == .windows) m.linkSystemLibrary("winmm", .{});
         const exe = b.addExecutable(.{ .name = if (with_iroh) "telecons" else "telecons-sim", .root_module = m });
         const run = b.addRunArtifact(exe);
-        if (b.args) |a| run.addArgs(a);
         if (with_iroh) {
-            if (b.args == null) run.addArgs(&.{ "run", "all" });
+            defaultArgs(run, &.{ "run", "all" });
             b.step("telecons", "Run the telecons tool with the iroh shim (default: `run all`; args: see app/main.zig)").dependOn(&run.step);
             const install = b.addInstallArtifact(exe, .{});
             b.step("install-telecons", "Install zig-out/bin/telecons (builds the shim)").dependOn(&install.step);
@@ -402,12 +418,12 @@ pub fn build(b: *std.Build) void {
             }
             b.top_level_steps.get("test-shim").?.step.dependOn(test_cli);
         } else {
-            if (b.args == null) run.addArgs(&.{ "sim", "--seconds", "10" });
+            defaultArgs(run, &.{ "sim", "--seconds", "10" });
             b.step("telecons-sim", "Run the telecons tool without the shim (sim, soak, run sim, pattern)").dependOn(&run.step);
             b.installArtifact(exe);
             b.step("web-host", "Install zig-out/bin/telecons-sim, the host the web client's tests stream from (web/README.md)").dependOn(&b.addInstallArtifact(exe, .{}).step);
             const soak = b.addRunArtifact(exe);
-            soak.addArgs(if (b.args) |a| a else &.{ "soak", "--seconds", "3600" });
+            defaultArgs(soak, &.{ "soak", "--seconds", "3600" });
             b.step("soak", "One hour of streaming over the simulated LAN in virtual time (args override)").dependOn(&soak.step);
         }
     }
@@ -416,7 +432,7 @@ pub fn build(b: *std.Build) void {
     // the browser (app/web.zig on wasm32-wasi), installed by `web-wasm` as
     // zig-out/web/telecons-client.wasm. The host its tests stream from is `web-host` below.
     {
-        const web_opt = b.option(std.builtin.OptimizeMode, "web-optimize", "Optimize mode of the web client's wasm (default: ReleaseSafe)") orelse .ReleaseSafe;
+        const web_opt = b.option(std.lang.Optimize, "web-optimize", "Optimize mode of the web client's wasm (default: safe)") orelse .safe;
         const w_core = b.createModule(.{ .root_source_file = b.path("core/root.zig"), .target = wasm_wasi, .optimize = web_opt });
         const w_platform = b.createModule(.{ .root_source_file = b.path("platform/api.zig"), .target = wasm_wasi, .optimize = web_opt, .imports = &.{.{ .name = "core", .module = w_core }} });
         const w_pipe = b.createModule(.{ .root_source_file = b.path("transport/pipe.zig"), .target = wasm_wasi, .optimize = web_opt });
@@ -492,7 +508,7 @@ pub fn build(b: *std.Build) void {
     const sim_rate = b.addExecutable(.{ .name = "sim-rate", .root_module = b.createModule(.{ .root_source_file = b.path("sim/rate.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "simnet", .module = simnet_mod }, .{ .name = "core", .module = core_mod } } }) });
     b.installArtifact(sim_rate);
     const run_sim_rate = b.addRunArtifact(sim_rate);
-    if (b.args) |a| run_sim_rate.addArgs(a);
+    run_sim_rate.addPassthruArgs();
     b.step("sim-rate", "Run core/rate over the S11 scenarios and print S11's metrics").dependOn(&run_sim_rate.step);
 
     // tools/ratenet: core/rate over plain UDP for real-qdisc runs (S11b's scripts drive it).
@@ -555,10 +571,17 @@ pub fn build(b: *std.Build) void {
 /// Points `m` at the macOS SDK's frameworks, headers and libraries (Zig does not
 /// search the SDK on its own). No-op off macOS hosts.
 pub fn addMacosSdkPaths(b: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarget) void {
-    const sdk = b.sysroot orelse macosSdk(b, target.result) orelse return;
+    const sdk = apple_sdk orelse macosSdk(b, target.result) orelse return;
     m.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
     m.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
     m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+}
+
+/// Zig 0.17 ships no iOS libc headers for translate-c either: give it the SDK's.
+pub fn addIosSdkIncludes(b: *std.Build, tc: *std.Build.Step.TranslateC, target: std.Build.ResolvedTarget) void {
+    if (target.result.os.tag != .ios) return;
+    const sdk = apple_sdk orelse macosSdk(b, target.result) orelse return;
+    tc.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
 }
 
 /// Compiler flags for every C file under platform/ on Windows.
@@ -578,7 +601,7 @@ pub fn addWindowsC(b: *std.Build, m: *std.Build.Module, files: []const []const u
 }
 
 /// Translates a Zig-facing platform header (one that does not include windows.h).
-pub fn translatePlatformHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, header: []const u8) *std.Build.Module {
+pub fn translatePlatformHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, header: []const u8) *std.Build.Module {
     const tc = b.addTranslateC(.{ .root_source_file = b.path(header), .target = target, .optimize = optimize });
     tc.addIncludePath(b.path("platform/windows"));
     return tc.createModule();
@@ -586,7 +609,7 @@ pub fn translatePlatformHeader(b: *std.Build, target: std.Build.ResolvedTarget, 
 
 /// The shared Windows module ("win", platform/windows/win.zig) with msw.c linked in.
 /// Host and client backends import it and add their own C files with addWindowsC.
-pub fn windowsModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+pub fn windowsModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     const m = b.createModule(.{
         .root_source_file = b.path("platform/windows/win.zig"),
         .target = target,
@@ -600,7 +623,7 @@ pub fn windowsModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 /// The Windows host backend (platform/host/windows): Desktop Duplication, NVENC and
 /// Media Foundation encoders, WASAPI loopback, SendInput. Imported as "win_host";
 /// `openHost` returns a platform.HostBackend.
-pub fn windowsHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, win: *std.Build.Module) *std.Build.Module {
+pub fn windowsHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, win: *std.Build.Module) *std.Build.Module {
     const m = b.createModule(.{
         .root_source_file = b.path("platform/host/windows/host.zig"),
         .target = target,
@@ -629,7 +652,7 @@ pub fn windowsHostModule(b: *std.Build, target: std.Build.ResolvedTarget, optimi
 
 /// The Linux NVENC backend (platform/host/linux/enc_nvenc.c on platform/nvenc): C only,
 /// loads libcuda and libnvidia-encode at run time, so it builds anywhere.
-fn addLinuxNvenc(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, m: *std.Build.Module) void {
+fn addLinuxNvenc(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, m: *std.Build.Module) void {
     m.addIncludePath(b.path("third_party/nvenc"));
     m.addIncludePath(b.path("platform/nvenc"));
     m.addIncludePath(b.path("platform/host/linux"));
@@ -642,7 +665,7 @@ fn addLinuxNvenc(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     _ = optimize;
 }
 
-fn linuxNvencTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+fn linuxNvencTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Step.Compile {
     const tc = b.addTranslateC(.{ .root_source_file = b.path("platform/host/linux/nvenc_linux.h"), .target = target, .optimize = optimize });
     const m = b.createModule(.{
         .root_source_file = b.path("platform/host/linux/nvenc_test.zig"),
@@ -657,7 +680,7 @@ fn linuxNvencTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
 
 const NamedModule = struct { name: []const u8, module: *std.Build.Module };
 
-fn windowsTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) []const NamedModule {
+fn windowsTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) []const NamedModule {
     const win = windowsModule(b, target, optimize);
     const host = windowsHostModule(b, target, optimize, win);
     const list = b.allocator.alloc(NamedModule, 2) catch @panic("OOM");
@@ -769,7 +792,7 @@ fn linkShim(b: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarge
         },
         .macos, .ios => {
             // Zig does not search the macOS SDK on its own; point it at Xcode's SDK.
-            if (b.sysroot orelse macosSdk(b, t)) |sdk| {
+            if (apple_sdk orelse macosSdk(b, t)) |sdk| {
                 m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
                 m.addFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
             }
@@ -787,7 +810,9 @@ fn linkShim(b: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarge
 }
 
 fn macosSdk(b: *std.Build, t: std.Target) ?[]const u8 {
-    if (@import("builtin").os.tag != .macos) return null;
+    if (@import("builtin").target.os.tag != .macos) return null;
+    // Running xcrun is invisible to the configure cache.
+    b.graph.poisonCache();
     return std.zig.system.darwin.getSdk(b.allocator, b.graph.io, &t);
 }
 
@@ -859,19 +884,20 @@ const Opus = struct {
 };
 
 /// libopus, its binding and the audio stage over a given core module, for fuzz/build.zig.
-fn fuzzOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, core: *std.Build.Module) @import("fuzz/build.zig").Opus {
+fn fuzzOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, core: *std.Build.Module) @import("fuzz/build.zig").Opus {
     const opus = addOpus(b, target, optimize);
     const stage = b.createModule(.{ .root_source_file = b.path("codec/opus/stage.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "core", .module = core }, .{ .name = "opus", .module = opus.module } } });
     return .{ .opus = opus.module, .audio_stage = stage };
 }
 
-fn addOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Opus {
+fn addOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) Opus {
     const src = b.dependency("opus", .{});
     const lib = @import("codec/opus/libopus.zig").library(b, src, target, optimize);
-    // Zig ships no iOS libc headers: they come from the SDK (--sysroot, see ios/README.md).
+    // Zig ships no iOS libc headers: they come from the SDK (xcrun or -Dsdk, see ios/README.md).
     if (target.result.os.tag == .ios) addMacosSdkPaths(b, lib.root_module, target);
     const translate = b.addTranslateC(.{ .root_source_file = b.path("codec/opus/ctl.h"), .target = target, .optimize = optimize });
     translate.addIncludePath(src.path("include"));
+    addIosSdkIncludes(b, translate, target);
     const m = b.createModule(.{
         .root_source_file = b.path("codec/opus/opus.zig"),
         .target = target,

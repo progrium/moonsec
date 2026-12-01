@@ -110,8 +110,8 @@ pub const RawEvent = extern struct {
 /// Which analog axis feeds each part of the pad, chosen from the device's
 /// capabilities, and the ranges they report.
 pub const Mapper = struct {
-    abs: [ABS_MAX + 1]AbsInfo = .{AbsInfo{}} ** (ABS_MAX + 1),
-    has_abs: std.StaticBitSet(ABS_MAX + 1) = .initEmpty(),
+    abs: [ABS_MAX + 1]AbsInfo = @splat(AbsInfo{}),
+    has_abs: std.bit_set.Static(ABS_MAX + 1) = .empty,
     lt_axis: ?u16 = null,
     rt_axis: ?u16 = null,
     swap_xy: bool = false,
@@ -125,7 +125,7 @@ pub const Mapper = struct {
     digital_rt: bool = false,
 
     /// Set up from the device's absolute axes (index = ABS code) and id.
-    pub fn init(abs_bits: std.StaticBitSet(ABS_MAX + 1), infos: *const [ABS_MAX + 1]AbsInfo, id: InputId) Mapper {
+    pub fn init(abs_bits: std.bit_set.Static(ABS_MAX + 1), infos: *const [ABS_MAX + 1]AbsInfo, id: InputId) Mapper {
         var m: Mapper = .{ .has_abs = abs_bits, .abs = infos.*, .swap_xy = id.vendor == vendor_microsoft };
         const pairs = [_][2]u16{ .{ ABS_Z, ABS_RZ }, .{ ABS_BRAKE, ABS_GAS }, .{ ABS_HAT2Y, ABS_HAT2X } };
         for (pairs) |p| {
@@ -275,7 +275,7 @@ pub fn isHostPad(name: []const u8) bool {
 
 pub const max_devices = 8;
 
-pub const Source = if (builtin.os.tag == .linux) LinuxSource else struct {
+pub const Source = if (builtin.target.os.tag == .linux) LinuxSource else struct {
     pub fn open(_: api.Clock, _: Options) api.Error!@This() {
         return error.Unsupported;
     }
@@ -291,7 +291,7 @@ const LinuxSource = struct {
     clock: api.Clock,
     opts: Options,
     inotify: i32 = -1,
-    devices: [max_devices]?Device = .{null} ** max_devices,
+    devices: [max_devices]?Device = @splat(null),
     slots: pads.Slots = .{},
     next_id: u64 = 1,
     /// Rescan before the next read (startup, inotify said something changed,
@@ -389,7 +389,7 @@ const LinuxSource = struct {
             if (linux.errno(n) != .SUCCESS or n == 0) break;
             var off: usize = 0;
             while (off < n) {
-                const reclen = std.mem.readInt(u16, buf[off + 16 ..][0..2], builtin.cpu.arch.endian());
+                const reclen = std.mem.readInt(u16, buf[off + 16 ..][0..2], builtin.target.cpu.arch.endian());
                 const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[off + 19])), 0);
                 off += reclen;
                 if (!std.mem.startsWith(u8, name, "event") or name.len >= 16) continue;
@@ -410,7 +410,7 @@ const LinuxSource = struct {
         const free = for (s.devices, 0..) |d, i| {
             if (d == null) break i;
         } else return;
-        var z: [16:0]u8 = .{0} ** 16;
+        var z: [16:0]u8 = @splat(0);
         @memcpy(z[0..name.len], name);
         const rc = linux.openat(dfd, &z, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
         if (linux.errno(rc) != .SUCCESS) return;
@@ -430,17 +430,17 @@ const LinuxSource = struct {
     /// virtual pad unless asked), switches it to monotonic timestamps and reads its
     /// current state.
     fn probe(fd: i32, opts: Options) ?Mapper {
-        var ev_bits: [4]u8 = .{0} ** 4;
+        var ev_bits: [4]u8 = @splat(0);
         if (linux.errno(linux.ioctl(fd, EVIOCGBIT(0, ev_bits.len), @intFromPtr(&ev_bits))) != .SUCCESS) return null;
         if (!bitSet(&ev_bits, EV_KEY) or !bitSet(&ev_bits, EV_ABS)) return null;
-        var key_bits: [(KEY_MAX + 1) / 8]u8 = .{0} ** ((KEY_MAX + 1) / 8);
+        var key_bits: [(KEY_MAX + 1) / 8]u8 = @splat(0);
         if (linux.errno(linux.ioctl(fd, EVIOCGBIT(EV_KEY, key_bits.len), @intFromPtr(&key_bits))) != .SUCCESS) return null;
         if (!bitSet(&key_bits, BTN_SOUTH)) return null;
-        var abs_bytes: [(ABS_MAX + 1) / 8]u8 = .{0} ** ((ABS_MAX + 1) / 8);
+        var abs_bytes: [(ABS_MAX + 1) / 8]u8 = @splat(0);
         if (linux.errno(linux.ioctl(fd, EVIOCGBIT(EV_ABS, abs_bytes.len), @intFromPtr(&abs_bytes))) != .SUCCESS) return null;
 
         if (opts.name_filter != null or opts.skip_host_pads) {
-            var name_buf: [256]u8 = .{0} ** 256;
+            var name_buf: [256]u8 = @splat(0);
             const rc = linux.ioctl(fd, EVIOCGNAME(name_buf.len - 1), @intFromPtr(&name_buf));
             const name: []const u8 = if (linux.errno(rc) == .SUCCESS) std.mem.sliceTo(&name_buf, 0) else "";
             if (opts.name_filter) |f| if (std.mem.indexOf(u8, name, f) == null) return null;
@@ -450,8 +450,8 @@ const LinuxSource = struct {
         var id: InputId = .{};
         _ = linux.ioctl(fd, EVIOCGID(), @intFromPtr(&id));
 
-        var abs_bits: std.StaticBitSet(ABS_MAX + 1) = .initEmpty();
-        var infos: [ABS_MAX + 1]AbsInfo = .{AbsInfo{}} ** (ABS_MAX + 1);
+        var abs_bits: std.bit_set.Static(ABS_MAX + 1) = .empty;
+        var infos: [ABS_MAX + 1]AbsInfo = @splat(AbsInfo{});
         for (0..ABS_MAX + 1) |a| {
             if (!bitSet(&abs_bytes, a)) continue;
             if (linux.errno(linux.ioctl(fd, EVIOCGABS(@intCast(a)), @intFromPtr(&infos[a]))) != .SUCCESS) continue;
@@ -459,7 +459,7 @@ const LinuxSource = struct {
         }
         if (abs_bits.count() == 0) return null;
 
-        var clk: c_int = @intFromEnum(linux.CLOCK.MONOTONIC);
+        var clk: c_int = @backingInt(linux.CLOCK.MONOTONIC);
         _ = linux.ioctl(fd, EVIOCSCLOCKID(), @intFromPtr(&clk));
 
         var m = Mapper.init(abs_bits, &infos, id);
@@ -469,7 +469,7 @@ const LinuxSource = struct {
 
     /// Reads every key's current state into the mapper (open, SYN_DROPPED).
     fn syncKeys(fd: i32, m: *Mapper) void {
-        var keys: [(KEY_MAX + 1) / 8]u8 = .{0} ** ((KEY_MAX + 1) / 8);
+        var keys: [(KEY_MAX + 1) / 8]u8 = @splat(0);
         if (linux.errno(linux.ioctl(fd, EVIOCGKEY(keys.len), @intFromPtr(&keys))) != .SUCCESS) return;
         const codes = [_]u16{
             BTN_SOUTH,      BTN_EAST,  BTN_NORTH, BTN_WEST,   BTN_TL,     BTN_TR,      BTN_TL2,       BTN_TR2,
@@ -544,8 +544,8 @@ const LinuxSource = struct {
 const testing = std.testing;
 
 fn testMapper(axes: []const u16, vendor: u16) Mapper {
-    var bits: std.StaticBitSet(ABS_MAX + 1) = .initEmpty();
-    var infos: [ABS_MAX + 1]AbsInfo = .{AbsInfo{}} ** (ABS_MAX + 1);
+    var bits: std.bit_set.Static(ABS_MAX + 1) = .empty;
+    var infos: [ABS_MAX + 1]AbsInfo = @splat(AbsInfo{});
     for (axes) |a| {
         bits.set(a);
         infos[a] = switch (a) {
@@ -646,7 +646,7 @@ test "evdev: ioctl numbers match linux/input.h" {
 }
 
 test "evdev: source on a directory with no pads" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     var s = try Source.open(.{ .nowFn = struct {
         fn f(_: ?*anyopaque) api.Micros {
             return 0;

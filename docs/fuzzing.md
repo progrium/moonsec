@@ -18,7 +18,7 @@ covers each one, and explains how to run them.
 | `cd shim && cargo +nightly fuzz run c_abi` | Fuzzes the shim's C ABI under AddressSanitizer (shim/fuzz/README.md). |
 | Actions, `fuzz` workflow | Both of the above for up to 6 hours on one runner; corpora carry over between runs. |
 
-The Zig harnesses use Zig 0.16's built-in fuzzer (`std.testing.fuzz`). Each harness is a
+The Zig harnesses use Zig's built-in fuzzer (`std.testing.fuzz`). Each harness is a
 function `fn (gpa, *std.testing.Smith) !void` in `fuzz/`, so one function runs under the
 fuzzer, on its corpus in a plain test run, and on a single input in `fuzz-repro`. Every
 harness checks four things:
@@ -37,14 +37,12 @@ the pairing client, ticket encoding) and from the existing test vectors. Crashes
 by `tools/fuzz/run.sh` are minimized and saved under `fuzz/corpus/<harness>/`, where the
 build embeds them, so every later `zig build test` replays them.
 
-### Workarounds for Zig 0.16.0
+### Workarounds for Zig's fuzzer
 
-Three problems with Zig 0.16.0's fuzzer are worked around here; each can go once a release
-fixes it.
+Two problems with the fuzzer are worked around here (0.17 made no fuzzer changes); each
+can go once a release fixes it. (0.16.0's test runner also failed to compile fuzz tests;
+0.17 fixed that, so the `fuzz` step uses the stock runner again.)
 
-- `zig build --fuzz` does not compile any test that calls `std.testing.fuzz`: the test
-  runner passes an error return trace to `std.debug.writeStackTrace`. `fuzz/test_runner.zig`
-  is 0.16.0's runner with that one line fixed, used only by the `fuzz` step.
 - A module with C sources (the Opus binding's `ctl.c`) gets coverage counters but no PC
   table, and the fuzzer refuses to start. The binding module is built without
   instrumentation; libopus itself never was. Crashes inside libopus are still caught.
@@ -130,7 +128,7 @@ Cloud containers are reclaimed when idle, so this needs a machine that stays up 
 plans/phase7-briefs.md, "Needs Jeff's hardware or accounts"). The `fuzz` workflow can
 also add up to 6-hour runs on GitHub's 4-core runners; corpora carry over between runs.
 
-Hardware check for Jeff, on a Linux machine with Zig 0.16.0 that stays up (exits 0 when
+Hardware check for Jeff, on a Linux machine with Zig 0.17.1 that stays up (exits 0 when
 the week's share finishes clean):
 
 ```

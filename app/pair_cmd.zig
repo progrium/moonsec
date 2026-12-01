@@ -74,9 +74,9 @@ fn openState(c: Ctx) !pairing.State {
 
 fn deviceName(c: Ctx, buf: []u8, fallback: []const u8) []const u8 {
     if (c.p.name.len > 0) return c.p.name;
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         if (c.env.get("COMPUTERNAME")) |n| return n;
-    } else if (builtin.os.tag != .wasi) {
+    } else if (builtin.target.os.tag != .wasi) {
         if (buf.len >= std.posix.HOST_NAME_MAX) {
             if (std.posix.gethostname(buf[0..std.posix.HOST_NAME_MAX])) |n| return n else |_| {}
         }
@@ -278,7 +278,7 @@ pub fn bind(c: Ctx, secret: *const [32]u8, accept: bool) !iroh.Endpoint {
             return e;
         };
         defer c.gpa.free(text);
-        break :blk try c.gpa.dupeZ(u8, text);
+        break :blk try c.gpa.dupeSentinel(u8, text, 0);
     } else null;
     defer if (ca_pem) |t| c.gpa.free(t);
     const any_relay = c.relay or c.relay_url != null;
@@ -368,7 +368,7 @@ pub fn cmdPairHost(c: Ctx, w: *Io.Writer) !bool {
     try w.flush();
     if (c.ticket_file.len > 0) {
         var fb: [512]u8 = undefined;
-        try writeFileAtomic(c, try std.fmt.bufPrint(&fb, "{s}.addr", .{c.ticket_file}), addr_ticket);
+        try writeFileAtomic(c, try std.mem.print(&fb, "{s}.addr", .{c.ticket_file}), addr_ticket);
         if (qr_ticket) |t| try writeFileAtomic(c, c.ticket_file, t);
     }
     if (c.p.pin_file.len > 0) if (window.pin) |p| try writeFileAtomic(c, c.p.pin_file, &p);
@@ -503,7 +503,7 @@ pub fn cmdPairClient(c: Ctx, w: *Io.Writer) !bool {
 
     const ep = try bind(c, &ident.secret, false);
     defer ep.deinit();
-    const addr_z = try c.gpa.dupeZ(u8, t.addr);
+    const addr_z = try c.gpa.dupeSentinel(u8, t.addr, 0);
     defer c.gpa.free(addr_z);
     const conn = ep.connect(addr_z, alpn, 30_000) catch |e| {
         std.debug.print("connect: {s}\n", .{iroh.lastError()});
@@ -660,7 +660,7 @@ const Stallers = struct {
         const text = std.mem.trim(u8, try Io.Dir.cwd().readFile(c.io, ticket_file, &buf), " \r\n");
         var scratch: [pair.ticket.max_binary]u8 = undefined;
         const addr = if (pair.Ticket.decode(text, &scratch)) |t| t.addr else |_| text;
-        const addr_z = try c.gpa.dupeZ(u8, addr);
+        const addr_z = try c.gpa.dupeSentinel(u8, addr, 0);
         defer c.gpa.free(addr_z);
         var key: [32]u8 = undefined;
         c.io.random(&key);
@@ -671,7 +671,7 @@ const Stallers = struct {
             if (i == 0) {
                 const s = try st.conns[i].openBi(5_000);
                 st.streams[i] = s;
-                try s.writeAll(&.{ 40, 0, @intFromEnum(ex.Kind.hello) }, 5_000); // a third of a hello
+                try s.writeAll(&.{ 40, 0, @backingInt(ex.Kind.hello) }, 5_000); // a third of a hello
             }
         }
     }
@@ -689,18 +689,18 @@ pub fn runPairE2E(c: Ctx, self_exe: []const u8) !bool {
     std.debug.print("== pairing and admission over iroh, loopback, relays off ==\n", .{});
     mono_io = c.io;
     var bb: [128]u8 = undefined;
-    const base = try std.fmt.bufPrint(&bb, ".telecons-pair-{d}", .{Io.Clock.awake.now(c.io).toNanoseconds()});
+    const base = try std.mem.print(&bb, ".telecons-pair-{d}", .{Io.Clock.awake.now(c.io).toNanoseconds()});
     try Io.Dir.cwd().createDirPath(c.io, base);
     defer Io.Dir.cwd().deleteTree(c.io, base) catch {};
     var pbuf: [8][256]u8 = undefined;
-    const host_dir = try std.fmt.bufPrint(&pbuf[0], "{s}/host", .{base});
-    const c1 = try std.fmt.bufPrint(&pbuf[1], "{s}/qr-client", .{base});
-    const c2 = try std.fmt.bufPrint(&pbuf[2], "{s}/pin-client", .{base});
-    const c3 = try std.fmt.bufPrint(&pbuf[3], "{s}/stranger", .{base});
-    const tfile = try std.fmt.bufPrint(&pbuf[4], "{s}/ticket", .{base});
-    const tfile_addr = try std.fmt.bufPrint(&pbuf[5], "{s}/ticket.addr", .{base});
-    const pin_file = try std.fmt.bufPrint(&pbuf[6], "{s}/pin", .{base});
-    const sess_ticket = try std.fmt.bufPrint(&pbuf[7], "{s}/session-ticket", .{base});
+    const host_dir = try std.mem.print(&pbuf[0], "{s}/host", .{base});
+    const c1 = try std.mem.print(&pbuf[1], "{s}/qr-client", .{base});
+    const c2 = try std.mem.print(&pbuf[2], "{s}/pin-client", .{base});
+    const c3 = try std.mem.print(&pbuf[3], "{s}/stranger", .{base});
+    const tfile = try std.mem.print(&pbuf[4], "{s}/ticket", .{base});
+    const tfile_addr = try std.mem.print(&pbuf[5], "{s}/ticket.addr", .{base});
+    const pin_file = try std.mem.print(&pbuf[6], "{s}/pin", .{base});
+    const sess_ticket = try std.mem.print(&pbuf[7], "{s}/session-ticket", .{base});
 
     var ok = true;
     var host = try spawnSelf(c.io, &.{ self_exe, "pair", "host", "--state-dir", host_dir, "--name", "desk", "--ticket-file", tfile, "--pin-file", pin_file, "--pairings", "2", "--seconds", "60" });
@@ -761,7 +761,7 @@ pub fn runPairE2E(c: Ctx, self_exe: []const u8) !bool {
 
     const secs = c.seconds orelse 3;
     var sb: [16]u8 = undefined;
-    const secs_s = try std.fmt.bufPrint(&sb, "{d}", .{secs});
+    const secs_s = try std.mem.print(&sb, "{d}", .{secs});
     var sess_host = try spawnSelf(c.io, &.{ self_exe, "peer", "iroh", "host", "--state-dir", host_dir, "--ticket-file", sess_ticket, "--seconds", secs_s });
     var sess_waited = false;
     defer if (!sess_waited) {

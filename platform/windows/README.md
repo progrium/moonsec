@@ -13,7 +13,7 @@ C ABI declared in headers that do not include `<windows.h>`, translated with
 
 Why not zigwin32 or translating the SDK headers directly:
 
-- zigwin32 tracks Zig master; we pin Zig 0.16 per release and would have to pin
+- zigwin32 tracks Zig master; we pin a Zig release and would have to pin
   and patch it too.
 - `translate-c` of `windows.h` + d3d11/dxgi/mf/audioclient works, but takes about
   43 s and emits 136k lines, and the vtable calls read worse than the C macros.

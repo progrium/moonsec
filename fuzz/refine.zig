@@ -170,7 +170,7 @@ fn layerSeeds(ss: *c.Seeds) void {
         if (e.damageMessage(id, &buf)) |m| {
             sd.eos(false);
             sd.int(LayerOp.refine);
-            sd.int(@as(u8, @intFromEnum(core.proto.RefineKind.damage)));
+            sd.int(@as(u8, @backingInt(core.proto.RefineKind.damage)));
             sd.slice(m);
         }
         var want: [8]u32 = undefined;
@@ -186,7 +186,7 @@ fn layerSeeds(ss: *c.Seeds) void {
         round += body.len;
         sd.eos(false);
         sd.int(LayerOp.refine);
-        sd.int(@as(u8, @intFromEnum(core.proto.RefineKind.tile_piece)));
+        sd.int(@as(u8, @backingInt(core.proto.RefineKind.tile_piece)));
         sd.slice(body);
     }
     for (0..3) |_| {

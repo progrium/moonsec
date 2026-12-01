@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
 
 jobs:
   test:
@@ -31,7 +31,7 @@ jobs:
       - name: Core tests (Debug)
         run: zig build test --summary all
       - name: Core tests (ReleaseSafe)
-        run: zig build test -Doptimize=ReleaseSafe --summary all
+        run: zig build test -Doptimize=safe --summary all
       - name: wasm32 compile check
         if: runner.os == 'Linux'
         run: zig build check-wasm --summary all
@@ -43,4 +43,4 @@ jobs:
         if: runner.os == 'Windows'
         run: zig build test-audio -Dtarget=x86_64-windows-msvc --summary all
       - name: Audio scenarios (full length)
-        run: zig build audio-sim -Doptimize=ReleaseSafe
+        run: zig build audio-sim -Doptimize=safe

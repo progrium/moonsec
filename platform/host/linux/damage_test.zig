@@ -4,7 +4,7 @@ const std = @import("std");
 const c = @import("mlh_c");
 
 const testing = std.testing;
-const native = @import("builtin").cpu.arch.endian();
+const native = @import("builtin").target.cpu.arch.endian();
 
 /// SPA_META_VideoDamage data: struct spa_meta_region { int32 x, y; uint32 w, h; } each.
 fn metaRegions(comptime n: usize, regions: [n][4]i64) [n * 16]u8 {

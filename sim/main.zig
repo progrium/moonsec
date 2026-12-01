@@ -58,7 +58,7 @@ pub fn main(init: std.process.Init) !void {
             const name = f.next() orelse continue;
             const seed = f.next() orelse continue;
             const dig = f.next() orelse continue;
-            const key = try std.fmt.allocPrint(arena, "{s} {s}", .{ name, seed });
+            const key = try arena.print("{s} {s}", .{ name, seed });
             try golden.put(arena, key, try std.fmt.parseInt(u64, dig, 16));
         }
     }
@@ -94,7 +94,7 @@ pub fn main(init: std.process.Init) !void {
             });
             try gold_out.print(arena, "{s} {d} {x:0>16}\n", .{ sc.name, seed, r.digest });
             if (check != null) {
-                const key = try std.fmt.allocPrint(arena, "{s} {d}", .{ sc.name, seed });
+                const key = try arena.print("{s} {d}", .{ sc.name, seed });
                 if (golden.get(key)) |want| {
                     checked += 1;
                     if (want != r.digest) {

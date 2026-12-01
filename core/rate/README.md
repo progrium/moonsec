@@ -158,9 +158,9 @@ over 20 ms, so it is noisy in S11 too (1.7 to 4.4 s between variants).
 
 ```sh
 zig build test                                       # unit and closed-loop tests
-zig build sim-rate -Doptimize=ReleaseFast             # the table above
-zig build sim-rate -Doptimize=ReleaseFast -- --check  # what CI runs
-zig build sim-rate -Doptimize=ReleaseFast -- --scenario s11-wifi-tcp --seeds 1 --trace out.csv
+zig build sim-rate -Doptimize=fast             # the table above
+zig build sim-rate -Doptimize=fast -- --check  # what CI runs
+zig build sim-rate -Doptimize=fast -- --scenario s11-wifi-tcp --seeds 1 --trace out.csv
 ```
 
 ## Not ported

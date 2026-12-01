@@ -9,7 +9,7 @@ const std = @import("std");
 
 const linux_c_flags: []const []const u8 = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-cast-function-type" };
 
-pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, test_step: *std.Build.Step) *std.Build.Module {
+pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, test_step: *std.Build.Step) *std.Build.Module {
     const linux_opt = b.option(bool, "linux-clipboard", "Build the Linux system clipboard (needs libwayland-client, libX11, libXfixes; default: off)") orelse false;
     const opts = b.addOptions();
     opts.addOption(bool, "linux", linux_opt and target.result.os.tag == .linux);

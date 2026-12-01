@@ -259,9 +259,9 @@ fn exchangeClientSeeds(ss: *c.Seeds) void {
     const sd = ss.new();
     sd.int(true);
     sd.eos(false);
-    sd.slice(&[_]u8{ 18, 0, @intFromEnum(ex.Kind.challenge) } ++ [_]u8{9} ** 16 ++ [_]u8{5});
+    sd.slice(&[_]u8{ 18, 0, @backingInt(ex.Kind.challenge) } ++ @as([16]u8, @splat(9)) ++ [_]u8{5});
     sd.eos(false);
-    sd.slice(&.{ 3, 0, @intFromEnum(ex.Kind.reject), @intFromEnum(ex.Reason.bad_proof), 4 });
+    sd.slice(&.{ 3, 0, @backingInt(ex.Kind.reject), @backingInt(ex.Reason.bad_proof), 4 });
     sd.eos(true);
 }
 

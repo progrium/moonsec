@@ -18,7 +18,7 @@ var setup_done = false;
 
 fn onShimThread(ctx: ?*anyopaque) callconv(.c) void {
     _ = ctx;
-    if (builtin.os.tag == .linux) {
+    if (builtin.target.os.tag == .linux) {
         var set: std.os.linux.cpu_set_t = std.mem.zeroes(std.os.linux.cpu_set_t);
         set[0] = 1;
         if (std.os.linux.sched_setaffinity(0, &set)) |_| {
@@ -115,7 +115,7 @@ fn drain(conn: iroh.Conn, quiet_ms: u32) !u64 {
 }
 
 fn waitReadable(handle: i64, timeout_ms: i32) !bool {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         return true; // WSAPoll is not wired up here; Windows checks the handle and the data path
     } else {
         var fds = [_]std.posix.pollfd{.{ .fd = @intCast(handle), .events = std.posix.POLL.IN, .revents = 0 }};
@@ -135,7 +135,7 @@ fn selectedPath(conn: iroh.Conn, buf: []iroh.PathStats) !?iroh.PathStats {
 test "runtime: init hook runs on the shim thread, second init fails, version and clock" {
     setup();
     try std.testing.expect(hook_ran.load(.acquire));
-    if (builtin.os.tag == .linux) try std.testing.expect(hook_pinned.load(.acquire));
+    if (builtin.target.os.tag == .linux) try std.testing.expect(hook_pinned.load(.acquire));
     try std.testing.expectError(error.Invalid, iroh.init(null, null));
     try std.testing.expectEqual(@as(u32, 0x000201), iroh.version());
     // The shim clock ticks in microseconds at the same rate as Zig's monotonic clock.
@@ -396,7 +396,8 @@ test "streams: open, write, finish, accept, read to end, reset" {
     defer p.close();
     try std.testing.expectError(error.WouldBlock, p.server.acceptBi(0));
     const cs = try p.client.openBi(5000);
-    const msg = "hello over a reliable stream " ** 200;
+    const line = "hello over a reliable stream ";
+    const msg = std.mem.asBytes(&@as([200][line.len]u8, @splat(line.*)));
     try cs.writeAll(msg, 5000);
     try cs.finish();
     const ss = try p.server.acceptBi(5000);

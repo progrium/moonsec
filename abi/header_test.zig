@@ -30,7 +30,7 @@ fn isIdent(ch: u8) bool {
 
 fn expectListed(haystack: []const u8, comptime fmt: []const u8, args: anytype, where: []const u8) !void {
     var buf: [256]u8 = undefined;
-    const needle = try std.fmt.bufPrint(&buf, fmt, args);
+    const needle = try std.mem.print(&buf, fmt, args);
     if (std.mem.indexOf(u8, haystack, needle) == null) {
         std.debug.print("{s} does not list `{s}`\n", .{ where, needle });
         return error.Incomplete;

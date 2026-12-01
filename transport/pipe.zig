@@ -199,5 +199,5 @@ test "PacketPipe dispatches through the vtable" {
     try std.testing.expectEqual(@as(?Received, null), try pipe.recv(&out));
     pipe.setPacingRate(5_000_000);
     try std.testing.expectEqual(@as(u64, 5_000_000), pipe.stats().pacing_bps);
-    try std.testing.expectError(error.TooLarge, pipe.send(&([_]u8{0} ** 65)));
+    try std.testing.expectError(error.TooLarge, pipe.send(&(@as([65]u8, @splat(0)))));
 }

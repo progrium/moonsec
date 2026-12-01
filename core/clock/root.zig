@@ -251,7 +251,7 @@ pub fn Estimator(comptime capacity: usize) type {
 
         fn recompute(self: *Self, now: Micros) void {
             // Lowest-rtt sample per bucket, buckets counted back from `now`.
-            var best: [max_buckets]?Sample = .{null} ** max_buckets;
+            var best: [max_buckets]?Sample = @splat(null);
             for (0..self.len) |i| {
                 const s = self.at(i);
                 const k: usize = @intCast(@min(max_buckets - 1, @divFloor(@max(0, now - s.at), self.cfg.bucket)));
@@ -415,7 +415,7 @@ pub const Pinger = struct {
     next_seq: u32 = 0,
     next_due: Micros,
     received: u32 = 0,
-    sent: [outstanding]?Ping = .{null} ** outstanding,
+    sent: [outstanding]?Ping = @splat(null),
 
     pub fn init(cfg: PingerConfig, now: Micros) Pinger {
         return .{ .cfg = cfg, .est = Estimator(window).init(cfg.estimator), .next_due = now };
