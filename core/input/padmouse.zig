@@ -53,6 +53,10 @@ pub const Config = struct {
     curve: f32 = 2.2,
     /// Pointer speed at full deflection, in mouse counts (≈ pixels) per second.
     max_speed: f32 = 1400,
+    /// With absolute motion, `max_speed` is in pixels of a picture this wide: the pointer
+    /// crosses the same share of the screen per second whatever the stream's resolution
+    /// (the rate ladder changes it mid-stream; the host's screen doesn't change).
+    ref_width: f32 = 1920,
     /// Held beyond `ramp_from` deflection, speed ramps up to `ramp_max` times over `ramp_time`.
     ramp_from: f32 = 0.92,
     ramp_max: f32 = 2.5,
@@ -241,8 +245,12 @@ pub const PadMouse = struct {
                     m.abs_y = @floatFromInt(a.y);
                 }
             }
-            m.abs_x = std.math.clamp(m.abs_x + vx * dt * 65535 / @as(f32, @floatFromInt(m.screen_w)), 0, 65535);
-            m.abs_y = std.math.clamp(m.abs_y - vy * dt * 65535 / @as(f32, @floatFromInt(m.screen_h)), 0, 65535);
+            // Only the aspect ratio of the stream matters (it survives resolution changes),
+            // so vertical and horizontal speed match on screen.
+            const per_px = 65535 / @max(1, m.cfg.ref_width);
+            const aspect = @as(f32, @floatFromInt(m.screen_w)) / @as(f32, @floatFromInt(m.screen_h));
+            m.abs_x = std.math.clamp(m.abs_x + vx * dt * per_px, 0, 65535);
+            m.abs_y = std.math.clamp(m.abs_y - vy * dt * per_px * aspect, 0, 65535);
             const ax: u16 = @intFromFloat(@round(m.abs_x));
             const ay: u16 = @intFromFloat(@round(m.abs_y));
             if (vx != 0 or vy != 0) {
@@ -622,13 +630,13 @@ test "with the stream size: absolute moves from where the client left the pointe
     try testing.expectEqual(@as(?PadMouse.Pointer, null), m.pointer(&s));
     s.moveAbs(10000, 20000); // a touch put it here
     try run(&m, &s, &h, &t, 10_000);
-    // Full right for 0.2 s: about 300 px of a 1000 px stream, no relative motion.
+    // Full right for 0.2 s: about 300 px of `ref_width` (1920), no relative motion.
     m.pad(&s, 0, .{ .lx = 32767 }, t);
     try run(&m, &s, &h, &t, t + 200_000);
     m.pad(&s, 0, .{}, t);
     try run(&m, &s, &h, &t, t + 20_000);
     const p = m.pointer(&s).?;
-    try testing.expect(p.x > 10000 + 15000 and p.x < 10000 + 30000);
+    try testing.expect(p.x > 10000 + 7000 and p.x < 10000 + 18000);
     try testing.expectEqual(@as(u16, 20000), p.y);
     try testing.expectEqual(@as(i64, 0), h.mx);
     try testing.expectEqual([2]u16{ p.x, p.y }, h.abs.?);
@@ -647,4 +655,27 @@ test "with the stream size: absolute moves from where the client left the pointe
     const q = m.pointer(&s).?;
     try testing.expectEqual(@as(u16, 30000), q.x);
     try testing.expect(q.y > 30000 and q.y < 50000);
+}
+
+test "absolute speed does not depend on the stream's resolution" {
+    var xs: [2]u16 = undefined;
+    for ([_][2]u32{ .{ 1920, 1080 }, .{ 960, 540 } }, 0..) |size, i| {
+        var s = Sender.init(.{});
+        var m = PadMouse.init(.{});
+        var h: Host = .{};
+        var t: Micros = 0;
+        m.setScreen(size[0], size[1]);
+        m.setMode(&s, .mouse, t);
+        s.moveAbs(0, 32768);
+        m.pad(&s, 0, .{ .lx = 20000, .ly = -20000 }, t);
+        try run(&m, &s, &h, &t, 300_000);
+        xs[i] = m.pointer(&s).?.x;
+        // Diagonal on screen: equal pixels across and down (16:9 picture).
+        const p = m.pointer(&s).?;
+        const across = @as(f32, @floatFromInt(p.x)) / 65535 * 16;
+        const down = @as(f32, @floatFromInt(p.y - 32768)) / 65535 * 9;
+        try testing.expectApproxEqRel(across, down, 0.02);
+    }
+    try testing.expect(xs[0] > 1000);
+    try testing.expectEqual(xs[0], xs[1]);
 }
