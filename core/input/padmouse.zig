@@ -6,7 +6,7 @@
 //!
 //!     left stick     pointer, with a deadzone, a response curve and a speed ramp
 //!                    while held near full deflection
-//!     left trigger   precision: slows the pointer while pressed
+//!     left trigger   precision: slows the pointer and the scroll while pressed
 //!     right stick    scroll (vertical and horizontal, smooth: 120 per notch)
 //!     A / B / X      left / right / middle button
 //!     LB / RB        back / forward buttons
@@ -61,10 +61,10 @@ pub const Config = struct {
     ramp_from: f32 = 0.92,
     ramp_max: f32 = 2.5,
     ramp_time: Micros = 700_000,
-    /// Speed factor while the left trigger is pressed past half.
+    /// Speed factor (pointer and scroll) while the left trigger is pressed past half.
     precision: f32 = 0.3,
-    /// Scroll at full deflection, wheel units per second (120 per notch).
-    scroll_speed: f32 = 1800,
+    /// Scroll at full deflection, wheel units per second (120 per notch): 30 notches.
+    scroll_speed: f32 = 3600,
     /// Scroll is sent in steps of this many wheel units (a quarter notch), not every tick.
     scroll_step: i32 = 30,
     /// How often a deflected stick is integrated into motion.
@@ -227,12 +227,13 @@ pub const PadMouse = struct {
                 const k = @min(1, @as(f32, @floatFromInt(now - t0)) / @as(f32, @floatFromInt(@max(1, m.cfg.ramp_time))));
                 speed *= 1 + (m.cfg.ramp_max - 1) * k;
             }
-            if (st.lt > 32768) speed *= m.cfg.precision;
+            const slow: f32 = if (st.lt > 32768) m.cfg.precision else 1;
+            speed *= slow;
             vx += l.ux * speed;
             vy += l.uy * speed;
             const r = m.stick(st.rx, st.ry);
-            sx += r.ux * r.out * m.cfg.scroll_speed;
-            sy += r.uy * r.out * m.cfg.scroll_speed;
+            sx += r.ux * r.out * m.cfg.scroll_speed * slow;
+            sy += r.uy * r.out * m.cfg.scroll_speed * slow;
         }
         // Stick up is positive; screen y grows downwards. Scroll: positive is up / right.
         if (vx != 0 or vy != 0) m.last_active = now;
@@ -550,11 +551,25 @@ test "deadzone, precision and scroll" {
     try testing.expect(fast > 20);
     try testing.expect(h.mx > 0 and h.mx * 2 < fast);
 
-    // Right stick up: scroll up, in quarter-notch steps.
+    // Right stick up: scroll up, in quarter-notch steps (3600 a second at full).
     m.pad(&s, 0, .{ .ry = 32767 }, t);
     try run(&m, &s, &h, &t, t + 500_000);
-    try testing.expect(h.scroll_y >= 600 and h.scroll_y <= 1200);
+    try testing.expect(h.scroll_y >= 1500 and h.scroll_y <= 1800);
     try testing.expectEqual(@as(i64, 0), @mod(h.scroll_y, 30));
+    // Half deflection scrolls slower; the left trigger slows it too.
+    m.pad(&s, 0, .{}, t);
+    try run(&m, &s, &h, &t, t + 20_000);
+    h.scroll_y = 0;
+    m.pad(&s, 0, .{ .ry = 16384 }, t);
+    try run(&m, &s, &h, &t, t + 500_000);
+    const half = h.scroll_y;
+    try testing.expect(half > 0 and half < 1500);
+    m.pad(&s, 0, .{}, t);
+    try run(&m, &s, &h, &t, t + 20_000);
+    h.scroll_y = 0;
+    m.pad(&s, 0, .{ .ry = 32767, .lt = 65535 }, t);
+    try run(&m, &s, &h, &t, t + 500_000);
+    try testing.expect(h.scroll_y >= 450 and h.scroll_y <= 600);
 }
 
 test "holding the chord toggles, and held buttons do not leak" {
