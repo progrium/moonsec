@@ -30,6 +30,11 @@ const std = @import("std");
 
 pub const Micros = i64;
 
+/// Gamepad-as-mouse mode on the client (padmouse.zig).
+pub const padmouse = @import("padmouse.zig");
+pub const PadMouse = padmouse.PadMouse;
+pub const PadMode = padmouse.Mode;
+
 pub const max_pads = 4;
 /// Keys tracked in the held-keys list; beyond this the list is marked
 /// incomplete and key reconciliation is skipped for that packet.
@@ -691,4 +696,5 @@ pub const Receiver = struct {
 test {
     _ = @import("test.zig");
     _ = @import("wasm.zig");
+    _ = @import("padmouse.zig");
 }

@@ -98,8 +98,21 @@ final class Telecons {
         let st = telecons_client_connect(client, ticket, 30_000, &s)
         guard st == TELECONS_OK else { return Telecons.lastError() }
         session = s
+        // The last gamepad mode the user picked (the chord or Cmd-G), kept across sessions.
+        if UserDefaults.standard.bool(forKey: "gamepadMouse") { gamepadMouse = true }
         startPolling()
         return nil
+    }
+
+    /// Gamepads drive the host's mouse (true) or pass through as gamepads (false). The
+    /// library does the mapping; holding Start + Back on the pad also switches it, and
+    /// either way TELECONS_EVENT_GAMEPAD_MODE follows.
+    var gamepadMouse: Bool {
+        get { session.map { telecons_session_gamepad_mode($0) == TELECONS_GAMEPAD_MOUSE } ?? false }
+        set {
+            guard let s = session else { return }
+            telecons_session_set_gamepad_mode(s, UInt32(newValue ? TELECONS_GAMEPAD_MOUSE : TELECONS_GAMEPAD_PASSTHROUGH))
+        }
     }
 
     func disconnect() {
@@ -383,10 +396,30 @@ final class StreamViewController: UIViewController {
         view.addGestureRecognizer(quit)
         // Cmd-Esc: pointer lock on or off (relative mouse for games).
         addKeyCommand(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: .command, action: #selector(togglePointerLock)))
+        // Cmd-G, or Start + Back held on the pad: the gamepad drives the mouse, or is a gamepad.
+        addKeyCommand(UIKeyCommand(input: "g", modifierFlags: .command, action: #selector(toggleGamepadMouse)))
         // Backgrounding suspends the sockets. The session redials on its own for up to 60 s
         // (spec/c-abi-v1.md, "Reconnect"); after that SESSION_ENDED brings us back here.
         Gamepads.shared.start()
+
+        // Shown while the gamepad drives the mouse.
+        mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
+        mouseBadge.font = .preferredFont(forTextStyle: .footnote)
+        mouseBadge.textColor = .white
+        mouseBadge.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        mouseBadge.layer.cornerRadius = 8
+        mouseBadge.clipsToBounds = true
+        mouseBadge.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mouseBadge)
+        NSLayoutConstraint.activate([
+            mouseBadge.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            mouseBadge.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            mouseBadge.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        mouseBadge.isHidden = !Telecons.shared.gamepadMouse
     }
+
+    private let mouseBadge = UILabel()
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -399,6 +432,10 @@ final class StreamViewController: UIViewController {
             streamView.streamSize = CGSize(width: Int(ev.width), height: Int(ev.height))
         case TELECONS_EVENT_SESSION_ENDED:
             leave()
+        case TELECONS_EVENT_GAMEPAD_MODE:
+            let mouse = ev.code == TELECONS_GAMEPAD_MOUSE
+            mouseBadge.isHidden = !mouse
+            UserDefaults.standard.set(mouse, forKey: "gamepadMouse")
         default:
             break
         }
@@ -408,6 +445,10 @@ final class StreamViewController: UIViewController {
         pointerLocked.toggle()
         setNeedsUpdateOfPrefersPointerLocked()
         Gamepads.shared.relativeMouse = pointerLocked
+    }
+
+    @objc private func toggleGamepadMouse() {
+        Telecons.shared.gamepadMouse.toggle()
     }
 
     @objc private func leave() {

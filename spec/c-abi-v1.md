@@ -208,6 +208,20 @@ side and blocks until it is done. Both ends save the other to their allowlists i
   ([input-clock-v0.md](input-clock-v0.md)). The host injects it through its backend, or
   with `APP_INPUT` hands it to the app as `INPUT` events (for an app that drives its own
   content, such as a game).
+- **Gamepad mode** (client): `telecons_session_set_gamepad_mode` picks what the session
+  does with gamepads, the backend's own and those sent with `telecons_session_send_input`.
+  `TELECONS_GAMEPAD_PASSTHROUGH` (the default) sends them as gamepads.
+  `TELECONS_GAMEPAD_MOUSE` keeps the host's pad connected but idle and turns the pad into
+  mouse and key input in the client's core (core/input/padmouse.zig): left stick moves the
+  pointer (radial deadzone, response curve, a speed ramp held at full deflection, left
+  trigger for precision), right stick scrolls in quarter-notch steps, A / B / X are the
+  left / right / middle buttons, LB / RB back / forward, the d-pad the arrow keys. Hosts
+  see ordinary mouse and keyboard input, so they need nothing new. Holding Start + Back
+  for 0.5 s on any pad switches modes too (`TELECONS_CLIENT_NO_GAMEPAD_CHORD` turns that
+  off). Every change, by the chord or the call, is a `GAMEPAD_MODE` event with the new
+  mode in `code`, for the app's indicator. Buttons held across a change are ignored
+  until released, so the chord or a held A doesn't leak into the new mode.
+  `telecons_session_gamepad_mode` reads it.
 - **Clipboard** ([control-v0.md](control-v0.md)): `TELECONS_CLIPBOARD_SYSTEM` syncs the OS
   clipboard; `TELECONS_CLIPBOARD_APP` gives the app `telecons_session_clipboard_set` (its
   copy, sent to the peer) and `telecons_session_clipboard_get` (the peer's latest), with a
@@ -351,6 +365,7 @@ Windows and macOS do), and draw them over the video until the video changes ther
 | Reconnect after a dropped connection | done over iroh (client redials with admission, the host hands the connection to the live session; one-client and multi-user hosts); `abi/test_reconnect.c` |
 | Events, notify, frame callback | done |
 | Input both ways incl. gamepads | done |
+| Gamepad as mouse (`telecons_session_set_gamepad_mode`, Start + Back chord) | done; `abi/test_loopback.c` |
 | Clipboard (app and system) | done |
 | Codec and format preferences | done (per-client negotiation, #36) |
 | Telemetry and per-stage latency | done |
