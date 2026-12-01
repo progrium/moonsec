@@ -98,8 +98,8 @@ final class Telecons {
         let st = telecons_client_connect(client, ticket, 30_000, &s)
         guard st == TELECONS_OK else { return Telecons.lastError() }
         session = s
-        // The last gamepad mode the user picked (the chord or Cmd-G), kept across sessions.
-        if UserDefaults.standard.bool(forKey: "gamepadMouse") { gamepadMouse = true }
+        // The setup screen's "Gamepad controls mouse" (also changed by the chord or Cmd-G).
+        gamepadMouse = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
         startPolling()
         return nil
     }
@@ -107,6 +107,8 @@ final class Telecons {
     /// Gamepads drive the host's mouse (true) or pass through as gamepads (false). The
     /// library does the mapping; holding Start + Back on the pad also switches it, and
     /// either way TELECONS_EVENT_GAMEPAD_MODE follows.
+    static let gamepadMouseKey = "gamepadMouse"
+
     var gamepadMouse: Bool {
         get { session.map { telecons_session_gamepad_mode($0) == TELECONS_GAMEPAD_MOUSE } ?? false }
         set {
@@ -311,6 +313,13 @@ final class ConnectViewController: UIViewController {
     private let ticket = UITextField()
     private let pin = UITextField()
     private let status = UILabel()
+    private let gamepadMouse = UISwitch()
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // The chord or Cmd-G may have changed it during the last session.
+        gamepadMouse.isOn = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -330,7 +339,18 @@ final class ConnectViewController: UIViewController {
         let connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in self?.connect() })
         let buttons = UIStackView(arrangedSubviews: [pairButton, connectButton])
         buttons.distribution = .fillEqually
-        let stack = UIStackView(arrangedSubviews: [ticket, pin, buttons, status])
+        // Gamepad controls mouse: the pad drives the host's pointer instead of reaching it as a
+        // gamepad (Start + Back held, or Cmd-G, switches during a session).
+        gamepadMouse.isOn = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+        gamepadMouse.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            UserDefaults.standard.set(self.gamepadMouse.isOn, forKey: Telecons.gamepadMouseKey)
+        }, for: .valueChanged)
+        let gamepadLabel = UILabel()
+        gamepadLabel.text = "Gamepad controls mouse"
+        let gamepadRow = UIStackView(arrangedSubviews: [gamepadLabel, gamepadMouse])
+        gamepadRow.spacing = 12
+        let stack = UIStackView(arrangedSubviews: [ticket, pin, gamepadRow, buttons, status])
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -396,8 +416,8 @@ final class StreamViewController: UIViewController {
         view.addGestureRecognizer(quit)
         // Cmd-Esc: pointer lock on or off (relative mouse for games).
         addKeyCommand(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: .command, action: #selector(togglePointerLock)))
-        // Cmd-G, or Start + Back held on the pad: the gamepad drives the mouse, or is a gamepad.
-        addKeyCommand(UIKeyCommand(input: "g", modifierFlags: .command, action: #selector(toggleGamepadMouse)))
+        // Cmd-G (StreamView.key), or Start + Back held on the pad: the gamepad drives the
+        // mouse, or is a gamepad.
         // Backgrounding suspends the sockets. The session redials on its own for up to 60 s
         // (spec/c-abi-v1.md, "Reconnect"); after that SESSION_ENDED brings us back here.
         Gamepads.shared.start()
@@ -435,7 +455,7 @@ final class StreamViewController: UIViewController {
         case TELECONS_EVENT_GAMEPAD_MODE:
             let mouse = ev.code == TELECONS_GAMEPAD_MOUSE
             mouseBadge.isHidden = !mouse
-            UserDefaults.standard.set(mouse, forKey: "gamepadMouse")
+            UserDefaults.standard.set(mouse, forKey: Telecons.gamepadMouseKey)
         default:
             break
         }
@@ -445,10 +465,6 @@ final class StreamViewController: UIViewController {
         pointerLocked.toggle()
         setNeedsUpdateOfPrefersPointerLocked()
         Gamepads.shared.relativeMouse = pointerLocked
-    }
-
-    @objc private func toggleGamepadMouse() {
-        Telecons.shared.gamepadMouse.toggle()
     }
 
     @objc private func leave() {
@@ -581,6 +597,12 @@ final class StreamView: UIView, UIKeyInput {
 
     private func key(_ p: UIPress, down: Bool) -> Bool {
         guard let k = p.key else { return false }
+        // Cmd-G: switch the gamepad mode here. This view takes every key press before
+        // UIKit's key commands, so the view controller's UIKeyCommand never saw it.
+        if k.keyCode == .keyboardG && k.modifierFlags.contains(.command) {
+            if down { Telecons.shared.gamepadMouse.toggle() }
+            return true
+        }
         sendKey(UInt32(k.keyCode.rawValue), down)
         return true
     }
@@ -671,7 +693,15 @@ final class Gamepads {
 
     private func attach() {
         for (index, pad) in GCController.controllers().prefix(4).enumerated() {
-            pad.extendedGamepad?.valueChangedHandler = { g, _ in Gamepads.send(g, index: UInt32(index)) }
+            guard let g = pad.extendedGamepad else { continue }
+            // iOS keeps Menu, Options (Share / Create / View) and Home for its own gestures
+            // (screenshots, recording, the Home screen) and holds back or drops their presses,
+            // so holding Start + Back never reached the library and the chord never fired.
+            // The host is where these buttons mean something: take them.
+            for b in [g.buttonMenu, g.buttonOptions, g.buttonHome].compactMap({ $0 }) {
+                b.preferredSystemGestureState = .disabled
+            }
+            g.valueChangedHandler = { g, _ in Gamepads.send(g, index: UInt32(index)) }
         }
     }
 
