@@ -144,6 +144,8 @@ sessions). Releasing a session drops its queued events.
   | Windows | Desktop Duplication, NVENC then Media Foundation, WASAPI loopback, SendInput | Media Foundation / D3D11VA, a flip-model swapchain, WASAPI, Raw Input and XInput |
   | macOS | ScreenCaptureKit, VideoToolbox, CGEvent | VideoToolbox, a Metal window (made on the main thread, which must run its run loop, or poll events there: `telecons_client_poll_event` on the main thread handles AppKit's events while it waits), CoreAudio, GameController |
 
+  A client can also take `TELECONS_BACKEND_APP` (`TELECONS_FEATURE_APP_BACKEND`): the
+  app decodes and shows the video itself. See "App backend" below.
   A Linux host with a state directory keeps the portal's restore token there
   (`screencast.token`), so the user approves screen sharing once. Audio is left out when
   the OS has no audio service rather than failing the session.
@@ -378,3 +380,29 @@ Open questions for that review:
 5. **Multi-user policy.** Only the owner policy, and every member may control. Should
    the config pick the policy (`everyone`, `view_only`) and a per-device "may control"
    in 1.0, or later?
+
+## App backend
+
+`TELECONS_BACKEND_APP` is a client backend for apps that bring their own decoder and
+screen: iOS and iPadOS ([ios/](../ios/README.md)), Android, game engines.
+It came after 1.0. `telecons_client_config` grew `on_video` and `video_ctx` at its end, and
+a config whose `struct_size` ends before them is still taken, with both NULL.
+
+- `on_video(ctx, au)` is required with this backend (`INVALID` without it) and is called
+  on the library's decode thread, in frame order. `telecons_access_unit` carries the
+  frame's whole bitstream (Annex B for H.264 and HEVC, with parameter sets in band on
+  keyframes; a temporal unit for AV1), the codec, `keyframe`, the stream's size and
+  `telecons_video_format`, the host's capture time and the client's receive time. It is
+  valid during the call.
+- The callback decodes and queues the picture for the screen before it returns, and
+  returns `TELECONS_VIDEO_SHOWN`, `TELECONS_VIDEO_SKIPPED` (no picture, not an error), or
+  a negative value when the frame did not decode. A failure is handled like an OS
+  decoder's: the client freezes until a refresh from an acknowledged long-term reference
+  or a keyframe, which it asks the host for.
+- The decoder offers H.264, HEVC and AV1. Narrow that with `codecs` to what the device
+  decodes. Formats are 8-bit 4:2:0 SDR.
+- `on_frame` still runs after each shown frame, with no pixels or GPU image. The
+  telemetry's decode stage covers the callback, and `presented_us` is when it returned.
+- The library reads no OS input (send it with `telecons_session_send_input`) and plays no
+  audio: it does not ask the host for audio. Hosts refuse the backend (`INVALID`).
+- It runs over iroh and the loopback alike.

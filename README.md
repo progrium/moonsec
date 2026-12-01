@@ -50,6 +50,7 @@ pattern) are `telecons dev ...` (`telecons dev help`; the old spellings still wo
 /include       telecons.h, the public C ABI (spec/c-abi-v1.md)
 /abi           the C ABI's tests, ABI dump and build
 /examples      a small C host and client on the C ABI
+/ios           a one-file Swift iOS/iPadOS client on the C ABI (TELECONS_BACKEND_APP)
 /core          pure Zig core (sans-I/O)
 /transport     PacketPipe, iroh binding, sim pipe
 /codec         libopus built from source and its Zig binding

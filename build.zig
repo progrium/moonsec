@@ -767,7 +767,7 @@ fn linkShim(b: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarge
             m.linkSystemLibrary("unwind", .{});
             for ([_][]const u8{ "util", "rt", "pthread", "m", "dl" }) |l| m.linkSystemLibrary(l, .{});
         },
-        .macos => {
+        .macos, .ios => {
             // Zig does not search the macOS SDK on its own; point it at Xcode's SDK.
             if (b.sysroot orelse macosSdk(b, t)) |sdk| {
                 m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
@@ -794,7 +794,7 @@ fn macosSdk(b: *std.Build, t: std.Target) ?[]const u8 {
 fn sharedName(t: std.Target) []const u8 {
     return switch (t.os.tag) {
         .windows => "iroh_shim.dll",
-        .macos => "libiroh_shim.dylib",
+        .macos, .ios => "libiroh_shim.dylib",
         else => "libiroh_shim.so",
     };
 }
@@ -814,6 +814,12 @@ pub fn rustTriple(t: std.Target) []const u8 {
             .aarch64 => "aarch64-apple-darwin",
             else => @panic("unsupported macos arch"),
         },
+        // iOS and iPadOS: the device, or the simulator (-Dtarget=aarch64-ios-simulator).
+        .ios => switch (arch) {
+            .aarch64 => if (t.abi == .simulator) "aarch64-apple-ios-sim" else "aarch64-apple-ios",
+            .x86_64 => "x86_64-apple-ios",
+            else => @panic("unsupported ios arch"),
+        },
         .windows => switch (arch) {
             .x86_64 => if (t.abi == .msvc) "x86_64-pc-windows-msvc" else "x86_64-pc-windows-gnullvm",
             .aarch64 => if (t.abi == .msvc) "aarch64-pc-windows-msvc" else "aarch64-pc-windows-gnullvm",
@@ -827,6 +833,7 @@ pub fn rustTriple(t: std.Target) []const u8 {
 fn artifactSuffix(t: std.Target) []const u8 {
     return switch (t.os.tag) {
         .macos => "macos_universal",
+        .ios => if (t.abi == .simulator) "ios_simulator" else "ios_arm64",
         .linux => if (t.cpu.arch == .aarch64) "linux_aarch64" else "linux_x86_64",
         .windows => if (t.cpu.arch == .aarch64) "windows_aarch64" else "windows_x86_64",
         else => @panic("unsupported os for the iroh shim"),
@@ -861,6 +868,8 @@ fn fuzzOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
 fn addOpus(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Opus {
     const src = b.dependency("opus", .{});
     const lib = @import("codec/opus/libopus.zig").library(b, src, target, optimize);
+    // Zig ships no iOS libc headers: they come from the SDK (--sysroot, see ios/README.md).
+    if (target.result.os.tag == .ios) addMacosSdkPaths(b, lib.root_module, target);
     const translate = b.addTranslateC(.{ .root_source_file = b.path("codec/opus/ctl.h"), .target = target, .optimize = optimize });
     translate.addIncludePath(src.path("include"));
     const m = b.createModule(.{

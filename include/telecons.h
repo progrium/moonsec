@@ -62,6 +62,7 @@ TELECONS_API const char *telecons_version_string(void);
 #define TELECONS_FEATURE_MULTI_USER 0x0008u     /* more than one client per host */
 #define TELECONS_FEATURE_DISPLAYS 0x0010u       /* display listing and switching */
 #define TELECONS_FEATURE_WINDOWS 0x0020u        /* sharing one window (telecons_host_config.window) */
+#define TELECONS_FEATURE_APP_BACKEND 0x0040u    /* TELECONS_BACKEND_APP clients: the app decodes and shows the video */
 TELECONS_API uint32_t telecons_features(void);
 
 /* ------------------------------------------------------------------------- */
@@ -100,6 +101,7 @@ typedef struct telecons_loopback telecons_loopback; /* an in-process simulated n
 
 #define TELECONS_BACKEND_SYNTHETIC 0 /* test pattern, passthrough codec, scripted input */
 #define TELECONS_BACKEND_SYSTEM 1    /* the OS backend (TELECONS_FEATURE_SYSTEM_BACKEND) */
+#define TELECONS_BACKEND_APP 2       /* client only: the app decodes and shows the video (telecons_client_config.on_video) */
 
 #define TELECONS_CODEC_H264 1
 #define TELECONS_CODEC_HEVC 2
@@ -329,6 +331,29 @@ typedef struct telecons_frame {
     int64_t presented_us; /* client monotonic clock */
 } telecons_frame;
 
+/* One reassembled video frame, for telecons_client_config.on_video
+ * (TELECONS_BACKEND_APP). Valid during the callback only. */
+typedef struct telecons_access_unit {
+    uint32_t struct_size;
+    uint32_t frame_id;
+    uint32_t codec;    /* TELECONS_CODEC_* */
+    uint32_t keyframe; /* 1: an IDR, with the parameter sets in band */
+    /* The whole frame's bitstream: Annex B for H.264 and HEVC (parameter sets in band
+     * on keyframes), a temporal unit of OBUs for AV1. */
+    const uint8_t *data;
+    size_t len;
+    uint32_t width; /* the stream's size */
+    uint32_t height;
+    telecons_video_format format;
+    uint64_t capture_us; /* host clock: when the host captured it */
+    int64_t received_us; /* client monotonic clock: when its last packet arrived */
+} telecons_access_unit;
+
+/* What telecons_client_config.on_video returns. */
+#define TELECONS_VIDEO_SHOWN 0    /* decoded and handed to the screen */
+#define TELECONS_VIDEO_SKIPPED 1  /* no picture from this one, and not an error */
+#define TELECONS_VIDEO_FAILED (-1) /* any negative: it did not decode; the library recovers (asks the host for a refresh) */
+
 typedef struct telecons_client_config {
     uint32_t struct_size; /* sizeof(telecons_client_config) */
     uint32_t backend;     /* TELECONS_BACKEND_* */
@@ -348,6 +373,14 @@ typedef struct telecons_client_config {
     /* Called on the present thread after each picture is shown. May be NULL. */
     void (*on_frame)(void *ctx, const telecons_frame *frame);
     void *frame_ctx;
+    /* TELECONS_BACKEND_APP (required there, ignored otherwise): called on the library's
+     * decode thread with each frame, in order, to decode and show it, and returns
+     * TELECONS_VIDEO_*. Synchronous: return once the picture is decoded and queued for the
+     * screen, so the library's decode and loss recovery stay exact. The library reads no
+     * OS input and plays no audio for this backend (yet): send input with
+     * telecons_session_send_input. Added after 1.0: a 1.0-sized struct leaves it NULL. */
+    int32_t (*on_video)(void *ctx, const telecons_access_unit *au);
+    void *video_ctx;
 } telecons_client_config;
 
 TELECONS_API telecons_status telecons_client_create(const telecons_client_config *config, telecons_client **out);
