@@ -214,7 +214,7 @@ side and blocks until it is done. Both ends save the other to their allowlists i
   `TELECONS_GAMEPAD_MOUSE` keeps the host's pad connected but idle and turns the pad into
   mouse and key input in the client's core (core/input/padmouse.zig): left stick moves the
   pointer (radial deadzone, response curve, a speed ramp held at full deflection, left
-  trigger for precision), right stick scrolls in quarter-notch steps (up to 30 notches a second; the left trigger slows it too), A / B / X are the
+  trigger for precision), right stick scrolls in quarter-notch steps (up to 120 notches a second; the left trigger slows it too), A / B / X are the
   left / right / middle buttons, LB / RB back / forward, the d-pad the arrow keys. Hosts
   see ordinary mouse and keyboard input, so they need nothing new. Holding Start + Back
   for 0.5 s on any pad switches modes too (`TELECONS_CLIENT_NO_GAMEPAD_CHORD` turns that
