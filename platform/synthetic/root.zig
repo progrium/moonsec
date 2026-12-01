@@ -538,6 +538,9 @@ pub const Encoder = struct {
         }
         const img = f.image.cpu orelse return error.Unsupported;
         if (f.image.width != c.width or f.image.height != c.height) return error.Unsupported;
+        // As the real encoders: PQ frames into an SDR encode (or SDR into HDR10) would show
+        // with the wrong transfer, so the app must capture in the stream's dynamic range.
+        if ((f.image.color == .hdr10) != (c.format.color == .hdr10)) return error.Unsupported;
         e.countQpMap(c, p);
 
         // Pick the reference.
@@ -1337,6 +1340,9 @@ test "every coded format round trips, and a mismatch fails the decode" {
             try testing.expectError(error.Unsupported, hb.encoder.configure(.{ .codec = .passthrough, .width = sz.width, .height = sz.height, .bitrate_bps = 1_000_000, .format = fmt }));
             continue;
         }
+        // Capture in the stream's dynamic range, as the app does.
+        hb.capture.stop();
+        _ = try hb.capture.start(.{ .fps = 60, .hdr = color == .hdr10 });
         try hb.encoder.configure(.{ .codec = .passthrough, .width = sz.width, .height = sz.height, .bitrate_bps = 1_000_000, .format = fmt });
         try cb.decoder.configure(.{ .codec = .passthrough, .width = sz.width, .height = sz.height, .format = fmt });
         try cb.presenter.configure(.{ .width = sz.width, .height = sz.height, .format = fmt });
@@ -1358,6 +1364,8 @@ test "every coded format round trips, and a mismatch fails the decode" {
     try testing.expectEqual(@as(u64, 0), c.presenter.stats.wrong_color);
     try testing.expectEqual(@as(u64, 0), c.presenter.stats.unreadable);
     // The decoder configured for 4:2:0 8-bit SDR rejects the encoder's 4:4:4.
+    hb.capture.stop();
+    _ = try hb.capture.start(.{ .fps = 60 });
     try hb.encoder.configure(.{ .codec = .passthrough, .width = sz.width, .height = sz.height, .bitrate_bps = 1_000_000, .format = .{ .chroma = .yuv444 } });
     try cb.decoder.configure(.{ .codec = .passthrough, .width = sz.width, .height = sz.height });
     test_now += 16_667;

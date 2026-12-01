@@ -238,7 +238,8 @@ pub const Reconfigured = struct {
     /// The new size is the top of the rate ladder (a new display, a mode change, a client
     /// cap); false for a ladder step, which keeps the ladder where it is.
     rebase_ladder: bool = true,
-    why: enum { select, ladder, mode } = .select,
+    /// `.color`: capture switched between SDR and HDR for the negotiated format.
+    why: enum { select, ladder, mode, color } = .select,
 };
 
 const display_mod = core.display;
@@ -524,6 +525,7 @@ pub const HostSession = struct {
             .select => if (switched) "the client switched display" else "the client's size or rate cap",
             .ladder => "rate ladder step",
             .mode => "captured frames changed size (display mode change)",
+            .color => "capture switched between SDR and HDR for the stream's format",
         }, r.rebase_ladder);
         s.cfg.width = r.width;
         s.cfg.height = r.height;
