@@ -79,7 +79,12 @@ custom renderer). An iOS system backend can still come later for lower present l
   already a USB HID usage, so it goes out unmapped, modifiers included. The software
   keyboard (`UIKeyInput`) maps characters back to US-layout key presses with Shift.
 - **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
-  `telecons_input`, for up to 4 pads.
+  `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
+  gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
+  stick moves the pointer (left trigger slows it), right stick scrolls, A / B / X click
+  left / right / middle, LB / RB are back / forward. Holding Start (Menu) + Back
+  (Options) for half a second switches modes, and so does Cmd-G; a badge at the top shows
+  while mouse mode is on, and the choice is kept for the next session.
 - **Lifecycle**: it pairs with a QR ticket, or an address ticket plus PIN, and connects
   with the saved ticket. A background trip suspends the sockets. The session redials for
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that

@@ -240,6 +240,9 @@ const TELECONS_CLIENT_FULLSCREEN 4
 const TELECONS_CLIENT_REQUIRE_PAIRED 8
 const TELECONS_CLIENT_INSECURE_NO_PAIRING 16
 const TELECONS_CLIENT_TILES 32
+const TELECONS_CLIENT_NO_GAMEPAD_CHORD 64
+const TELECONS_GAMEPAD_PASSTHROUGH 0
+const TELECONS_GAMEPAD_MOUSE 1
 const TELECONS_STATE_CONNECTING 0
 const TELECONS_STATE_STREAMING 1
 const TELECONS_STATE_ENDED 2
@@ -271,6 +274,7 @@ const TELECONS_EVENT_PAIR_FAILED 8
 const TELECONS_EVENT_PAIR_CLOSED 9
 const TELECONS_EVENT_INPUT_OWNER 10
 const TELECONS_EVENT_REFUSED 11
+const TELECONS_EVENT_GAMEPAD_MODE 12
 const TELECONS_PAIR_FAIL_BAD_PROOF 1
 const TELECONS_PAIR_FAIL_EXPIRED 2
 const TELECONS_PAIR_FAIL_OTHER 3
@@ -305,6 +309,8 @@ fn telecons_session_close
 fn telecons_session_release
 fn telecons_session_send_input
 fn telecons_session_request_input
+fn telecons_session_set_gamepad_mode
+fn telecons_session_gamepad_mode
 fn telecons_session_clipboard_set
 fn telecons_session_clipboard_get
 fn telecons_session_format

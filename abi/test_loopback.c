@@ -322,6 +322,58 @@ static void test_stream(uint32_t profile) {
     OK(telecons_session_clipboard_get(cs, text, sizeof text, &len));
     CHECK(strcmp(text, from_host) == 0);
 
+    /* Gamepad as mouse: pad 1 (A still held from above) drives the host's pointer. */
+    CHECK(telecons_session_gamepad_mode(cs) == TELECONS_GAMEPAD_PASSTHROUGH);
+    CHECK(telecons_session_gamepad_mode(hs) == TELECONS_ERR_STATE);
+    CHECK(telecons_session_set_gamepad_mode(cs, 7) == TELECONS_ERR_INVALID);
+    OK(telecons_session_set_gamepad_mode(cs, TELECONS_GAMEPAD_MOUSE));
+    CHECK(telecons_session_gamepad_mode(cs) == TELECONS_GAMEPAD_MOUSE);
+    telecons_input gp = in[5]; /* A held across the switch: ignored until released */
+    gp.pad_lx = 0;
+    OK(telecons_session_send_input(cs, &gp));
+    OK(telecons_loopback_advance(lb, 100000));
+    gp.pad_buttons = 0;
+    OK(telecons_session_send_input(cs, &gp));
+    OK(telecons_loopback_advance(lb, 50000));
+    gp.pad_buttons = 0x1000, gp.pad_lx = 32767; /* A pressed anew, stick full right */
+    OK(telecons_session_send_input(cs, &gp));
+    OK(telecons_loopback_advance(lb, 500000));
+    nh = drain_host(h, hev, 256);
+    int clicks = 0, idle_pads = 0, pressed_pads = 0;
+    long moved_x = 0, moved_y = 0;
+    for (int i = 0; i < nh; i++) {
+        if (hev[i].type != TELECONS_EVENT_INPUT) continue;
+        const telecons_input *x = &hev[i].input;
+        if (x->kind == TELECONS_INPUT_BUTTON && x->code == 1 && x->down) clicks++;
+        if (x->kind == TELECONS_INPUT_MOVE_REL) moved_x += x->x, moved_y += x->y;
+        if (x->kind == TELECONS_INPUT_GAMEPAD && x->code == 1) {
+            if (x->down && x->pad_buttons == 0 && x->pad_lx == 0) idle_pads++;
+            else pressed_pads++;
+        }
+    }
+    CHECK(clicks == 1);
+    CHECK(moved_x > 100 && moved_y == 0);
+    CHECK(idle_pads >= 1 && pressed_pads == 0);
+    nc = drain_client(c, cev, 256);
+    const telecons_event *gm = find_type(cev, nc, TELECONS_EVENT_GAMEPAD_MODE);
+    CHECK(gm && gm->session == cs && gm->code == TELECONS_GAMEPAD_MOUSE);
+    CHECK(count_type(cev, nc, TELECONS_EVENT_GAMEPAD_MODE) == 1);
+    /* Holding Start + Back switches back to passthrough. */
+    gp.pad_buttons = 0x0030, gp.pad_lx = 0;
+    OK(telecons_session_send_input(cs, &gp));
+    OK(telecons_loopback_advance(lb, 700000));
+    CHECK(telecons_session_gamepad_mode(cs) == TELECONS_GAMEPAD_PASSTHROUGH);
+    nc = drain_client(c, cev, 256);
+    gm = find_type(cev, nc, TELECONS_EVENT_GAMEPAD_MODE);
+    CHECK(gm && gm->code == TELECONS_GAMEPAD_PASSTHROUGH);
+    nh = drain_host(h, hev, 256);
+    int released = 0;
+    for (int i = 0; i < nh; i++)
+        if (hev[i].type == TELECONS_EVENT_INPUT && hev[i].input.kind == TELECONS_INPUT_BUTTON && hev[i].input.code == 1 && !hev[i].input.down) released++;
+    CHECK(released == 1);
+    gp.pad_buttons = 0;
+    OK(telecons_session_send_input(cs, &gp));
+
     /* Telemetry, full size. */
     telecons_telemetry t;
     memset(&t, 0, sizeof t);

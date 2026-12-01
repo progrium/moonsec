@@ -315,6 +315,7 @@ TELECONS_API telecons_status telecons_host_windows(telecons_host *host, telecons
 #define TELECONS_CLIENT_REQUIRE_PAIRED 0x0008u /* iroh: connect only to paired hosts; the default now, kept for source compatibility */
 #define TELECONS_CLIENT_INSECURE_NO_PAIRING 0x0010u /* iroh: connect to any host the ticket names (tests and labs only) */
 #define TELECONS_CLIENT_TILES 0x0020u       /* ask for lossless tiles and draw them over the video (backends whose presenter has a tile layer); on_frame pictures never include them */
+#define TELECONS_CLIENT_NO_GAMEPAD_CHORD 0x0040u /* holding Start + Back does not switch the gamepad mode; only telecons_session_set_gamepad_mode does */
 
 /* A presented picture, for telecons_client_config.on_frame. Valid during the
  * callback only. */
@@ -425,6 +426,20 @@ TELECONS_API telecons_status telecons_session_send_input(telecons_session *sessi
 /* Multi-user client: ask the host's input owner for control. */
 TELECONS_API telecons_status telecons_session_request_input(telecons_session *session);
 
+/* Client: what the session does with gamepads (its own and telecons_session_send_input's).
+ * PASSTHROUGH (the default): the host gets a gamepad, for games and apps that read one.
+ * MOUSE: the host's pad stays connected but idle, and the pad drives the mouse instead:
+ * left stick moves the pointer (left trigger: slower), right stick scrolls, A / B / X
+ * click left / right / middle, LB / RB are back / forward, the d-pad sends arrow keys.
+ * Hosts need nothing new. Holding Start + Back for half a second also switches it
+ * (unless TELECONS_CLIENT_NO_GAMEPAD_CHORD); every change, by either, is a
+ * TELECONS_EVENT_GAMEPAD_MODE. Buttons held across a change are ignored until released. */
+#define TELECONS_GAMEPAD_PASSTHROUGH 0
+#define TELECONS_GAMEPAD_MOUSE 1
+TELECONS_API telecons_status telecons_session_set_gamepad_mode(telecons_session *session, uint32_t mode);
+/* TELECONS_GAMEPAD_*, or <0 (a telecons_status) */
+TELECONS_API int32_t telecons_session_gamepad_mode(telecons_session *session);
+
 /* Clipboard (TELECONS_CLIPBOARD_APP): set this side's text (sent to the peer),
  * get the peer's latest text. */
 TELECONS_API telecons_status telecons_session_clipboard_set(telecons_session *session, const char *text, size_t len);
@@ -504,6 +519,7 @@ TELECONS_API telecons_status telecons_session_telemetry(telecons_session *sessio
 #define TELECONS_EVENT_PAIR_CLOSED 9     /* host; code: devices paired in the window */
 #define TELECONS_EVENT_INPUT_OWNER 10    /* multi-user; session holding input (host: that member's; client: its own session, NULL when someone else holds it); code: holder's member id, 0 = host's user */
 #define TELECONS_EVENT_REFUSED 11        /* host: a client that is not paired was turned away; peer_id */
+#define TELECONS_EVENT_GAMEPAD_MODE 12   /* client session; code: TELECONS_GAMEPAD_* now (the chord or telecons_session_set_gamepad_mode) */
 
 #define TELECONS_PAIR_FAIL_BAD_PROOF 1 /* wrong PIN or secret */
 #define TELECONS_PAIR_FAIL_EXPIRED 2

@@ -282,6 +282,9 @@ static void dump(void) {
     K(TELECONS_CLIENT_REQUIRE_PAIRED);
     K(TELECONS_CLIENT_INSECURE_NO_PAIRING);
     K(TELECONS_CLIENT_TILES);
+    K(TELECONS_CLIENT_NO_GAMEPAD_CHORD);
+    K(TELECONS_GAMEPAD_PASSTHROUGH);
+    K(TELECONS_GAMEPAD_MOUSE);
     K(TELECONS_STATE_CONNECTING);
     K(TELECONS_STATE_STREAMING);
     K(TELECONS_STATE_ENDED);
@@ -313,6 +316,7 @@ static void dump(void) {
     K(TELECONS_EVENT_PAIR_CLOSED);
     K(TELECONS_EVENT_INPUT_OWNER);
     K(TELECONS_EVENT_REFUSED);
+    K(TELECONS_EVENT_GAMEPAD_MODE);
     K(TELECONS_PAIR_FAIL_BAD_PROOF);
     K(TELECONS_PAIR_FAIL_EXPIRED);
     K(TELECONS_PAIR_FAIL_OTHER);
@@ -348,6 +352,8 @@ static void dump(void) {
     FN(telecons_session_release);
     FN(telecons_session_send_input);
     FN(telecons_session_request_input);
+    FN(telecons_session_set_gamepad_mode);
+    FN(telecons_session_gamepad_mode);
     FN(telecons_session_clipboard_set);
     FN(telecons_session_clipboard_get);
     FN(telecons_session_format);
