@@ -217,9 +217,9 @@ fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
         }
         if (system) addSystem(b, target, optimize, deps, m);
         if (target.result.os.tag == .windows) m.linkSystemLibrary("winmm", .{});
-        // iOS: the SDK's libSystem and frameworks (xcrun or -Dsdk). Don't pass --sysroot
-        // as well: the linker puts it in front of these paths again.
-        if (target.result.os.tag == .ios) root.addMacosSdkPaths(b, m, target);
+        // iOS and tvOS: the SDK's libSystem and frameworks (xcrun or -Dsdk). Don't pass
+        // --sysroot as well: the linker puts it in front of these paths again.
+        if (root.isAppleMobile(target.result)) root.addMacosSdkPaths(b, m, target);
         const lib = b.addLibrary(.{ .name = name, .linkage = linkage, .root_module = m });
         if (linkage == .static) out.static = lib else out.shared = lib;
     }

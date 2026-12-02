@@ -159,10 +159,10 @@ version = "0.12.0"
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.netlink-sys]
 version = "0.8.7"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-foundation]
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))'.dependencies.objc2-core-foundation]
 version = "0.3.2"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-system-configuration]
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))'.dependencies.objc2-system-configuration]
 version = "0.3.2"
 
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.libc]

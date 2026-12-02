@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Info.plist for Telecons.app on Apple TV (ios/Makefile, OS=tvos). The Makefile fills in
+  __BUNDLE_ID__, __PLATFORM__ (AppleTVOS or AppleTVSimulator), __PLATFORM_LOWER__ and
+  __MIN_OS__. No scene manifest: TeleconsTV.swift makes its window in the app delegate.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Telecons</string>
+	<key>CFBundleExecutable</key>
+	<string>Telecons</string>
+	<key>CFBundleIdentifier</key>
+	<string>__BUNDLE_ID__</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Telecons</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>__PLATFORM__</string>
+	</array>
+	<key>DTPlatformName</key>
+	<string>__PLATFORM_LOWER__</string>
+	<key>MinimumOSVersion</key>
+	<string>__MIN_OS__</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- 3: Apple TV. -->
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>3</integer>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+	<!-- Gamepads move the focus on the connect screen as the remote does. -->
+	<key>GCSupportsControllerUserInteraction</key>
+	<true/>
+	<key>GCSupportedGameControllers</key>
+	<array>
+		<dict>
+			<key>ProfileName</key>
+			<string>ExtendedGamepad</string>
+		</dict>
+		<dict>
+			<key>ProfileName</key>
+			<string>MicroGamepad</string>
+		</dict>
+	</array>
+	<!-- iroh's direct paths to hosts on the same network trigger the local network prompt. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Telecons connects directly to computers on your local network that you stream from.</string>
+</dict>
+</plist>

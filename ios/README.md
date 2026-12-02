@@ -1,10 +1,17 @@
-# iOS / iPadOS client (sketch)
+# iOS / iPadOS and tvOS clients (sketch)
 
-A minimal telecons client for iPhone and iPad in one Swift file,
-[TeleconsClient.swift](TeleconsClient.swift), on the public C ABI
-([include/telecons.h](../include/telecons.h)). Status: **draft, not yet built on a Mac**.
-The ABI addition it needs is implemented and tested over the loopback; the Swift side has
-not been compiled.
+A minimal telecons client for iPhone and iPad, and one for Apple TV, on the public C ABI
+([include/telecons.h](../include/telecons.h)). Three Swift files:
+
+- [TeleconsShared.swift](TeleconsShared.swift): what both apps use. The library wrapper,
+  audio, video decode, the video view with the host's pointer drawn over it, and gamepads.
+- [TeleconsClient.swift](TeleconsClient.swift): the iPhone and iPad screens and input
+  (touch, the iPad pointer, keyboards, pointer lock).
+- [TeleconsTV.swift](TeleconsTV.swift): the Apple TV screens and input (the Siri Remote,
+  gamepads, keyboards). See [Apple TV](#apple-tv) below.
+
+Status: **draft**. The ABI addition it needs is implemented and tested over the loopback.
+The tvOS app has not been compiled yet.
 
 ## Shape
 
@@ -66,7 +73,7 @@ is smaller, and other embedders can use it too (Android MediaCodec, a game engin
 custom renderer). An iOS system backend can still come later for lower present latency
 (Metal, `CAMetalDisplayLink`) and the tile layer.
 
-## What the Swift file does
+## What the iOS app does
 
 - **Video**: it splits Annex B into NAL units, rebuilds the `CMVideoFormatDescription`
   when the SPS/PPS (and the VPS for HEVC) change, and decodes into NV12 IOSurface
@@ -105,28 +112,70 @@ custom renderer). An iOS system backend can still come later for lower present l
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
   `SESSION_ENDED` returns to the connect screen.
 
+## Apple TV
+
+[TeleconsTV.swift](TeleconsTV.swift) is the same client with TV input. On a TV the input
+is the Siri Remote and gamepads, and the host is usually a desktop, so "Gamepad controls
+mouse" is on by default there.
+
+- **Gamepads**: as on iOS (the shared `Gamepads`), with the library's mouse mode: the left
+  stick moves the pointer, A / B / X click, the right stick scrolls, and holding Start +
+  Back switches to passthrough and back. Holding **LB + RB + Start** for a second leaves
+  the stream (Start + Back is the mode chord, so this one leaves Back out).
+- **Siri Remote** (a `GCMicroGamepad` with absolute d-pad values): the touch surface is a
+  trackpad. A swipe moves the host's pointer, and a quick flick moves it further. Clicking
+  the touch surface is the left button, held for as long as the click, so click-and-swipe
+  drags. Play/Pause is a right click, and swiping while holding Play/Pause scrolls. Back
+  (Menu) is Escape, and holding it for a second leaves the stream. The remote sends
+  absolute positions (`TELECONS_INPUT_MOVE_ABS`) from wherever the pointer is
+  (`telecons_session_pointer`), so the remote and a gamepad in mouse mode move the same
+  pointer, and the cursor overlay (drawn twice as large as on iOS) follows both.
+- **Keyboards**: `GCKeyboard`. `GCKeyCode` is a USB HID usage, as `UIKey.keyCode` is on
+  iOS, so keys go out unmapped. Cmd-G switches the gamepad mode.
+- The stream screen is a `GCEventViewController` with `controllerUserInteractionEnabled`
+  off. Every remote and pad press goes to GameController and the host, not to UIKit, so
+  Back doesn't dismiss the stream or quit the app. The connect screen is a normal focus
+  UI. `GCSupportsControllerUserInteraction` in [Info-tvOS.plist](Info-tvOS.plist) lets a
+  gamepad move the focus there too. tvOS has no `UISwitch`, so the gamepad setting is a
+  button that says whether it is on.
+- Typing the ticket: the text fields open the TV's full-screen keyboard, which a nearby
+  iPhone can also type into (or paste into) from its keyboard notification.
+- `max_width`/`max_height` are the TV's output mode in pixels (1920x1080 or 3840x2160).
+
 ## Building it
 
 There is no Xcode project, as in [NineSwift](https://github.com/progrium/NineSwift): a
-[Makefile](Makefile) builds the libraries with zig, compiles the Swift file with `swiftc`
-against `include/telecons.h`, puts `Telecons.app` together with [Info.plist](Info.plist)
-and signs it. You need macOS with Xcode installed (for the iOS SDKs, `simctl` and
-`devicectl`), Zig, and the Rust iOS targets, once:
+[Makefile](Makefile) builds the libraries with zig, compiles the shared Swift file and
+the platform's own with `swiftc` against `include/telecons.h`, puts `Telecons.app`
+together with [Info.plist](Info.plist) (or [Info-tvOS.plist](Info-tvOS.plist)) and signs
+it. You need macOS with Xcode installed (for the iOS and tvOS SDKs, `simctl` and
+`devicectl`), Zig, and the Rust targets, once:
 
 ```sh
-cd shim && rustup target add aarch64-apple-ios aarch64-apple-ios-sim && cd ..
+cd shim && rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim && cd ..
 ```
+
+For the tvOS simulator, Xcode also needs the tvOS platform (`xcodebuild -downloadPlatform
+tvOS`, or Xcode > Settings > Components).
 
 Then, from `ios/`:
 
 ```sh
-make sim       # simulator build, boots an iPad simulator, installs and launches
+make sim       # iOS simulator build, boots an iPad simulator, installs and launches
 make           # just build/iOS-simulator/Telecons.app
 make device PROFILE=path/to/Telecons.mobileprovision   # a connected iPhone or iPad
+
+make tvsim     # tvOS simulator build, boots an Apple TV simulator, installs and launches
+make tv        # just build/tvOS-simulator/Telecons.app
+make tvdevice PROFILE=path/to/TeleconsTV.mobileprovision   # a paired Apple TV
 ```
 
+The `tv` targets are the others with `OS=tvos` (`make OS=tvos sim` is `make tvsim`). In
+the tvOS simulator, the Siri Remote is Window > Show Apple TV Remote.
+
 `make` first runs `zig build abi-static -Dtarget=aarch64-ios.16.0[-simulator]
--Doptimize=fast --prefix ../zig-out-ios-<platform>`. It builds `libtelecons.a`, and runs
+-Doptimize=fast --prefix ../zig-out-ios-<platform>` (`aarch64-tvos.17.0[-simulator]` and
+`../zig-out-tvos-<platform>` for tvOS). It builds `libtelecons.a`, and runs
 cargo for `libiroh_shim.a`. build.zig finds the SDK with `xcrun` (the device or simulator
 one, from the target). `SDK_PATH=...` (zig's `-Dsdk`) picks another. Don't pass
 `--sysroot` too: the linker puts it in front of the SDK paths again, and they come out
@@ -134,7 +183,10 @@ doubled.
 
 A device build needs an Apple Development signing identity and a development provisioning
 profile for the device (developer.apple.com: an App ID, the device, an iOS App Development
-profile). The bundle ID and entitlements are read from the profile. `SIGN_ID` and `DEVICE`
+profile, or a tvOS App Development profile for an Apple TV). An Apple TV is paired once
+from Xcode: on the TV, Settings > Remotes and Devices > Remote App and Devices, then
+Window > Devices and Simulators in Xcode on the same network. `devicectl` sees it after
+that. The bundle ID and entitlements are read from the profile. `SIGN_ID` and `DEVICE`
 override the identity and device it picks.
 
 What it links: `libtelecons.a`, `libopus.a` (Zig doesn't merge it into libtelecons.a),
@@ -143,18 +195,23 @@ GameController, Security, CoreFoundation, SystemConfiguration, Network, `-lobjc`
 `-liconv` and `-lresolv`. `zig build abi-static` installs the three archives and the
 header, and nothing else.
 
-Two of iroh's dependencies don't compile for iOS as published, because `libc` gives some
-Apple definitions to macOS only. `shim/Cargo.toml` patches in fixed copies:
+Two of iroh's dependencies don't compile for iOS or tvOS as published, because `libc`
+gives some Apple definitions to macOS only, and their iOS code paths were not enabled for
+tvOS. `shim/Cargo.toml` patches in fixed copies:
 - `netdev` 0.46.3 uses `in6_ifreq` ([third_party/netdev/PATCHED.md](../third_party/netdev/PATCHED.md)).
 - `netwatch` 0.19.3 uses the routing-socket constants `RTM_*`/`RTAX_*`
   ([third_party/netwatch/PATCHED.md](../third_party/netwatch/PATCHED.md)).
 
 How far this has been checked without a Mac: on Linux, with `zig cc` standing in for
 Xcode's clang and Zig's Darwin headers for the SDK, the whole shim compiles for
-`aarch64-apple-ios` and `aarch64-apple-ios-sim`. `zig build abi-static` produces all three
-archives for both targets. They have no duplicate symbols, and everything they leave
-undefined is in libSystem or the frameworks above. Not checked: the final link and the
-Swift compile, which need the real SDK.
+`aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-apple-tvos` and
+`aarch64-apple-tvos-sim`. `zig build abi-static` produces all three archives for all four
+targets, with every object marked for its platform (tvOS 17.0, or the tvOS simulator).
+They have no duplicate symbols, and everything they leave undefined is in libSystem or the
+frameworks above. Not checked: the final link and the Swift compile, which need the real
+SDK. On tvOS the shim uses the same SystemConfiguration calls as on iOS
+(`SCDynamicStore*`, `SCNetworkInterfaceCopyAll`, `SCPreferencesCreate`), which the SDK
+headers mark macOS only; if the tvOS link can't find one, that is where to look.
 
 Info.plist covers the local network prompt (`NSLocalNetworkUsageDescription`), pointer
 clicks as touches (`UIApplicationSupportsIndirectInputEvents`), full screen, and no
@@ -162,6 +219,12 @@ scene manifest. If iroh's mDNS local discovery is turned on later, the app also 
 multicast entitlement (`com.apple.developer.networking.multicast`).
 
 ## Known gaps and risks
+
+- **tvOS not compiled yet.** The libraries build for both tvOS targets (above); the Swift
+  side and the final link need a Mac. The Siri Remote's pointer speed (a full swipe moves
+  about 60% of the stream's width, faster when flicked) is a first guess to tune on a TV.
+  There is no on-screen keyboard during a tvOS stream yet: text goes in from a Bluetooth
+  keyboard, or a gamepad's mouse mode clicks.
 
 - **Not compiled yet.** Expect a few Swift and C bridging fixes on the first build:
   how the macro constants import (`TELECONS_VIDEO_FAILED` is written as `-1`), and the
