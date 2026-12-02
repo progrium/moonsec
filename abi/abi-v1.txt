@@ -59,6 +59,11 @@ struct telecons_display_info size 88 align 4
   telecons_display_info.primary offset 16 size 4
   telecons_display_info.hdr offset 20 size 4
   telecons_display_info.name offset 24 size 64
+struct telecons_paired_host size 2192 align 8
+  telecons_paired_host.paired_unix_s offset 0 size 8
+  telecons_paired_host.id offset 8 size 72
+  telecons_paired_host.name offset 80 size 64
+  telecons_paired_host.ticket offset 144 size 2048
 struct telecons_window_info size 224 align 8
   telecons_window_info.id offset 0 size 8
   telecons_window_info.pid offset 8 size 4
@@ -316,6 +321,8 @@ fn telecons_client_destroy
 fn telecons_client_id
 fn telecons_client_connect
 fn telecons_client_pair
+fn telecons_client_paired_hosts
+fn telecons_client_forget_host
 fn telecons_client_connect_loopback
 fn telecons_session_state
 fn telecons_session_close

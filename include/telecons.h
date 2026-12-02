@@ -401,6 +401,24 @@ TELECONS_API telecons_status telecons_client_connect(telecons_client *client, co
  * `pin` its PIN (NULL otherwise). Blocks until done; TELECONS_ERR_REFUSED on a
  * wrong PIN or an expired ticket. */
 TELECONS_API telecons_status telecons_client_pair(telecons_client *client, const char *ticket, const char *pin);
+
+/* A host this client paired with (telecons_client_paired_hosts). Frozen layout. */
+typedef struct telecons_paired_host {
+    uint64_t paired_unix_s; /* when it was paired, Unix seconds */
+    char id[72];            /* the host's ID, 64 hex digits */
+    char name[64];          /* the name the host gave when pairing, UTF-8 */
+    char ticket[2048];      /* an address ticket ("TELECONS1:...") for telecons_client_connect,
+                             * from the host's saved address; "" when none is saved */
+} telecons_paired_host;
+/* iroh: the hosts this client paired with, in the order they were first paired. Fills
+ * up to `cap` entries; `*count` is the number of hosts. A connect with a ticket for a
+ * paired host saves that ticket's address as the host's (a host whose address changed
+ * needs its new ticket once). */
+TELECONS_API telecons_status telecons_client_paired_hosts(telecons_client *client, telecons_paired_host *out, size_t cap, size_t *count);
+/* Removes a paired host (host_id: 64 hex digits, as in telecons_paired_host.id) from the
+ * saved list: connecting to it needs pairing again. TELECONS_ERR_REFUSED if it is not
+ * paired. The host keeps this client on its own list until removed there. */
+TELECONS_API telecons_status telecons_client_forget_host(telecons_client *client, const char *host_id);
 /* Loopback: connect to the host listening on `loopback`. */
 TELECONS_API telecons_status telecons_client_connect_loopback(telecons_client *client, telecons_loopback *loopback, telecons_session **session);
 

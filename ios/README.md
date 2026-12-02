@@ -94,8 +94,13 @@ custom renderer). An iOS system backend can still come later for lower present l
   it. A mouse wheel scrolls by its notches, with no momentum. Cmd-Esc toggles pointer lock (`prefersPointerLocked`); while it is on, `GCMouse`
   deltas go out as relative motion for games.
 - **Keyboard**: hardware keys come through `pressesBegan`/`Ended`. `UIKey.keyCode` is
-  already a USB HID usage, so it goes out unmapped, modifiers included. The software
-  keyboard (`UIKeyInput`) maps characters back to US-layout key presses with Shift.
+  already a USB HID usage, so it goes out unmapped, modifiers included. iPad keyboards
+  (the Magic Keyboard among them) have no Esc key: **Cmd-.** sends Escape (with Cmd let go
+  on the host first), or iPadOS can turn Caps Lock into Escape under Settings > General >
+  Keyboard > Hardware Keyboard > Modifier Keys. The software keyboard (`UIKeyInput`) maps
+  characters back to US-layout key presses with Shift, and has a bar above it with the
+  keys it lacks: Esc, Tab, the arrows, and Ctrl, Alt, Cmd and Shift, which latch for the
+  next key from the bar or the keyboard (Ctrl, then c, is Ctrl-C).
 - **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
   `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
@@ -109,8 +114,16 @@ custom renderer). An iOS system backend can still come later for lower present l
   turns off iOS's own gestures on Menu, Options and Home (`preferredSystemGestureState`),
   which otherwise hold back those presses (screenshots, recording) so the chord never
   arrives.
+- **Saved hosts**: the connect screen lists the hosts this device paired with (the
+  library's `paired-hosts` list, through `telecons_client_paired_hosts`), by the name each
+  host gave when pairing (its computer name unless set), with when this app last connected
+  to it, most recent first. Tapping one connects with a ticket made from the host's saved
+  address; the trash button forgets it (`telecons_client_forget_host`, after a
+  confirmation). Pairing adds one. If a host's address changed (a restart on another port
+  or network), connecting once with its new ticket saves the new address, and the list
+  works again. The Apple TV app has the same list, focused first.
 - **Lifecycle**: it pairs with a QR ticket, or an address ticket plus PIN, and connects
-  with the saved ticket. A background trip suspends the sockets. The session redials for
+  from the saved hosts or with a ticket. A background trip suspends the sockets. The session redials for
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
   `SESSION_ENDED` returns to the connect screen.
 

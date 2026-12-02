@@ -100,6 +100,12 @@ static void dump(void) {
     F(telecons_display_info, hdr);
     F(telecons_display_info, name);
 
+    S(telecons_paired_host);
+    F(telecons_paired_host, paired_unix_s);
+    F(telecons_paired_host, id);
+    F(telecons_paired_host, name);
+    F(telecons_paired_host, ticket);
+
     S(telecons_window_info);
     F(telecons_window_info, id);
     F(telecons_window_info, pid);
@@ -359,6 +365,8 @@ static void dump(void) {
     FN(telecons_client_id);
     FN(telecons_client_connect);
     FN(telecons_client_pair);
+    FN(telecons_client_paired_hosts);
+    FN(telecons_client_forget_host);
     FN(telecons_client_connect_loopback);
     FN(telecons_session_state);
     FN(telecons_session_close);

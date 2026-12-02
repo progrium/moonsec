@@ -31,6 +31,8 @@ SIG(telecons_client_destroy, void, (telecons_client*));
 SIG(telecons_client_id, telecons_status, (telecons_client*, char*, size_t, size_t*));
 SIG(telecons_client_connect, telecons_status, (telecons_client*, const char*, uint32_t, telecons_session**));
 SIG(telecons_client_pair, telecons_status, (telecons_client*, const char*, const char*));
+SIG(telecons_client_paired_hosts, telecons_status, (telecons_client*, telecons_paired_host*, size_t, size_t*));
+SIG(telecons_client_forget_host, telecons_status, (telecons_client*, const char*));
 SIG(telecons_client_connect_loopback, telecons_status, (telecons_client*, telecons_loopback*, telecons_session**));
 SIG(telecons_session_state, int32_t, (telecons_session*));
 SIG(telecons_session_close, telecons_status, (telecons_session*));
