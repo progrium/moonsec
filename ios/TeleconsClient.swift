@@ -36,18 +36,31 @@ final class ConnectViewController: UIViewController {
     private let pin = UITextField()
     private let status = UILabel()
     private let gamepadMouse = UISwitch()
+    private let hosts = SavedHostsView()
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // The chord or Cmd-G may have changed it during the last session.
         gamepadMouse.isOn = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+        hosts.reload() // last connected times
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // Saved hosts: tap one to connect, the trash button forgets it. Pairing adds one.
+        hosts.onConnect = { [weak self] h in self?.connect(ticket: h.ticket) }
+        hosts.onForget = { [weak self] h in
+            guard let self else { return }
+            SavedHostsView.confirmForget(h, from: self, list: self.hosts, status: self.status)
+        }
+        hosts.reload()
+        let addLabel = UILabel()
+        addLabel.text = "Add a host: pair with its ticket, or connect with a new ticket"
+        addLabel.font = .preferredFont(forTextStyle: .subheadline)
+        addLabel.textColor = .secondaryLabel
+        addLabel.numberOfLines = 0
         ticket.placeholder = "Ticket (TELECONS1:…)"
-        ticket.text = UserDefaults.standard.string(forKey: "ticket")
         pin.placeholder = "PIN (only with an address ticket)"
         pin.keyboardType = .numberPad
         for f in [ticket, pin] {
@@ -58,7 +71,10 @@ final class ConnectViewController: UIViewController {
         status.numberOfLines = 0
         status.textColor = .secondaryLabel
         let pairButton = UIButton(type: .system, primaryAction: UIAction(title: "Pair") { [weak self] _ in self?.pair() })
-        let connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in self?.connect() })
+        let connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in
+            guard let self else { return }
+            self.connect(ticket: self.ticket.text ?? "")
+        })
         let buttons = UIStackView(arrangedSubviews: [pairButton, connectButton])
         buttons.distribution = .fillEqually
         // Gamepad controls mouse: the pad drives the host's pointer instead of reaching it as a
@@ -72,30 +88,59 @@ final class ConnectViewController: UIViewController {
         gamepadLabel.text = "Gamepad controls mouse"
         let gamepadRow = UIStackView(arrangedSubviews: [gamepadLabel, gamepadMouse])
         gamepadRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [ticket, pin, gamepadRow, buttons, status])
+        let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadRow, buttons, status])
         stack.axis = .vertical
         stack.spacing = 12
+        stack.setCustomSpacing(28, after: hosts)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        // In a scroll view: a long host list, or the keyboard, can need more than the screen.
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        scroll.addSubview(stack)
+        let content = scroll.contentLayoutGuide, frame = scroll.frameLayoutGuide
+        // As tall as the screen while it fits (centred in it), taller and scrolling once not.
+        let fit = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        fit.priority = .defaultLow
+        let full = stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor)
+        full.priority = .defaultHigh // full width up to 520 points, centred beyond that
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -24),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            fit,
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            full,
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.layoutMarginsGuide.leadingAnchor),
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
         ])
     }
 
     private func pair() {
         let t = ticket.text ?? "", p = pin.text.flatMap { $0.isEmpty ? nil : $0 }
-        run("Pairing…") { Telecons.shared.pair(ticket: t, pin: p) } done: { [weak self] in self?.status.text = "Paired. Connect when ready." }
+        run("Pairing…") { Telecons.shared.pair(ticket: t, pin: p) } done: { [weak self] in
+            guard let self else { return }
+            // It is in the saved hosts now: the fields are free for the next one.
+            self.ticket.text = nil
+            self.pin.text = nil
+            self.hosts.reload()
+            let name = Telecons.hostID(ticket: t).flatMap { id in Telecons.shared.pairedHosts().first { $0.id == id } }?.title
+            self.status.text = "Paired with \(name ?? "the host"). Tap it under Saved hosts to connect."
+        }
     }
 
-    private func connect() {
-        let t = ticket.text ?? ""
-        UserDefaults.standard.set(t, forKey: "ticket")
+    private func connect(ticket t: String) {
         let stream = StreamViewController()
         stream.loadViewIfNeeded() // the layer must exist before the first frame
         run("Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
+            Telecons.shared.noteConnected(ticket: t)
             self?.status.text = nil
             self?.present(stream, animated: true)
         }
@@ -397,12 +442,30 @@ final class StreamView: VideoView, UIKeyInput {
         for p in presses { _ = key(p, down: false) }
     }
 
+    private var escapeHeld = false // Cmd-. sent an Escape down: its "." up lets go of it
+
     private func key(_ p: UIPress, down: Bool) -> Bool {
         guard let k = p.key else { return false }
         // Cmd-G: switch the gamepad mode here. This view takes every key press before
         // UIKit's key commands, so the view controller's UIKeyCommand never saw it.
         if k.keyCode == .keyboardG && k.modifierFlags.contains(.command) {
             if down { Telecons.shared.gamepadMouse.toggle() }
+            return true
+        }
+        // Cmd-. is Escape, as in Mac dialogs: iPad keyboards (the Magic Keyboard among them)
+        // have no Esc key. The host sees Cmd let go first, so it gets a plain Escape, and
+        // Cmd pressed again after if it is still held.
+        if k.keyCode == .keyboardPeriod && (escapeHeld || k.modifierFlags.contains(.command)) {
+            if down {
+                escapeHeld = true
+                sendKey(0xE3, false)
+                sendKey(0xE7, false)
+                sendKey(0x29, true)
+            } else {
+                escapeHeld = false
+                sendKey(0x29, false)
+                if k.modifierFlags.contains(.command) { sendKey(0xE3, true) }
+            }
             return true
         }
         sendKey(UInt32(k.keyCode.rawValue), down)
@@ -418,6 +481,76 @@ final class StreamView: VideoView, UIKeyInput {
     }
 
     override var inputView: UIView? { softKeyboard ? nil : UIView() } // empty view: no keyboard
+    // Above the on-screen keyboard: the keys it lacks (Esc, Tab, arrows) and modifiers.
+    override var inputAccessoryView: UIView? { softKeyboard ? keyBar : nil }
+
+    // MARK: Extra keys
+
+    /// Modifiers (HID usages) latched on the key bar: held down for the next key, from the
+    /// bar or the keyboard, then let go.
+    private var latched: Set<UInt32> = []
+    private var modifierButtons: [UInt32: UIButton] = [:]
+
+    private lazy var keyBar: UIView = {
+        let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 0, height: 48), inputViewStyle: .keyboard)
+        // (title, HID usage, modifier)
+        let keys: [(String, UInt32, Bool)] = [
+            ("esc", 0x29, false), ("tab", 0x2B, false),
+            ("ctrl", 0xE0, true), ("alt", 0xE2, true), ("⌘", 0xE3, true), ("⇧", 0xE1, true),
+            ("←", 0x50, false), ("↑", 0x52, false), ("↓", 0x51, false), ("→", 0x4F, false),
+        ]
+        let row = UIStackView()
+        row.distribution = .fillEqually
+        row.spacing = 6
+        for (title, usage, modifier) in keys {
+            var cfg = UIButton.Configuration.gray()
+            cfg.title = title
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
+            let b = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+                if modifier { self?.toggleModifier(usage) } else { self?.tapKey(usage) }
+            })
+            if modifier { self.modifierButtons[usage] = b }
+            row.addArrangedSubview(b)
+        }
+        row.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: bar.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: bar.layoutMarginsGuide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: bar.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -6),
+        ])
+        return bar
+    }()
+
+    private func toggleModifier(_ usage: UInt32) {
+        if latched.contains(usage) { latched.remove(usage) } else { latched.insert(usage) }
+        updateModifierButtons()
+    }
+
+    private func updateModifierButtons() {
+        for (usage, b) in modifierButtons {
+            var cfg = latched.contains(usage) ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+            cfg.title = b.configuration?.title
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
+            b.configuration = cfg
+        }
+    }
+
+    /// One key press and release, with the latched modifiers (and Shift when `shift`)
+    /// held around it; the latch is cleared after.
+    private func tapKey(_ usage: UInt32, shift: Bool = false) {
+        var mods = latched
+        if shift { mods.insert(0xE1) }
+        for m in mods { sendKey(m, true) }
+        sendKey(usage, true)
+        sendKey(usage, false)
+        for m in mods { sendKey(m, false) }
+        if !latched.isEmpty {
+            latched.removeAll()
+            updateModifierButtons()
+        }
+    }
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
     var autocapitalizationType: UITextAutocapitalizationType { get { .none } set {} }
@@ -426,17 +559,11 @@ final class StreamView: VideoView, UIKeyInput {
     func insertText(_ text: String) {
         for ch in text {
             guard let (usage, shift) = Self.usUsage(ch) else { continue }
-            if shift { sendKey(0xE1, true) }
-            sendKey(usage, true)
-            sendKey(usage, false)
-            if shift { sendKey(0xE1, false) }
+            tapKey(usage, shift: shift)
         }
     }
 
-    func deleteBackward() {
-        sendKey(0x2A, true)
-        sendKey(0x2A, false)
-    }
+    func deleteBackward() { tapKey(0x2A) }
 
     /// A character to (HID usage, needs shift) on a US keyboard.
     static func usUsage(_ ch: Character) -> (UInt32, Bool)? {

@@ -2477,6 +2477,10 @@ pub export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]cons
         conn.deinit(0);
         return fail(c.TELECONS_ERR_REFUSED, "the host refused the session: {s}", .{pairing.reasonText(why)});
     }
+    // A ticket for a paired host that carries a new address (the host restarted on
+    // another port or network): save it, so the paired-host list's ticket reaches it next
+    // time. The host's ID was checked against the ticket above.
+    if (tg.host_id != null) rememberAddress(e, &rid, tg.addr);
     last_started = null;
     startIrohSession(e, conn, "", rid, tg.addr) catch |err| return sessionError(switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -2530,6 +2534,48 @@ pub export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u
         },
         .failed => |why| return fail(c.TELECONS_ERR_REFUSED, "pairing failed: {s}", .{pairing.reasonText(why)}),
     }
+}
+
+fn rememberAddress(e: *Endpoint, id: *const pair.Id, addr: []const u8) void {
+    e.lock();
+    defer e.unlock();
+    const old = e.allow.get(id) orelse return;
+    if (std.mem.eql(u8, old.addr, addr)) return;
+    e.allow.put(.{ .id = old.id, .paired_unix_s = old.paired_unix_s, .name = old.name, .addr = addr, .perms = old.perms }) catch return;
+    e.saveAllow();
+}
+
+pub export fn telecons_client_paired_hosts(h: ?*c.telecons_client, out: ?[*]c.telecons_paired_host, cap: usize, count: ?*usize) Status {
+    const e = clientOf(h) orelse return invalid("not a client");
+    if (count) |n| n.* = 0;
+    if (cap > 0 and out == null) return invalid("out is NULL");
+    e.lock();
+    defer e.unlock();
+    const items = e.allow.entries.items;
+    if (count) |n| n.* = items.len;
+    for (items[0..@min(items.len, cap)], 0..) |entry, i| {
+        var o = std.mem.zeroes(c.telecons_paired_host);
+        o.paired_unix_s = entry.paired_unix_s;
+        fixedStr(&o.id, &pair.id.toHex(&entry.id));
+        fixedStr(&o.name, entry.name);
+        if (entry.addr.len > 0) {
+            var tb: [pair.ticket.max_text]u8 = undefined;
+            if ((pair.Ticket{ .host_id = entry.id, .addr = entry.addr }).encode(&tb)) |t| fixedStr(&o.ticket, t) else |_| {}
+        }
+        out.?[i] = o;
+    }
+    return ok;
+}
+
+pub export fn telecons_client_forget_host(h: ?*c.telecons_client, host_id: ?[*:0]const u8) Status {
+    const e = clientOf(h) orelse return invalid("not a client");
+    const text = host_id orelse return invalid("host_id is NULL");
+    const id = pair.id.parseHex(std.mem.span(text)) orelse return invalid("host_id is not a 64 hex digit endpoint ID");
+    e.lock();
+    defer e.unlock();
+    if (!e.allow.remove(&id)) return fail(c.TELECONS_ERR_REFUSED, "{s} is not paired with this device", .{&pair.id.short(&id)});
+    e.saveAllow();
+    return ok;
 }
 
 test {

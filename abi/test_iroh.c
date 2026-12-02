@@ -172,6 +172,19 @@ int main(void) {
     CHECK(ev.code == 1);
     OK(telecons_host_pair_end(h));
 
+    /* The client's list of paired hosts: this host, its name and an address ticket. */
+    telecons_paired_host ph[2];
+    size_t n_hosts = 99;
+    OK(telecons_client_paired_hosts(c, NULL, 0, &n_hosts));
+    CHECK(n_hosts == 1);
+    OK(telecons_client_paired_hosts(c, ph, 2, &n_hosts));
+    CHECK(n_hosts == 1);
+    CHECK(strcmp(ph[0].id, host_id) == 0);
+    CHECK(strcmp(ph[0].name, "abi test host") == 0);
+    CHECK(ph[0].paired_unix_s > 0);
+    CHECK(strncmp(ph[0].ticket, "TELECONS", 8) == 0);
+    CHECK(telecons_client_paired_hosts(c, NULL, 1, &n_hosts) == TELECONS_ERR_INVALID);
+
     /* Permissions: only for paired clients, only known bits. */
     CHECK(telecons_host_set_permissions(h, client_id, TELECONS_PERM_INPUT) == TELECONS_OK);
     CHECK(telecons_host_set_permissions(h, client_id, 0x80) == TELECONS_ERR_INVALID);
@@ -237,6 +250,9 @@ int main(void) {
     OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
     OK(telecons_client_connect(c, ticket, 10000, &cs));
     CHECK(wait_client(c, TELECONS_EVENT_SESSION_STARTED, 10000, NULL));
+    /* The restarted host's new address was saved with the pairing. */
+    OK(telecons_client_paired_hosts(c, ph, 2, &n_hosts));
+    CHECK(n_hosts == 1 && strcmp(ph[0].ticket, ticket) == 0);
     /* Destroying the client closes its session; the host hears the bye. */
     telecons_client_destroy(c);
     CHECK(wait_host(h, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
@@ -251,6 +267,16 @@ int main(void) {
     OK(telecons_host_listen(h));
     OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
     CHECK(telecons_client_connect(c, ticket, 10000, &cs) == TELECONS_ERR_REFUSED);
+    /* Forgetting the paired host: gone from the list, and from the state directory. */
+    CHECK(telecons_client_forget_host(c, "not an id") == TELECONS_ERR_INVALID);
+    OK(telecons_client_forget_host(c, host_id));
+    CHECK(telecons_client_forget_host(c, host_id) == TELECONS_ERR_REFUSED);
+    OK(telecons_client_paired_hosts(c, ph, 2, &n_hosts));
+    CHECK(n_hosts == 0);
+    telecons_client_destroy(c);
+    c = new_client(client_dir, 0);
+    OK(telecons_client_paired_hosts(c, ph, 2, &n_hosts));
+    CHECK(n_hosts == 0);
     telecons_client_destroy(c);
     telecons_host_destroy(h);
 

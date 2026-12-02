@@ -196,6 +196,11 @@ The host's accept thread serves pairing requests next to admission, so the host 
 streaming while the window is open. `telecons_client_pair(ticket, pin)` runs the client
 side and blocks until it is done. Both ends save the other to their allowlists in
 `state_dir`. Protocol: [pairing-v0.md](pairing-v0.md).
+`telecons_client_paired_hosts` lists the hosts a client paired with (ID, the name the
+host gave, when, and an address ticket from the saved address), for an app's host list;
+`telecons_client_forget_host` removes one. A connect with a telecons ticket for a paired
+host saves that ticket's address as the host's, so a host whose address changed needs its
+new ticket once.
 
 ## Sessions
 

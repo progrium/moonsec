@@ -149,6 +149,159 @@ final class Telecons {
     }
 }
 
+// MARK: - Saved hosts
+
+/// A host this device paired with: the library's saved list (telecons_client_paired_hosts),
+/// and when this app last connected to it (kept here, in UserDefaults).
+struct SavedHost {
+    let id: String // 64 hex digits
+    let name: String // what the host called itself when pairing, e.g. its computer name
+    let ticket: String // an address ticket from the saved address; "" when none is saved
+    let pairedAt: Date
+    let lastConnected: Date?
+
+    var title: String { name.isEmpty ? String(id.prefix(8)) : name }
+}
+
+extension Telecons {
+    private static let lastConnectedKey = "hostLastConnected"
+
+    /// The paired hosts, most recently used (connected, or else paired) first.
+    func pairedHosts() -> [SavedHost] {
+        guard let client else { return [] }
+        var count = 0
+        guard telecons_client_paired_hosts(client, nil, 0, &count) == TELECONS_OK, count > 0 else { return [] }
+        var list = [telecons_paired_host](repeating: telecons_paired_host(), count: count)
+        guard telecons_client_paired_hosts(client, &list, list.count, &count) == TELECONS_OK else { return [] }
+        let last = UserDefaults.standard.dictionary(forKey: Telecons.lastConnectedKey) as? [String: Double] ?? [:]
+        var hosts: [SavedHost] = []
+        for h in list.prefix(min(count, list.count)) {
+            let id = Telecons.string(h.id)
+            hosts.append(SavedHost(id: id, name: Telecons.string(h.name), ticket: Telecons.string(h.ticket),
+                                   pairedAt: Date(timeIntervalSince1970: TimeInterval(h.paired_unix_s)),
+                                   lastConnected: last[id].map { Date(timeIntervalSince1970: $0) }))
+        }
+        hosts.sort { ($0.lastConnected ?? $0.pairedAt) > ($1.lastConnected ?? $1.pairedAt) }
+        return hosts
+    }
+
+    /// Removes a host from the saved list: connecting to it needs pairing again.
+    func forget(hostID: String) -> String? {
+        let st = telecons_client_forget_host(client, hostID)
+        var last = UserDefaults.standard.dictionary(forKey: Telecons.lastConnectedKey) ?? [:]
+        last.removeValue(forKey: hostID)
+        UserDefaults.standard.set(last, forKey: Telecons.lastConnectedKey)
+        return st == TELECONS_OK ? nil : Telecons.lastError()
+    }
+
+    /// Records a connection to the host the ticket names (a "TELECONS1:" ticket).
+    func noteConnected(ticket: String) {
+        guard let id = Telecons.hostID(ticket: ticket) else { return }
+        var last = UserDefaults.standard.dictionary(forKey: Telecons.lastConnectedKey) ?? [:]
+        last[id] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(last, forKey: Telecons.lastConnectedKey)
+    }
+
+    /// The host ID in a "TELECONS1:" ticket (spec/pairing-v0.md, "Tickets": base32 of
+    /// version, flags, then the 32-byte host ID), as 64 lower-case hex digits.
+    static func hostID(ticket: String) -> String? {
+        let text = ticket.uppercased().filter { !$0.isWhitespace }
+        guard text.hasPrefix("TELECONS1:") else { return nil }
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var bytes: [UInt8] = []
+        var acc: UInt32 = 0, bits = 0
+        for ch in text.dropFirst("TELECONS1:".count) {
+            guard let v = alphabet.firstIndex(of: ch) else { return nil }
+            acc = (acc << 5) | UInt32(v)
+            bits += 5
+            if bits >= 8 {
+                bits -= 8
+                bytes.append(UInt8((acc >> UInt32(bits)) & 0xFF))
+                acc &= (1 << UInt32(bits)) - 1
+                if bytes.count == 34 { break }
+            }
+        }
+        guard bytes.count == 34 else { return nil }
+        return bytes[2...].map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A NUL-terminated C char array (imported as a tuple) as a String.
+    static func string<T>(_ field: T) -> String {
+        withUnsafeBytes(of: field) { raw in String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self) }
+    }
+}
+
+/// The connect screen's list of saved hosts: a row per host with its name and when it was
+/// last connected (selecting it connects), and a trash button that forgets it. Hidden when
+/// there are none. Both apps use it; the controller owns the confirmations.
+final class SavedHostsView: UIStackView {
+    var onConnect: ((SavedHost) -> Void)?
+    var onForget: ((SavedHost) -> Void)?
+    /// The first host's button, for the TV's initial focus.
+    private(set) var firstButton: UIButton?
+
+    init() {
+        super.init(frame: .zero)
+        axis = .vertical
+        spacing = 8
+    }
+
+    required init(coder _: NSCoder) { fatalError() }
+
+    func reload() {
+        for v in arrangedSubviews { v.removeFromSuperview() }
+        firstButton = nil
+        let hosts = Telecons.shared.pairedHosts()
+        isHidden = hosts.isEmpty
+        guard !hosts.isEmpty else { return }
+        let header = UILabel()
+        header.text = "Saved hosts"
+        header.font = .preferredFont(forTextStyle: .headline)
+        addArrangedSubview(header)
+        for h in hosts { addArrangedSubview(row(h)) }
+    }
+
+    private func row(_ host: SavedHost) -> UIView {
+        var cfg = UIButton.Configuration.gray()
+        cfg.title = host.title
+        cfg.subtitle = SavedHostsView.subtitle(host)
+        cfg.titleAlignment = .leading
+        let connect = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in self?.onConnect?(host) })
+        connect.contentHorizontalAlignment = .leading
+        connect.isEnabled = !host.ticket.isEmpty
+        if firstButton == nil, connect.isEnabled { firstButton = connect }
+        var trash = UIButton.Configuration.plain()
+        trash.image = UIImage(systemName: "trash")
+        let forget = UIButton(configuration: trash, primaryAction: UIAction { [weak self] _ in self?.onForget?(host) })
+        forget.accessibilityLabel = "Forget \(host.title)"
+        forget.setContentHuggingPriority(.required, for: .horizontal)
+        forget.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [connect, forget])
+        row.spacing = 12
+        return row
+    }
+
+    private static func subtitle(_ host: SavedHost) -> String {
+        if host.ticket.isEmpty { return "No saved address: pair again" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        if let d = host.lastConnected { return "Connected " + f.localizedString(for: d, relativeTo: Date()) }
+        return "Paired " + f.localizedString(for: host.pairedAt, relativeTo: Date())
+    }
+
+    /// Asks before forgetting `host`, then forgets it and reloads (or puts the error in `status`).
+    static func confirmForget(_ host: SavedHost, from vc: UIViewController, list: SavedHostsView, status: UILabel) {
+        let a = UIAlertController(title: "Forget \(host.title)?",
+                                  message: "Connecting to it again needs pairing again.", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Forget", style: .destructive) { _ in
+            status.text = Telecons.shared.forget(hostID: host.id)
+            list.reload()
+        })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        vc.present(a, animated: true)
+    }
+}
+
 // MARK: - Stats overlay
 
 /// A corner readout of the stream, once a second while shown: size, frames, loss and rtt,

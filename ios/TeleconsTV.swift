@@ -44,7 +44,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 // MARK: - Connect screen
 
-/// Ticket, PIN, the gamepad mode and Pair / Connect, navigated with the focus engine (the
+/// Saved hosts (select one to connect), then ticket, PIN, the gamepad mode and Pair /
+/// Connect for adding one, navigated with the focus engine (the
 /// remote, or a gamepad: GCSupportsControllerUserInteraction). The text fields open the
 /// TV's full-screen keyboard, which an iPhone nearby can also type into.
 final class ConnectViewController: UIViewController {
@@ -53,18 +54,30 @@ final class ConnectViewController: UIViewController {
     private let status = UILabel()
     private var gamepadMouseButton: UIButton!
     private var connectButton: UIButton!
+    private let hosts = SavedHostsView()
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // The chord or Cmd-G may have changed it during the last session.
         updateGamepadMouseTitle()
+        hosts.reload() // last connected times
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        // Saved hosts: select one to connect, its trash button forgets it. Pairing adds one.
+        hosts.onConnect = { [weak self] h in self?.connect(ticket: h.ticket) }
+        hosts.onForget = { [weak self] h in
+            guard let self else { return }
+            SavedHostsView.confirmForget(h, from: self, list: self.hosts, status: self.status)
+        }
+        hosts.spacing = 20
+        hosts.reload()
+        let addLabel = UILabel()
+        addLabel.text = "Add a host: pair with its ticket, or connect with a new ticket"
+        addLabel.textColor = .secondaryLabel
         ticket.placeholder = "Ticket (TELECONS1:…)"
-        ticket.text = UserDefaults.standard.string(forKey: "ticket")
         pin.placeholder = "PIN (only with an address ticket)"
         pin.keyboardType = .numberPad
         for f in [ticket, pin] {
@@ -82,7 +95,10 @@ final class ConnectViewController: UIViewController {
         })
         updateGamepadMouseTitle()
         let pairButton = UIButton(type: .system, primaryAction: UIAction(title: "Pair") { [weak self] _ in self?.pair() })
-        connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in self?.connect() })
+        connectButton = UIButton(type: .system, primaryAction: UIAction(title: "Connect") { [weak self] _ in
+            guard let self else { return }
+            self.connect(ticket: self.ticket.text ?? "")
+        })
         let buttons = UIStackView(arrangedSubviews: [pairButton, connectButton])
         buttons.distribution = .fillEqually
         buttons.spacing = 40
@@ -92,22 +108,40 @@ final class ConnectViewController: UIViewController {
         help.font = .preferredFont(forTextStyle: .footnote)
         help.text = "Siri Remote: swipe to move the pointer, click to click, Play/Pause to right click "
             + "(hold it and swipe to scroll), Back for Escape. Hold Back, or LB + RB + Start on a gamepad, to leave."
-        let stack = UIStackView(arrangedSubviews: [ticket, pin, gamepadMouseButton, buttons, status, help])
+        let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadMouseButton, buttons, status, help])
         stack.axis = .vertical
         stack.spacing = 30
+        stack.setCustomSpacing(60, after: hosts)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        // In a scroll view, so the focus engine scrolls a host list taller than the screen.
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        scroll.addSubview(stack)
+        let content = scroll.contentLayoutGuide, frame = scroll.frameLayoutGuide
+        // As tall as the screen while it fits (centred in it), taller and scrolling once not.
+        let fit = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        fit.priority = .defaultLow
         NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: 60),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -60),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            fit,
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             stack.widthAnchor.constraint(equalToConstant: 1000),
         ])
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        // Straight to Connect when a ticket is already saved.
-        if (ticket.text ?? "").isEmpty { return [ticket] }
-        return connectButton.map { [$0] } ?? []
+        // Straight to the most recently used host when there is one.
+        if let b = hosts.firstButton { return [b] }
+        return [ticket]
     }
 
     private func updateGamepadMouseTitle() {
@@ -117,15 +151,23 @@ final class ConnectViewController: UIViewController {
 
     private func pair() {
         let t = ticket.text ?? "", p = pin.text.flatMap { $0.isEmpty ? nil : $0 }
-        run("Pairing…") { Telecons.shared.pair(ticket: t, pin: p) } done: { [weak self] in self?.status.text = "Paired. Connect when ready." }
+        run("Pairing…") { Telecons.shared.pair(ticket: t, pin: p) } done: { [weak self] in
+            guard let self else { return }
+            // It is in the saved hosts now: the fields are free for the next one.
+            self.ticket.text = nil
+            self.pin.text = nil
+            self.hosts.reload()
+            let name = Telecons.hostID(ticket: t).flatMap { id in Telecons.shared.pairedHosts().first { $0.id == id } }?.title
+            self.status.text = "Paired with \(name ?? "the host"). Select it under Saved hosts to connect."
+            self.setNeedsFocusUpdate()
+        }
     }
 
-    private func connect() {
-        let t = ticket.text ?? ""
-        UserDefaults.standard.set(t, forKey: "ticket")
+    private func connect(ticket t: String) {
         let stream = StreamViewController()
         stream.loadViewIfNeeded() // the layer must exist before the first frame
         run("Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
+            Telecons.shared.noteConnected(ticket: t)
             self?.status.text = nil
             self?.present(stream, animated: true)
         }
