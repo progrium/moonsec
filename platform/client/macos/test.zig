@@ -337,17 +337,26 @@ test "NSEvent input: keys, modifiers and motion through the view" {
     try testing.expect(c.macc_window_inject(win, c.MACC_EV_KEY_UP, 0x00, 0, 0, 0) != 0);
     try testing.expect(c.macc_window_inject(win, c.MACC_EV_FLAGS_CHANGED, 0x38, 0x20102, 0, 0) != 0); // Shift down
     try testing.expect(c.macc_window_inject(win, c.MACC_EV_FLAGS_CHANGED, 0x38, 0x100, 0, 0) != 0); // Shift up
+    // Not captured: the position in the view (its centre), not the deltas.
     try testing.expect(c.macc_window_inject(win, c.MACC_EV_MOUSE_MOVE, 0, 0, 7, -3) != 0);
+    // Captured: the deltas.
+    c.macc_window_set_mouse_captured(win, 1);
+    try testing.expect(c.macc_window_inject(win, c.MACC_EV_MOUSE_MOVE, 0, 0, 7, -3) != 0);
+    c.macc_window_set_mouse_captured(win, 0);
 
     var src: client.InputSource = .{ .window = win };
     var evs: [16]api.InputEvent = undefined;
     const n = try src.poll(&evs);
-    try testing.expectEqual(@as(usize, 5), n);
+    try testing.expectEqual(@as(usize, 6), n);
     try testing.expectEqual(api.InputEvent.What{ .key = .{ .code = 0x04, .down = true } }, evs[0].what);
     try testing.expectEqual(api.InputEvent.What{ .key = .{ .code = 0x04, .down = false } }, evs[1].what);
     try testing.expectEqual(api.InputEvent.What{ .key = .{ .code = 0xE1, .down = true } }, evs[2].what);
     try testing.expectEqual(api.InputEvent.What{ .key = .{ .code = 0xE1, .down = false } }, evs[3].what);
-    try testing.expectEqual(api.InputEvent.What{ .move_rel = .{ .dx = 7, .dy = -3 } }, evs[4].what);
+    const abs = evs[4].what.move_abs;
+    std.debug.print("injected move at the view's centre: {d}, {d}\n", .{ abs.x, abs.y });
+    // Within a point of the centre of a 64-point view.
+    try testing.expect(@abs(@as(i32, abs.x) - 32768) <= 1100 and @abs(@as(i32, abs.y) - 32768) <= 1100);
+    try testing.expectEqual(api.InputEvent.What{ .move_rel = .{ .dx = 7, .dy = -3 } }, evs[5].what);
     for (evs[0..n]) |e| try testing.expect(e.time_us > 0);
     try testing.expectEqual(@as(usize, 0), try src.poll(&evs));
 }

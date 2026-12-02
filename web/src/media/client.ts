@@ -19,6 +19,11 @@ export interface ClientOptions {
   onStats?: (s: StatsMsg) => void;
   /** Capture input on this element (default: the canvas); false for view-only. */
   input?: HTMLElement | false;
+  /**
+   * Default absolute: the page's cursor is the pointer, and the host's follows it to the
+   * same spot (no host draws its cursor into the video, so a locked pointer is invisible
+   * there). "auto" or "relative" lock it on a click, for games that want raw motion.
+   */
   mouseMode?: MouseMode;
   onError?: (message: string) => void;
   /** Dial a browser or native host over iroh instead of `wsUrl` (pairing first if needed). */
@@ -148,7 +153,7 @@ export class WebClient {
     worker.postMessage(start, audioPort ? [canvas, audioPort] : [canvas]);
     if (o.input !== false) {
       const el = o.input ?? o.canvas;
-      c.input = new InputCapture(el, new WorkerInputSink(worker), { mode: o.mouseMode ?? "auto", contentRect: () => o.canvas.getBoundingClientRect() });
+      c.input = new InputCapture(el, new WorkerInputSink(worker), { mode: o.mouseMode ?? "absolute", contentRect: () => o.canvas.getBoundingClientRect() });
       c.input.attach();
     }
     return c;

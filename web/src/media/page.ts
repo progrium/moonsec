@@ -1,7 +1,7 @@
 // client.html: the web client against the test host (e2e/media-host.mjs). Query:
 // ?ws=URL (default: this server's /ws), ?seconds=N (leave after N s of streaming),
 // ?autostart (start without a click; test browsers allow audio without a gesture),
-// ?mouse=auto|relative|absolute, ?ticket=TELECONS1:...&relay=URL (dial a host over iroh through that relay instead;
+// ?mouse=absolute|auto|relative (default absolute; auto and relative lock the pointer on a click), ?ticket=TELECONS1:...&relay=URL (dial a host over iroh through that relay instead;
 // host.html prints the link: with the invite's ticket this device pairs, with the address
 // ticket it pairs by PIN (?pin=123456 or typed) unless it already paired), ?name=N (this
 // device's name for the host), ?probe (report changes of the pixel at (8, 8), the demo game's latency probe),

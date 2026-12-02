@@ -16,7 +16,9 @@
 //!               over the video, and the latency overlay is drawn on top.
 //!   AudioSink   PipeWire playback stream, f32, fed from a ring (mlc_audio.c).
 //!   InputSource Keyboard and mouse from evdev (evdev.zig), only while the window has
-//!               keyboard focus (held keys are released when it loses it); gamepads
+//!               keyboard focus (held keys are released when it loses it); not
+//!               grabbed, the pointer as the window cursor's position on the picture
+//!               (wl_pointer, on its own queue for this thread); gamepads
 //!               from platform/client/gamepad/evdev.zig, which takes the BTN_SOUTH nodes
 //!               the keyboard/mouse side skips; the window's close button is `.quit`.
 //!
@@ -238,6 +240,8 @@ pub const Presenter = struct {
     fps_window_start: api.Micros = 0,
     fps_count: u32 = 0,
     fps: ?f32 = null,
+    /// Told each picture's size, so input maps the cursor onto it.
+    letterbox: ?*api.Letterbox = null,
 
     pub fn configure(p: *Presenter, cfg: api.PresenterConfig) api.Error!void {
         p.mode = cfg.mode;
@@ -281,6 +285,7 @@ pub const Presenter = struct {
         } else return error.Unsupported;
         f.width = img.width;
         f.height = img.height;
+        if (p.letterbox) |l| l.setPicture(img.width, img.height);
 
         try ok("draw", c.mlc_window_draw(p.window, &f));
         if (p.verify) p.verifyPattern(img.width, img.height);
@@ -424,6 +429,8 @@ pub const InputSource = struct {
     /// the pad source has no focus of its own, as on Windows.
     pads: ?gamepad.evdev.Source = null,
     held: evdev.Held = .{},
+    /// Where the presenter put the picture, for pointer positions (not grabbed).
+    letterbox: ?*const api.Letterbox = null,
     focused: bool = true,
     quit_sent: bool = false,
     next_scan: api.Micros = 0,
@@ -464,21 +471,35 @@ pub const InputSource = struct {
             n += s.drainPending(out[n..]);
             return n + try s.pollPads(out[n..]);
         }
-        var buf: [64]api.InputEvent = undefined;
+        var buf: [32]api.InputEvent = undefined;
         const k = devs.read(&buf);
-        for (buf[0..k]) |e| {
+        // Not grabbed, the compositor's cursor is the pointer: its position goes out.
+        var wp: ?evdev.WindowPointer = null;
+        if (!s.grab and k > 0) {
+            var x: f64 = 0;
+            var y: f64 = 0;
+            var vw: u32 = 0;
+            var vh: u32 = 0;
+            if (c.mlc_window_pointer(s.window, &x, &y, &vw, &vh) != 0)
+                wp = .{ .x = x, .y = y, .view_w = @floatFromInt(vw), .view_h = @floatFromInt(vh) };
+        }
+        for (buf[0..k]) |raw| {
             if (!focused) {
                 s.stats.dropped_unfocused += 1;
                 continue;
             }
-            s.held.note(e.what);
-            s.stats.events += 1;
-            if (n < out.len) {
-                out[n] = e;
-                n += 1;
-            } else {
-                s.pending[s.pending_n] = e;
-                s.pending_n += 1;
+            var evs: [2]api.InputEvent = .{ raw, undefined };
+            const m = if (s.grab) 1 else evdev.atPointer(raw, wp, s.letterbox, &evs);
+            for (evs[0..m]) |e| {
+                s.held.note(e.what);
+                s.stats.events += 1;
+                if (n < out.len) {
+                    out[n] = e;
+                    n += 1;
+                } else {
+                    s.pending[s.pending_n] = e;
+                    s.pending_n += 1;
+                }
             }
         }
         return n + try s.pollPads(out[n..]);
@@ -515,6 +536,8 @@ pub const Client = struct {
     presenter: Presenter,
     audio: AudioSink,
     input: InputSource,
+    /// Where the presenter put the picture, for the input source's pointer positions.
+    letterbox: api.Letterbox = .{},
 
     pub fn backend(cl: *Client) api.ClientBackend {
         return .{
@@ -599,6 +622,8 @@ pub fn open(gpa: std.mem.Allocator, opts: Options) !*Client {
         .audio = .{ .ring_ms = opts.audio_ring_ms, .quantum = opts.audio_quantum },
         .input = .{ .window = w.?, .devices = devices, .grab = opts.grab, .pads = pads },
     };
+    cl.presenter.letterbox = &cl.letterbox;
+    cl.input.letterbox = &cl.letterbox;
     return cl;
 }
 

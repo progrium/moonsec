@@ -56,6 +56,7 @@ enum { QUEUE_CAP = 1024 };
     _Atomic uint32_t width_px, height_px;
     _Atomic int open;
     _Atomic int size_changed;
+    _Atomic int captured;
 }
 - (void)push:(const macc_event *)ev;
 @end
@@ -136,6 +137,27 @@ enum { QUEUE_CAP = 1024 };
     [self updateSize];
 }
 
+// Where the pointer is in the view: points from its top left corner, and the view's size.
+// An event made without a window (the test hook's) has its location on the screen.
+static void locate(MaccView *v, NSEvent *e, macc_event *ev) {
+    MaccWindowObj *o = v->owner;
+    ev->captured = (uint8_t)atomic_load(&o->captured);
+    NSWindow *w = v.window;
+    if (!w) return;
+    NSPoint p = e.locationInWindow;
+    if (e.window != w) {
+        if (e.window) p = [e.window convertPointToScreen:p];
+        p = [w convertPointFromScreen:p];
+    }
+    p = [v convertPoint:p fromView:nil];
+    NSSize s = v.bounds.size;
+    ev->x = p.x;
+    ev->y = v.isFlipped ? p.y : s.height - p.y;
+    ev->view_w = s.width;
+    ev->view_h = s.height;
+    ev->has_pos = s.width > 0 && s.height > 0;
+}
+
 static void record(MaccView *v, NSEvent *e, uint32_t kind) {
     MaccWindowObj *o = v->owner;
     if (!o) return;
@@ -156,10 +178,12 @@ static void record(MaccView *v, NSEvent *e, uint32_t kind) {
     case MACC_EV_MOUSE_DOWN:
     case MACC_EV_MOUSE_UP:
         ev.button = (uint16_t)e.buttonNumber;
+        locate(v, e, &ev);
         break;
     case MACC_EV_MOUSE_MOVE:
         ev.dx = e.deltaX;
         ev.dy = e.deltaY;
+        locate(v, e, &ev);
         break;
     case MACC_EV_SCROLL:
         ev.dx = e.scrollingDeltaX;
@@ -330,7 +354,7 @@ void macc_window_set_fullscreen(macc_window *win, int on) {
 }
 
 void macc_window_set_mouse_captured(macc_window *win, int on) {
-    (void)win;
+    if (win) atomic_store(&W(win)->captured, on ? 1 : 0);
     macc_on_main(^{
       CGAssociateMouseAndMouseCursorPosition(on ? false : true);
       if (on)
@@ -397,13 +421,19 @@ int macc_window_inject(macc_window *win, uint32_t kind, uint16_t key_code, uint6
                   CGEventSetFlags(cg, (CGEventFlags)modifier_flags);
               }
               break;
-          case MACC_EV_MOUSE_MOVE:
-              cg = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(10, 10), kCGMouseButtonLeft);
+          case MACC_EV_MOUSE_MOVE: {
+              // At the view's centre, in global display coordinates (origin top left of
+              // the primary display; Cocoa's screen origin is its bottom left).
+              NSRect r = [o->window convertRectToScreen:[o->view convertRect:o->view.bounds toView:nil]];
+              CGFloat primary_h = NSScreen.screens.count ? NSScreen.screens[0].frame.size.height : 0;
+              CGPoint at = CGPointMake(NSMidX(r), primary_h - NSMidY(r));
+              cg = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, at, kCGMouseButtonLeft);
               if (cg) {
                   CGEventSetIntegerValueField(cg, kCGMouseEventDeltaX, (int64_t)dx);
                   CGEventSetIntegerValueField(cg, kCGMouseEventDeltaY, (int64_t)dy);
               }
               break;
+          }
           default:
               return;
           }

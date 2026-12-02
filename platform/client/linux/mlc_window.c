@@ -59,6 +59,10 @@ struct mlc_window {
     struct xdg_wm_base *wm_base;
     struct wl_seat *seat;
     struct wl_keyboard *keyboard;
+    /* The pointer, on a queue of its own that the input thread dispatches
+     * (mlc_window_pointer) while the present thread dispatches the rest. */
+    struct wl_pointer *pointer;
+    struct wl_event_queue *pointer_queue;
     struct wp_tearing_control_manager_v1 *tearing_mgr;
     struct wp_tearing_control_v1 *tearing;
     struct wl_surface *surface;
@@ -86,6 +90,12 @@ struct mlc_window {
     atomic_int closed;
     atomic_int focused;
     atomic_int has_keyboard;
+    /* The pointer over the surface (or dragging out of it: an implicit grab keeps it
+     * entered), and where, in wl_fixed surface coordinates. */
+    atomic_int pointer_in;
+    atomic_int pointer_x, pointer_y;
+    /* width, height for other threads. */
+    atomic_uint size_w, size_h;
 
     /* GL objects. */
     GLuint prog_yuv, prog_rgb;
@@ -125,6 +135,13 @@ static void xdg_surface_configure(void *data, struct xdg_surface *s, uint32_t se
 }
 static const struct xdg_surface_listener xdg_surface_listener = {.configure = xdg_surface_configure};
 
+static void set_size(mlc_window *w, uint32_t width, uint32_t height) {
+    w->width = width;
+    w->height = height;
+    atomic_store(&w->size_w, width);
+    atomic_store(&w->size_h, height);
+}
+
 static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width, int32_t height, struct wl_array *states) {
     (void)t;
     (void)states;
@@ -133,8 +150,7 @@ static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width
     uint32_t nw = width > 0 ? (uint32_t)width : w->want_w;
     uint32_t nh = height > 0 ? (uint32_t)height : w->want_h;
     if (nw != w->width || nh != w->height) {
-        w->width = nw;
-        w->height = nh;
+        set_size(w, nw, nh);
         if (w->egl_window) wl_egl_window_resize(w->egl_window, (int)nw, (int)nh, 0, 0);
     }
 }
@@ -188,8 +204,64 @@ static const struct wl_keyboard_listener kb_listener = {
     .repeat_info = kb_repeat,
 };
 
+/* Pointer listeners only store atomics, so either thread may run them. */
+static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+    (void)p, (void)serial;
+    mlc_window *w = data;
+    if (s != w->surface) return;
+    atomic_store(&w->pointer_x, x);
+    atomic_store(&w->pointer_y, y);
+    atomic_store(&w->pointer_in, 1);
+}
+static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)p, (void)serial;
+    mlc_window *w = data;
+    if (s == w->surface) atomic_store(&w->pointer_in, 0);
+}
+static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+    (void)p, (void)time;
+    mlc_window *w = data;
+    atomic_store(&w->pointer_x, x);
+    atomic_store(&w->pointer_y, y);
+}
+static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+    (void)data, (void)p, (void)serial, (void)time, (void)button, (void)state;
+}
+static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    (void)data, (void)p, (void)time, (void)axis, (void)value;
+}
+static void ptr_frame(void *data, struct wl_pointer *p) { (void)data, (void)p; }
+static void ptr_axis_source(void *data, struct wl_pointer *p, uint32_t source) { (void)data, (void)p, (void)source; }
+static void ptr_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {
+    (void)data, (void)p, (void)time, (void)axis;
+}
+static void ptr_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete) {
+    (void)data, (void)p, (void)axis, (void)discrete;
+}
+static const struct wl_pointer_listener ptr_listener = {
+    .enter = ptr_enter,
+    .leave = ptr_leave,
+    .motion = ptr_motion,
+    .button = ptr_button,
+    .axis = ptr_axis,
+    .frame = ptr_frame,
+    .axis_source = ptr_axis_source,
+    .axis_stop = ptr_axis_stop,
+    .axis_discrete = ptr_axis_discrete,
+};
+
 static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps) {
     mlc_window *w = data;
+    int ptr = (caps & WL_SEAT_CAPABILITY_POINTER) != 0;
+    if (ptr && !w->pointer && w->pointer_queue) {
+        w->pointer = wl_seat_get_pointer(seat);
+        wl_proxy_set_queue((struct wl_proxy *)w->pointer, w->pointer_queue);
+        wl_pointer_add_listener(w->pointer, &ptr_listener, w);
+    } else if (!ptr && w->pointer) {
+        wl_pointer_release(w->pointer);
+        w->pointer = NULL;
+        atomic_store(&w->pointer_in, 0);
+    }
     int kb = (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
     if (kb && !w->keyboard) {
         w->keyboard = wl_seat_get_keyboard(seat);
@@ -395,8 +467,9 @@ int mlc_window_create(uint32_t width, uint32_t height, const char *title, mlc_wi
         return mlc_fail(MLC_E_NODEVICE, "no Wayland display ($WAYLAND_DISPLAY unset)");
     mlc_window *w = calloc(1, sizeof *w);
     if (!w) return MLC_E_NOMEM;
-    w->want_w = w->width = width;
-    w->want_h = w->height = height;
+    w->want_w = width;
+    w->want_h = height;
+    set_size(w, width, height);
     w->swap_interval = 0;
     atomic_store(&w->focused, 1);
     int rc = MLC_E_FAIL;
@@ -406,6 +479,7 @@ int mlc_window_create(uint32_t width, uint32_t height, const char *title, mlc_wi
         rc = mlc_fail(MLC_E_NODEVICE, "wl_display_connect: %s", strerror(errno));
         goto fail;
     }
+    w->pointer_queue = wl_display_create_queue(w->display);
     w->registry = wl_display_get_registry(w->display);
     wl_registry_add_listener(w->registry, &reg_listener, w);
     wl_display_roundtrip(w->display);
@@ -509,6 +583,8 @@ void mlc_window_destroy(mlc_window *w) {
     if (w->xdg_surface) xdg_surface_destroy(w->xdg_surface);
     if (w->surface) wl_surface_destroy(w->surface);
     if (w->keyboard) wl_keyboard_release(w->keyboard);
+    if (w->pointer) wl_pointer_release(w->pointer);
+    if (w->pointer_queue) wl_event_queue_destroy(w->pointer_queue);
     if (w->seat) wl_seat_destroy(w->seat);
     if (w->tearing_mgr) wp_tearing_control_manager_v1_destroy(w->tearing_mgr);
     if (w->wm_base) xdg_wm_base_destroy(w->wm_base);
@@ -549,6 +625,28 @@ broken:
     return mlc_fail(MLC_E_CLOSED, "Wayland connection lost: %s", strerror(wl_display_get_error(w->display)));
 }
 
+int mlc_window_pointer(mlc_window *w, double *x, double *y, uint32_t *view_w, uint32_t *view_h) {
+    if (atomic_load(&w->closed) || !w->pointer_queue) return 0;
+    /* The pointer queue's events, read without blocking (libwayland's multi-threaded
+     * read protocol: the present thread reads the same socket for the default queue). */
+    while (wl_display_prepare_read_queue(w->display, w->pointer_queue) != 0) {
+        if (wl_display_dispatch_queue_pending(w->display, w->pointer_queue) < 0) return 0;
+    }
+    struct pollfd pfd = {.fd = wl_display_get_fd(w->display), .events = POLLIN};
+    if (poll(&pfd, 1, 0) > 0) {
+        if (wl_display_read_events(w->display) < 0) return 0;
+    } else {
+        wl_display_cancel_read(w->display);
+    }
+    if (wl_display_dispatch_queue_pending(w->display, w->pointer_queue) < 0) return 0;
+    if (!atomic_load(&w->pointer_in)) return 0;
+    *x = wl_fixed_to_double(atomic_load(&w->pointer_x));
+    *y = wl_fixed_to_double(atomic_load(&w->pointer_y));
+    *view_w = atomic_load(&w->size_w);
+    *view_h = atomic_load(&w->size_h);
+    return *view_w > 0 && *view_h > 0;
+}
+
 int mlc_window_closed(const mlc_window *w) { return atomic_load(&w->closed); }
 
 int mlc_window_focused(const mlc_window *w) {
@@ -579,8 +677,7 @@ void mlc_window_resize(mlc_window *w, uint32_t width, uint32_t height) {
     /* The compositor's size wins while it sets one (maximized, fullscreen, tiled). */
     if (w->forced) return;
     if (width != w->width || height != w->height) {
-        w->width = width;
-        w->height = height;
+        set_size(w, width, height);
         wl_egl_window_resize(w->egl_window, (int)width, (int)height, 0, 0);
     }
 }

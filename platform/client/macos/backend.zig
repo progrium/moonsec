@@ -11,7 +11,9 @@
 //!               Without a window: an offscreen texture (tests, headless).
 //!   AudioSink   CoreAudio AUHAL default output, f32, small device I/O buffer,
 //!               fed from a lock-free ring.
-//!   InputSource NSEvent keyboard, mouse and scroll from the window's view;
+//!   InputSource NSEvent keyboard, mouse and scroll from the window's view; the
+//!               pointer as positions on the picture (through the presenter's
+//!               letterbox) unless captured, then as deltas (nsinput.zig);
 //!               gamepads through GameController.framework
 //!               (platform/client/gamepad/gamecontroller.zig).
 //!
@@ -182,6 +184,9 @@ pub const Presenter = struct {
     fps_count: u32 = 0,
     fps: ?f32 = null,
 
+    /// Told each picture's size, so input maps the pointer onto it.
+    letterbox: ?*api.Letterbox = null,
+
     pub fn configure(p: *Presenter, cfg: api.PresenterConfig) api.Error!void {
         p.mode = cfg.mode;
         c.macc_presenter_set_mode(p.pr, switch (cfg.mode) {
@@ -207,6 +212,7 @@ pub const Presenter = struct {
         f.pixel_buffer = pb;
         f.width = img.width;
         f.height = img.height;
+        if (p.letterbox) |l| l.setPicture(img.width, img.height);
 
         try ok("draw", c.macc_presenter_draw(p.pr, &f, 100));
         var ns: u64 = 0;
@@ -364,6 +370,8 @@ pub fn record(r: c.macc_event) nsinput.Record {
         .button = r.button,
         .dx = r.dx,
         .dy = r.dy,
+        .pos = if (r.has_pos != 0) .{ .x = r.x, .y = r.y, .view_w = r.view_w, .view_h = r.view_h } else null,
+        .captured = r.captured != 0,
         .precise = r.precise != 0,
         .inverted = r.inverted != 0,
     };
@@ -379,6 +387,8 @@ pub const Client = struct {
     presenter: Presenter,
     audio: AudioSink = .{},
     input: InputSource,
+    /// Where the presenter put the picture, for the input source's pointer positions.
+    letterbox: api.Letterbox = .{},
 
     pub fn backend(cl: *Client) api.ClientBackend {
         return .{
@@ -465,6 +475,8 @@ pub fn open(gpa: std.mem.Allocator, opts: Options) OpenError!*Client {
             .pads = if (opts.gamepads) gamepad.gamecontroller.Source.open(clock) catch .{ .clock = clock } else .{ .clock = clock },
         },
     };
+    cl.presenter.letterbox = &cl.letterbox;
+    cl.input.state.letterbox = &cl.letterbox;
     return cl;
 }
 

@@ -174,6 +174,36 @@ fn readPixel(win: *c.mlc_window, x: u32, y: u32) ![3]u8 {
     return .{ px[2], px[1], px[0] }; // BGRA -> RGB
 }
 
+test "the pointer's own queue: read from another thread while the window dispatches" {
+    const win = try window(320, 240);
+    defer c.mlc_window_destroy(win);
+    const Reader = struct {
+        fn run(w: *c.mlc_window, over: *u32) void {
+            for (0..200) |_| {
+                var x: f64 = 0;
+                var y: f64 = 0;
+                var vw: u32 = 0;
+                var vh: u32 = 0;
+                if (c.mlc_window_pointer(w, &x, &y, &vw, &vh) != 0) {
+                    over.* += 1;
+                    std.debug.assert(vw == 320 and vh == 240);
+                }
+                uinput.sleepMs(1);
+            }
+        }
+    };
+    var over: u32 = 0;
+    const t = try std.Thread.spawn(.{}, Reader.run, .{ win, &over });
+    for (0..200) |_| {
+        try testing.expectEqual(@as(c_int, 0), c.mlc_window_dispatch(win));
+        uinput.sleepMs(1);
+    }
+    t.join();
+    // A headless compositor has no pointer over the window; a desktop may.
+    std.debug.print("pointer over the window in {d} of 200 reads\n", .{over});
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_dispatch(win));
+}
+
 test "EGL presenter on Wayland: software decode, YUV -> RGB, letterbox, overlay" {
     const win = try window(320, 240);
     defer c.mlc_window_destroy(win);

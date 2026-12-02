@@ -59,7 +59,10 @@ handles the host's acks. The stand-alone sender in `src/input/core.ts`
 
 Keys use `KeyboardEvent.code` (the physical key, so the host's layout applies). Mouse modes:
 `auto` (absolute until a click locks the pointer, and that click lands), `relative` (a click
-only locks), `absolute` (never locks; desktop use). Focus loss or unlock releases every held
+only locks), `absolute` (never locks; desktop use). `InputCapture` defaults to `auto`; the
+web client (`WebClient`, client.html) defaults to `absolute`, because no host draws its
+cursor into the video: the page's own cursor is the pointer, and the host's follows it to the
+same spot. Focus loss or unlock releases every held
 key and button. Gamepads map the W3C standard layout to XInput's button bits with Y axes
 flipped to up-positive, the layout every native client and host uses.
 
