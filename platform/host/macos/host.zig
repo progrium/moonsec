@@ -511,6 +511,9 @@ pub const Audio = struct {
     display: u32 = 0,
     channels: u8 = 2,
     started: bool = false,
+    started_us: api.Micros = 0,
+    /// The one-time check that ScreenCaptureKit is delivering audio (`checkFlow`).
+    checked: bool = false,
 
     pub fn create(display: u32) api.Error!Audio {
         var h: ?*c.mh_audio = null;
@@ -527,6 +530,9 @@ pub const Audio = struct {
         try check("ScreenCaptureKit audio start", c.mh_audio_start(self.audio, self.display, fmt.channels));
         self.channels = fmt.channels;
         self.started = true;
+        self.started_us = nowUs();
+        self.checked = false;
+        log.info("system audio: ScreenCaptureKit capture started ({d} ch, 48 kHz)", .{fmt.channels});
         return fmt;
     }
 
@@ -536,9 +542,26 @@ pub const Audio = struct {
         var t: i64 = 0;
         const max: u32 = @intCast(@min(out.len / self.channels, std.math.maxInt(u32)));
         const rc = c.mh_audio_read(self.audio, out.ptr, max, timeout_us, &frames, &t);
+        self.checkFlow();
         if (rc == c.MH_TIMEOUT) return .{ .frames = 0, .time_us = nowUs() };
         try check("audio read", rc);
         return .{ .frames = frames, .time_us = t };
+    }
+
+    /// Five seconds after start, say once what ScreenCaptureKit has delivered, so a silent
+    /// stream (`--stats` shows "audio: 0 frames sent") says why.
+    fn checkFlow(self: *Audio) void {
+        if (self.checked or nowUs() - self.started_us < 5_000_000) return;
+        self.checked = true;
+        var st: c.mh_audio_stats_t = undefined;
+        c.mh_audio_stats(self.audio, &st);
+        if (st.buffers > 0) {
+            log.info("system audio: {d} buffers in the first 5 s", .{st.buffers});
+        } else if (st.rejected > 0) {
+            log.err("system audio: {d} buffers in a format this can't use (format 0x{x}, flags 0x{x}, {d} bits)", .{ st.rejected, st.bad_format_id, st.bad_flags, st.bad_bits });
+        } else {
+            log.warn("system audio: no audio from ScreenCaptureKit in 5 s ({d} screen frames, stream {s}); is anything playing on this Mac's output?", .{ st.screen_frames, if (st.stopped != 0) "stopped" else "running" });
+        }
     }
 
     pub fn stop(self: *Audio) void {

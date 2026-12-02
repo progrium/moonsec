@@ -184,6 +184,15 @@ int mh_audio_start(mh_audio *a, uint32_t display, uint32_t channels);
 int mh_audio_read(mh_audio *a, float *out, uint32_t max_frames, int64_t timeout_us, uint32_t *frames, int64_t *time_us);
 /* Frames dropped because the ring was full (reader too slow). */
 uint64_t mh_audio_overruns(mh_audio *a);
+/* What the capture handler has seen since start: audio buffers taken, buffers it could
+ * not use (bad_* is the last one's format ID, flags and bits, or an OSStatus in
+ * bad_format_id), the unused screen frames, and whether the stream stopped. */
+typedef struct mh_audio_stats_t {
+    uint64_t buffers, rejected, screen_frames, overruns;
+    uint32_t bad_format_id, bad_flags, bad_bits;
+    int stopped;
+} mh_audio_stats_t;
+void mh_audio_stats(mh_audio *a, mh_audio_stats_t *out);
 void mh_audio_stop(mh_audio *a);
 void mh_audio_destroy(mh_audio *a);
 
