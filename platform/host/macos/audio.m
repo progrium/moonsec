@@ -1,7 +1,9 @@
 // System audio capture with ScreenCaptureKit (macOS 13+).
 //
 // SCK only streams audio as part of a display stream, so this opens its own SCStream on
-// the display with a tiny, slow video configuration and only an audio output. The
+// the display with a small, slow video configuration. It adds a screen output too, whose
+// frames it drops: a stream with an audio output alone can start and then deliver no
+// audio at all. The
 // handler converts each buffer (f32, usually non-interleaved) to interleaved f32 in a
 // one-second ring; `read` copies out of it. The ring tracks the clock time of its oldest
 // frame from the sample buffers' presentation times (host time clock, mach ticks), so a
@@ -31,6 +33,10 @@ struct mh_audio {
     size_t head, count; // in frames
     int64_t head_time_us; // clock time of the frame at `head`
     uint64_t overruns;
+    // What the handler has seen, for mh_audio_stats: audio buffers taken, buffers in a
+    // format it can't use (and the last such format), screen frames dropped.
+    uint64_t buffers, rejected, screen_frames;
+    uint32_t bad_format_id, bad_flags, bad_bits;
     int stopped;
     char err[256];
     float *scratch;
@@ -72,11 +78,25 @@ static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int6
 @implementation MHAudioOut
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sb ofType:(SCStreamOutputType)type {
     struct mh_audio *a = self.audio;
-    if (!a || type != SCStreamOutputTypeAudio || !CMSampleBufferIsValid(sb)) return;
+    if (!a) return;
+    if (type != SCStreamOutputTypeAudio) {
+        pthread_mutex_lock(&a->mu);
+        a->screen_frames++;
+        pthread_mutex_unlock(&a->mu);
+        return;
+    }
+    if (!CMSampleBufferIsValid(sb)) return;
     CMFormatDescriptionRef fd = CMSampleBufferGetFormatDescription(sb);
     const AudioStreamBasicDescription *asbd = fd ? CMAudioFormatDescriptionGetStreamBasicDescription(fd) : NULL;
-    if (!asbd || asbd->mFormatID != kAudioFormatLinearPCM || !(asbd->mFormatFlags & kAudioFormatFlagIsFloat) || asbd->mBitsPerChannel != 32)
+    if (!asbd || asbd->mFormatID != kAudioFormatLinearPCM || !(asbd->mFormatFlags & kAudioFormatFlagIsFloat) || asbd->mBitsPerChannel != 32) {
+        pthread_mutex_lock(&a->mu);
+        a->rejected++;
+        a->bad_format_id = asbd ? asbd->mFormatID : 0;
+        a->bad_flags = asbd ? asbd->mFormatFlags : 0;
+        a->bad_bits = asbd ? asbd->mBitsPerChannel : 0;
+        pthread_mutex_unlock(&a->mu);
         return;
+    }
     size_t frames = (size_t)CMSampleBufferGetNumSamples(sb);
     if (frames == 0) return;
     // Room for a list of up to 8 buffers.
@@ -87,7 +107,16 @@ static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int6
     CMBlockBufferRef block = NULL;
     OSStatus st = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, NULL, &abl.list, sizeof abl, NULL, NULL,
                                                                           kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, &block);
-    if (st != noErr) return;
+    if (st != noErr) {
+        pthread_mutex_lock(&a->mu);
+        a->rejected++;
+        a->bad_format_id = (uint32_t)st; // the OSStatus, for the log
+        pthread_mutex_unlock(&a->mu);
+        return;
+    }
+    pthread_mutex_lock(&a->mu);
+    a->buffers++;
+    pthread_mutex_unlock(&a->mu);
     const size_t out_ch = a->channels;
     const size_t src_ch = asbd->mChannelsPerFrame ? asbd->mChannelsPerFrame : 1;
     const int interleaved = !(asbd->mFormatFlags & kAudioFormatFlagIsNonInterleaved);
@@ -167,17 +196,23 @@ int mh_audio_start(mh_audio *a, uint32_t display_index, uint32_t channels) {
         sc.sampleRate = 48000;
         sc.channelCount = (NSInteger)channels;
         sc.excludesCurrentProcessAudio = YES;
-        // Video is required but unused: keep it as small and slow as SCK allows.
-        sc.width = 2;
-        sc.height = 2;
-        sc.minimumFrameInterval = CMTimeMake(1, 1);
+        // Video is required but unused: small and slow. (A 2x2 stream is below what some
+        // macOS versions accept.)
+        sc.width = 64;
+        sc.height = 64;
+        sc.minimumFrameInterval = CMTimeMake(1, 2);
         sc.queueDepth = 3;
+        sc.showsCursor = NO;
         MHAudioOut *o = [MHAudioOut new];
         o.audio = a;
         dispatch_queue_t q = dispatch_queue_create(
             "telecons.audio", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:sc delegate:o];
         NSError *err = nil;
+        if (![stream addStreamOutput:o type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:&err]) {
+            free(ring);
+            return mh_sc_fail(err, "addStreamOutput(screen, for audio)");
+        }
         if (![stream addStreamOutput:o type:SCStreamOutputTypeAudio sampleHandlerQueue:q error:&err]) {
             free(ring);
             return mh_sc_fail(err, "addStreamOutput(audio)");
@@ -188,6 +223,8 @@ int mh_audio_start(mh_audio *a, uint32_t display_index, uint32_t channels) {
         a->channels = channels;
         a->head = a->count = 0;
         a->overruns = 0;
+        a->buffers = a->rejected = a->screen_frames = 0;
+        a->bad_format_id = a->bad_flags = a->bad_bits = 0;
         a->stopped = 0;
         pthread_mutex_unlock(&a->mu);
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -247,6 +284,19 @@ int mh_audio_read(mh_audio *a, float *out, uint32_t max_frames, int64_t timeout_
     *frames = (uint32_t)n;
     pthread_mutex_unlock(&a->mu);
     return MH_OK;
+}
+
+void mh_audio_stats(mh_audio *a, mh_audio_stats_t *out) {
+    pthread_mutex_lock(&a->mu);
+    out->buffers = a->buffers;
+    out->rejected = a->rejected;
+    out->screen_frames = a->screen_frames;
+    out->overruns = a->overruns;
+    out->bad_format_id = a->bad_format_id;
+    out->bad_flags = a->bad_flags;
+    out->bad_bits = a->bad_bits;
+    out->stopped = a->stopped;
+    pthread_mutex_unlock(&a->mu);
 }
 
 uint64_t mh_audio_overruns(mh_audio *a) {
