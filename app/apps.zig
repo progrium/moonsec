@@ -865,7 +865,7 @@ pub const ClientAudio = struct {
     /// One rendered frame (up to 60 ms stereo), and how much of it the sink has taken.
     buf: [audio_stage.ClientAudio.max_frame_samples * 2]f32 = undefined,
     pending: []const f32 = &.{},
-    stats: struct { rendered: u64 = 0, errors: u64 = 0 } = .{},
+    stats: struct { received: u64 = 0, rendered: u64 = 0, errors: u64 = 0 } = .{},
 
     pub const low_water = 480;
 
@@ -887,6 +887,7 @@ pub const ClientAudio = struct {
 
     fn onAudio(ctx: ?*anyopaque, env: proto.Envelope, payload: []const u8, recv_us: Micros) void {
         const c: *ClientAudio = @ptrCast(@alignCast(ctx.?));
+        c.stats.received += 1;
         c.stage.onMessage(env, payload, recv_us);
     }
 

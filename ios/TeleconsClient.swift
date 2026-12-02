@@ -137,6 +137,13 @@ final class Telecons {
         telecons_session_release(s)
     }
 
+    func telemetry() -> telecons_telemetry? {
+        guard let s = session else { return nil }
+        var t = telecons_telemetry()
+        t.struct_size = UInt32(MemoryLayout<telecons_telemetry>.size)
+        return telecons_session_telemetry(s, &t) == TELECONS_OK ? t : nil
+    }
+
     func send(_ input: telecons_input) {
         guard let s = session else { return }
         var i = input
@@ -171,6 +178,9 @@ final class AudioPlayer {
     private static let chunk = 1024 // frames per read; the render block loops for more
     private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: AudioPlayer.chunk * 2)
     private var observer: NSObjectProtocol?
+    /// Render callbacks so far (written on the audio thread, read for the stats overlay).
+    private(set) var renders = 0
+    var running: Bool { engine.isRunning }
 
     deinit { scratch.deallocate() }
 
@@ -179,14 +189,18 @@ final class AudioPlayer {
         session = s
         let av = AVAudioSession.sharedInstance()
         // Playback: the ring/silent switch doesn't mute it. Short periods keep latency down.
-        try? av.setCategory(.playback, mode: .moviePlayback)
-        try? av.setPreferredSampleRate(48_000)
-        try? av.setPreferredIOBufferDuration(0.005)
-        try? av.setActive(true)
+        do {
+            try av.setCategory(.playback, mode: .moviePlayback)
+            try av.setPreferredSampleRate(48_000)
+            try av.setPreferredIOBufferDuration(0.005)
+            try av.setActive(true)
+        } catch { NSLog("audio session: %@", error.localizedDescription) }
 
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
         let scratch = scratch
-        let node = AVAudioSourceNode(format: format) { _, _, frameCount, abl in
+        renders = 0
+        let node = AVAudioSourceNode(format: format) { [unowned self] _, _, frameCount, abl in
+            self.renders &+= 1
             let bufs = UnsafeMutableAudioBufferListPointer(abl)
             guard bufs.count >= 2, let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
                   let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
@@ -211,7 +225,10 @@ final class AudioPlayer {
             guard let self, self.session != nil else { return }
             try? self.engine.start()
         }
-        do { try engine.start() } catch { NSLog("audio: %@", error.localizedDescription) }
+        do {
+            try engine.start()
+            NSLog("audio: engine running, output %.0f Hz, IO buffer %.1f ms", av.sampleRate, av.ioBufferDuration * 1000)
+        } catch { NSLog("audio: engine start failed: %@", error.localizedDescription) }
     }
 
     /// Synchronous: once it returns, the render block no longer reads the session.
@@ -518,10 +535,60 @@ final class StreamViewController: UIViewController {
             mouseBadge.heightAnchor.constraint(equalToConstant: 28),
         ])
         mouseBadge.isHidden = !Telecons.shared.gamepadMouse
+
+        statsLabel.numberOfLines = 0
+        statsLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        statsLabel.textColor = .white
+        statsLabel.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        statsLabel.translatesAutoresizingMaskIntoConstraints = false
+        statsLabel.isHidden = true
+        view.addSubview(statsLabel)
+        NSLayoutConstraint.activate([
+            statsLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            statsLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+        ])
+        addKeyCommand(UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(toggleStats)))
+        let stats = UITapGestureRecognizer(target: self, action: #selector(toggleStats))
+        stats.numberOfTouchesRequired = 4
+        view.addGestureRecognizer(stats)
     }
 
     private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
+
+    // Stats overlay (Cmd-I, or a four-finger tap): video and audio, once a second.
+    private let statsLabel = UILabel()
+    private var statsTimer: Timer?
+
+    @objc private func toggleStats() {
+        if statsTimer != nil {
+            statsTimer?.invalidate()
+            statsTimer = nil
+            statsLabel.isHidden = true
+            return
+        }
+        statsLabel.isHidden = false
+        updateStats()
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.updateStats() }
+    }
+
+    private func updateStats() {
+        guard let t = Telecons.shared.telemetry() else { statsLabel.text = " no session "; return }
+        let a = Telecons.shared.audio
+        var lines = [
+            String(format: " %ux%u  %llu frames  %llu lost  rtt %.1f ms%@ ", t.width, t.height, t.frames, t.frames_lost,
+                   Double(t.rtt_us) / 1000, t.flags & UInt32(TELECONS_TELEMETRY_RELAYED) != 0 ? "  relayed" : ""),
+        ]
+        if t.audio == 0 {
+            lines.append(" audio: off in the library ")
+        } else {
+            // packets: from the host; decoded: into the ring; played: read by the engine as audio.
+            lines.append(String(format: " audio: %llu packets  %llu decoded  %llu errors ", t.audio_packets, t.audio_frames, t.audio_errors))
+            lines.append(String(format: " played %.1f s  engine %@  %ld renders ", Double(t.audio_played) / 48_000,
+                                a.running ? "running" : "stopped", a.renders))
+        }
+        statsLabel.text = lines.joined(separator: "\n")
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -563,6 +630,8 @@ final class StreamViewController: UIViewController {
     }
 
     @objc private func leave() {
+        statsTimer?.invalidate()
+        statsTimer = nil
         cursorLink?.invalidate()
         cursorLink = nil
         Gamepads.shared.stop()

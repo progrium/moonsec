@@ -187,6 +187,12 @@ static void dump(void) {
     F(telecons_telemetry, path_changes);
     F(telecons_telemetry, reconnects);
     F(telecons_telemetry, stages);
+    F(telecons_telemetry, audio);
+    F(telecons_telemetry, audio_reserved);
+    F(telecons_telemetry, audio_frames);
+    F(telecons_telemetry, audio_packets);
+    F(telecons_telemetry, audio_errors);
+    F(telecons_telemetry, audio_played);
     S(telecons_event);
     F(telecons_event, struct_size);
     F(telecons_event, type);

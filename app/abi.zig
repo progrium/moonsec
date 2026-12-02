@@ -909,6 +909,7 @@ const AppAudio = struct {
     written: std.atomic.Value(usize) = .init(0), // frames, total
     read: std.atomic.Value(usize) = .init(0),
     period: std.atomic.Value(usize) = .init(0), // the app's last read, in frames
+    played: std.atomic.Value(u64) = .init(0), // frames the app read that were audio
 
     pub fn start(_: *AppAudio, _: api.AudioFormat) api.Error!api.AudioFormat {
         return .{ .rate = api.audio_rate, .channels = channels };
@@ -944,6 +945,7 @@ const AppAudio = struct {
         }
         @memset(out[n * channels ..], 0);
         a.read.store(r + n, .release);
+        _ = a.played.fetchAdd(n, .monotonic);
         return n;
     }
 };
@@ -1679,6 +1681,17 @@ pub export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telec
             t.reconnects = st.reconnects;
             if (hs.offset != null) t.flags |= c.TELECONS_TELEMETRY_CLOCK_SYNCED;
             snap = hs.tele.snapshot();
+            const ha: ?*apps.HostAudio = switch (s.app) {
+                .host => |*a| a.audio,
+                .member => if (s.run) |r| r.app.audio else null,
+                .client => null,
+            };
+            if (ha) |au| {
+                t.audio = 1;
+                t.audio_frames = au.stats.frames;
+                t.audio_packets = au.stats.datagrams;
+                t.audio_errors = au.stats.errors;
+            }
         },
         .client => |*a| {
             const st = a.s.stats;
@@ -1693,6 +1706,13 @@ pub export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telec
             t.reconnects = st.reconnects;
             if (ov.clock_synced) t.flags |= c.TELECONS_TELEMETRY_CLOCK_SYNCED;
             snap = ov.telemetry;
+            if (a.audio) |au| {
+                t.audio = 1;
+                t.audio_frames = au.stats.rendered;
+                t.audio_packets = au.stats.received;
+                t.audio_errors = au.stats.errors;
+            }
+            if (s.app_audio) |aa| t.audio_played = aa.played.load(.monotonic);
         },
     }
     for (snap.stages, 0..) |st, i| t.stages[i] = stageOut(st);
