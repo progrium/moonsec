@@ -37,10 +37,13 @@ struct mh_audio {
     // format it can't use (and the last such format), screen frames dropped.
     uint64_t buffers, rejected, screen_frames;
     uint32_t bad_format_id, bad_flags, bad_bits;
+    int32_t bad_status; // the last OSStatus getting a buffer's samples
     int stopped;
     char err[256];
     float *scratch;
     size_t scratch_frames;
+    AudioBufferList *abl; // the handler's buffer list, sized by CoreMedia
+    size_t abl_size;
 };
 
 static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int64_t time_us) {
@@ -99,21 +102,31 @@ static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int6
     }
     size_t frames = (size_t)CMSampleBufferGetNumSamples(sb);
     if (frames == 0) return;
-    // Room for a list of up to 8 buffers.
-    struct {
-        AudioBufferList list;
-        AudioBuffer more[7];
-    } abl;
+    // Ask CoreMedia how big the buffer list must be (one AudioBuffer per channel for
+    // SCK's non-interleaved float), then fill one that size. A fixed-size list came back
+    // kCMSampleBufferError_ArrayTooSmall (-12737) for every buffer.
+    size_t need = 0;
+    OSStatus st = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, &need, NULL, 0, NULL, NULL,
+                                                                          kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, NULL);
+    if (st == noErr && need > a->abl_size) {
+        free(a->abl);
+        a->abl = malloc(need);
+        a->abl_size = a->abl ? need : 0;
+    }
     CMBlockBufferRef block = NULL;
-    OSStatus st = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, NULL, &abl.list, sizeof abl, NULL, NULL,
-                                                                          kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, &block);
+    if (st == noErr && a->abl)
+        st = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, NULL, a->abl, a->abl_size, NULL, NULL,
+                                                                     kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, &block);
+    else if (st == noErr)
+        st = kCMSampleBufferError_AllocationFailed;
     if (st != noErr) {
         pthread_mutex_lock(&a->mu);
         a->rejected++;
-        a->bad_format_id = (uint32_t)st; // the OSStatus, for the log
+        a->bad_status = st;
         pthread_mutex_unlock(&a->mu);
         return;
     }
+    const AudioBufferList *list = a->abl;
     pthread_mutex_lock(&a->mu);
     a->buffers++;
     pthread_mutex_unlock(&a->mu);
@@ -131,11 +144,11 @@ static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int6
             const float *src;
             size_t step;
             if (interleaved) {
-                src = (const float *)abl.list.mBuffers[0].mData + sc;
+                src = (const float *)list->mBuffers[0].mData + sc;
                 step = src_ch;
             } else {
-                if (sc >= abl.list.mNumberBuffers) sc = abl.list.mNumberBuffers - 1;
-                src = (const float *)abl.list.mBuffers[sc].mData;
+                if (sc >= list->mNumberBuffers) sc = list->mNumberBuffers - 1;
+                src = (const float *)list->mBuffers[sc].mData;
                 step = 1;
             }
             for (size_t i = 0; i < frames; i++) a->scratch[i * out_ch + c] = src[i * step];
@@ -144,11 +157,11 @@ static void push_audio(struct mh_audio *a, const float *pcm, size_t frames, int6
             for (size_t i = 0; i < frames; i++) {
                 float l, r;
                 if (interleaved) {
-                    l = ((const float *)abl.list.mBuffers[0].mData)[i * src_ch];
-                    r = ((const float *)abl.list.mBuffers[0].mData)[i * src_ch + 1];
+                    l = ((const float *)list->mBuffers[0].mData)[i * src_ch];
+                    r = ((const float *)list->mBuffers[0].mData)[i * src_ch + 1];
                 } else {
-                    l = ((const float *)abl.list.mBuffers[0].mData)[i];
-                    r = abl.list.mNumberBuffers > 1 ? ((const float *)abl.list.mBuffers[1].mData)[i] : l;
+                    l = ((const float *)list->mBuffers[0].mData)[i];
+                    r = list->mNumberBuffers > 1 ? ((const float *)list->mBuffers[1].mData)[i] : l;
                 }
                 a->scratch[i] = 0.5f * (l + r);
             }
@@ -225,6 +238,7 @@ int mh_audio_start(mh_audio *a, uint32_t display_index, uint32_t channels) {
         a->overruns = 0;
         a->buffers = a->rejected = a->screen_frames = 0;
         a->bad_format_id = a->bad_flags = a->bad_bits = 0;
+        a->bad_status = 0;
         a->stopped = 0;
         pthread_mutex_unlock(&a->mu);
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -295,6 +309,7 @@ void mh_audio_stats(mh_audio *a, mh_audio_stats_t *out) {
     out->bad_format_id = a->bad_format_id;
     out->bad_flags = a->bad_flags;
     out->bad_bits = a->bad_bits;
+    out->bad_status = a->bad_status;
     out->stopped = a->stopped;
     pthread_mutex_unlock(&a->mu);
 }
@@ -332,6 +347,7 @@ void mh_audio_destroy(mh_audio *a) {
     mh_audio_stop(a);
     free(a->ring);
     free(a->scratch);
+    free(a->abl);
     pthread_cond_destroy(&a->cv);
     pthread_mutex_destroy(&a->mu);
     free(a);
