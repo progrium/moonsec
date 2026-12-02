@@ -653,6 +653,22 @@ static void test_app_audio(void) {
     CHECK(got > 400 * 240 * 9 / 10);
     CHECK(short_reads < 10);
     CHECK(loud > 1000);
+    /* The audio counters, both sides; a 1.0-sized telemetry struct is still filled. */
+    telecons_telemetry t;
+    memset(&t, 0, sizeof t);
+    t.struct_size = sizeof t;
+    OK(telecons_session_telemetry(cs, &t));
+    CHECK(t.audio == 1);
+    CHECK(t.audio_packets > 100 && t.audio_frames > 100 && t.audio_errors == 0);
+    CHECK(t.audio_played == got);
+    memset(&t, 0, sizeof t);
+    t.struct_size = sizeof t;
+    OK(telecons_session_telemetry(hs, &t));
+    CHECK(t.audio == 1 && t.audio_frames > 100 && t.audio_packets >= t.audio_frames);
+    memset(&t, 0, sizeof t);
+    t.struct_size = offsetof(telecons_telemetry, audio);
+    OK(telecons_session_telemetry(cs, &t));
+    CHECK(t.audio == 0 && t.frames > 0);
     OK(telecons_session_close(cs));
     OK(telecons_loopback_advance(lb, 200000));
     telecons_client_destroy(c);

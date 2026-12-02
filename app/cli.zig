@@ -967,16 +967,28 @@ fn stagesLine(w: *Io.Writer, t: *const c.telecons_telemetry, names: []const stru
     }
 }
 
+/// "; audio: 512 frames sent" (or received and played), or "; audio: off".
+fn audioPart(w: *Io.Writer, t: *const c.telecons_telemetry, host: bool) !void {
+    if (t.audio == 0) return w.writeAll("; audio: off");
+    if (host) try w.print("; audio: {d} frames sent", .{t.audio_frames}) else try w.print("; audio: {d} packets, {d} frames decoded", .{ t.audio_packets, t.audio_frames });
+    if (t.audio_errors != 0) try w.print(", {d} errors", .{t.audio_errors});
+}
+
 fn hostStats(ctx: *Ctx, s: *c.telecons_session) !void {
     const t = telemetry(s) orelse return;
     const w = ctx.w;
     if (ctx.o.json) return emit(ctx, "stats", statsJson(&t), "", .{});
     const relayed = if (t.flags & c.TELECONS_TELEMETRY_RELAYED != 0) ", relayed" else "";
-    if (ctx.o.verbose == 0) return w.print("  sent {d} frames at {d} kbit/s, rtt {d:.1} ms, encode p50 {d:.2} ms{s}\n", .{ t.frames, t.bitrate_bps / 1000, ms(t.rtt_us), ms(t.stages[c.TELECONS_STAGE_ENCODE].p50_us), relayed });
+    if (ctx.o.verbose == 0) {
+        try w.print("  sent {d} frames at {d} kbit/s, rtt {d:.1} ms, encode p50 {d:.2} ms{s}", .{ t.frames, t.bitrate_bps / 1000, ms(t.rtt_us), ms(t.stages[c.TELECONS_STAGE_ENCODE].p50_us), relayed });
+        try audioPart(w, &t, true);
+        return w.writeByte('\n');
+    }
     try w.print("  {s} {d}x{d}@{d}: {d} kbit/s (pacing {d}), rtt {d:.1} ms{s}; {d} frames, {d} keyframes, {d} refreshes, {d} retransmits, {d} FEC parity, {d} inputs, {d} path changes, {d} reconnects", .{
         codecName(t.format.codec), t.width, t.height, t.fps, t.bitrate_bps / 1000, t.pacing_bps / 1000, ms(t.rtt_us), relayed, t.frames, t.keyframes, t.refreshes, t.retransmits, t.parity_shards, t.input_events, t.path_changes, t.reconnects,
     });
     try stagesLine(w, &t, &.{ .{ "capture", c.TELECONS_STAGE_CAPTURE }, .{ "encode", c.TELECONS_STAGE_ENCODE }, .{ "input", c.TELECONS_STAGE_INPUT } }, true);
+    try audioPart(w, &t, true);
     try w.writeByte('\n');
 }
 
@@ -988,12 +1000,14 @@ fn clientStats(ctx: *Ctx, s: *c.telecons_session) !void {
     if (ctx.o.verbose == 0) {
         try w.print("  {d} frames, {d} lost, {d} freezes, rtt {d:.1} ms", .{ t.frames, t.frames_lost, t.freezes, ms(t.rtt_us) });
         try stagesLine(w, &t, &names, false);
+        try audioPart(w, &t, false);
         return w.writeByte('\n');
     }
     try w.print("  {s} {d}x{d}@{d}{s}: {d} frames, {d} lost, {d} freezes (longest gap {d:.0} ms), rtt {d:.1} ms, {d} path changes, {d} reconnects; p50/p95", .{
         codecName(t.format.codec), t.width, t.height, t.fps, if (t.flags & c.TELECONS_TELEMETRY_RELAYED != 0) ", relayed" else "", t.frames, t.frames_lost, t.freezes, ms(t.longest_gap_us), ms(t.rtt_us), t.path_changes, t.reconnects,
     });
     try stagesLine(w, &t, &names, true);
+    try audioPart(w, &t, false);
     try w.writeByte('\n');
 }
 

@@ -521,6 +521,13 @@ typedef struct telecons_telemetry {
     uint64_t path_changes;
     uint64_t reconnects;    /* iroh: new connections under this session (spec: Reconnect) */
     telecons_stage_stats stages[TELECONS_STAGE_MAX]; /* by TELECONS_STAGE_* */
+    /* Audio. Added after 1.0: a 1.0-sized struct ends before these. */
+    uint32_t audio;          /* 1: this side has an audio stage (host: a capture source; client: a sink) */
+    uint32_t audio_reserved;
+    uint64_t audio_frames;   /* host: Opus frames sent; client: frames decoded into the sink */
+    uint64_t audio_packets;  /* host: datagrams sent; client: datagrams received */
+    uint64_t audio_errors;   /* host: capture or encode errors; client: decode or sink errors */
+    uint64_t audio_played;   /* client with TELECONS_CLIENT_APP_AUDIO: frames telecons_session_read_audio returned as audio */
 } telecons_telemetry;
 
 TELECONS_API telecons_status telecons_session_telemetry(telecons_session *session, telecons_telemetry *out);

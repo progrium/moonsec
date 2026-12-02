@@ -159,10 +159,20 @@ final class StreamViewController: UIViewController {
             mouseBadge.heightAnchor.constraint(equalToConstant: 28),
         ])
         mouseBadge.isHidden = !Telecons.shared.gamepadMouse
+
+        stats.attach(to: view)
+        addKeyCommand(UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(toggleStats)))
+        let stats = UITapGestureRecognizer(target: self, action: #selector(toggleStats))
+        stats.numberOfTouchesRequired = 4
+        view.addGestureRecognizer(stats)
     }
 
     private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
+
+    // Stats overlay (Cmd-I, or a four-finger tap): video and audio, once a second.
+    private let stats = StatsOverlay(fontSize: 12)
+    @objc private func toggleStats() { stats.toggle() }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -204,6 +214,7 @@ final class StreamViewController: UIViewController {
     }
 
     @objc private func leave() {
+        stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
         Gamepads.shared.stop()

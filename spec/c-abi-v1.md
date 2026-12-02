@@ -433,4 +433,9 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   last read's size, so whatever period the device uses plays without gaps. A reader
   that falls more than 100 ms behind skips to the newest audio. Without the flag the host
   is not asked for audio, as before. Stop reading before `telecons_session_release`.
+- Telemetry (after 1.0, at the struct's end): `audio` (1 when this side has an audio
+  stage), `audio_frames` (host: Opus frames sent; client: decoded), `audio_packets`
+  (host: sent; client: received), `audio_errors`, and `audio_played` (frames
+  `telecons_session_read_audio` returned as audio). `telecons share --stats` and
+  `telecons connect --stats` print them.
 - It runs over iroh and the loopback alike.
