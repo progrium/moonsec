@@ -528,6 +528,10 @@ typedef struct telecons_telemetry {
     uint64_t audio_packets;  /* host: datagrams sent; client: datagrams received */
     uint64_t audio_errors;   /* host: capture or encode errors; client: decode or sink errors */
     uint64_t audio_played;   /* client with TELECONS_CLIENT_APP_AUDIO: frames telecons_session_read_audio returned as audio */
+    uint64_t audio_underruns; /* client with TELECONS_CLIENT_APP_AUDIO: reads that came up short after audio started */
+    uint64_t audio_concealed; /* client: frames the decoder concealed (lost, not recovered by FEC) */
+    uint64_t audio_late;     /* client: frames that arrived after their slot played */
+    int64_t audio_buffer_us; /* client: audio buffering now: the adaptive jitter target, plus the app ring's cushion */
 } telecons_telemetry;
 
 TELECONS_API telecons_status telecons_session_telemetry(telecons_session *session, telecons_telemetry *out);

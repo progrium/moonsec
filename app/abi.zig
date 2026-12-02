@@ -896,13 +896,19 @@ const AppVideo = struct {
 /// TELECONS_CLIENT_APP_AUDIO: the client's audio sink is a ring that the app drains with
 /// telecons_session_read_audio from its own audio callback. One writer (the session's
 /// network thread, through ClientAudio.render) and one reader (the app's audio thread),
-/// so it takes no lock. `queued` leaves out the app's period: the library keeps the
-/// jitter buffer's low water (10 ms) queued beyond what the next callback takes.
+/// so it takes no lock. `queued` leaves out the app's period and a cushion: the library
+/// keeps the jitter buffer's low water (10 ms) queued beyond what the next callback takes
+/// plus the cushion. The cushion adapts: each underrun (a read that came up short after
+/// audio started) adds 5 ms, up to 100 ms, and every 10 s of audio without one takes
+/// 1 ms off, down to none. It absorbs the network thread being late to refill.
 const AppAudio = struct {
     const cap = 16384; // frames, about 340 ms; a power of two
     const channels = 2;
-    /// A reader that falls this far behind (it started late, or the app paused) skips
-    /// ahead to the newest audio instead of playing stale audio late.
+    const cushion_step = 240;
+    const cushion_max = api.audio_rate / 10;
+    const calm_frames = api.audio_rate * 10;
+    /// A reader that falls this far behind the cushion (it started late, or the app
+    /// paused) skips ahead to the newest audio instead of playing stale audio late.
     const max_lag = api.audio_rate / 10;
 
     ring: [cap * channels]f32 = undefined,
@@ -910,6 +916,9 @@ const AppAudio = struct {
     read: std.atomic.Value(usize) = .init(0),
     period: std.atomic.Value(usize) = .init(0), // the app's last read, in frames
     played: std.atomic.Value(u64) = .init(0), // frames the app read that were audio
+    underruns: std.atomic.Value(u64) = .init(0), // reads that came up short after audio started
+    cushion: std.atomic.Value(usize) = .init(0), // frames, see above
+    calm: usize = 0, // reader only: frames played since the last underrun or shrink
 
     pub fn start(_: *AppAudio, _: api.AudioFormat) api.Error!api.AudioFormat {
         return .{ .rate = api.audio_rate, .channels = channels };
@@ -927,7 +936,7 @@ const AppAudio = struct {
     }
     pub fn queued(a: *AppAudio) usize {
         const fill = a.written.load(.acquire) - a.read.load(.acquire);
-        return fill -| a.period.load(.monotonic);
+        return fill -| (a.period.load(.monotonic) + a.cushion.load(.monotonic));
     }
     pub fn stop(_: *AppAudio) void {}
 
@@ -937,8 +946,21 @@ const AppAudio = struct {
         a.period.store(frames, .monotonic);
         const w = a.written.load(.acquire);
         var r = a.read.load(.monotonic);
-        if (w - r > frames + max_lag) r = w - frames - apps.ClientAudio.low_water;
+        var cushion = a.cushion.load(.monotonic);
+        if (w - r > frames + cushion + max_lag) r = w - frames - cushion - apps.ClientAudio.low_water;
         const n = @min(frames, w - r);
+        if (n < frames and a.played.load(.monotonic) > 0) {
+            _ = a.underruns.fetchAdd(1, .monotonic);
+            cushion = @min(cushion + cushion_step, cushion_max);
+            a.cushion.store(cushion, .monotonic);
+            a.calm = 0;
+        } else {
+            a.calm += n;
+            if (a.calm >= calm_frames) {
+                a.calm = 0;
+                a.cushion.store(cushion -| 48, .monotonic);
+            }
+        }
         for (0..n) |i| {
             const at = ((r + i) % cap) * channels;
             @memcpy(out[i * channels ..][0..channels], a.ring[at..][0..channels]);
@@ -1711,8 +1733,16 @@ pub export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telec
                 t.audio_frames = au.stats.rendered;
                 t.audio_packets = au.stats.received;
                 t.audio_errors = au.stats.errors;
+                const rx = au.bufferStats();
+                t.audio_concealed = rx.concealed;
+                t.audio_late = rx.late;
+                t.audio_buffer_us = au.targetUs();
             }
-            if (s.app_audio) |aa| t.audio_played = aa.played.load(.monotonic);
+            if (s.app_audio) |aa| {
+                t.audio_played = aa.played.load(.monotonic);
+                t.audio_underruns = aa.underruns.load(.monotonic);
+                t.audio_buffer_us += @intCast(aa.cushion.load(.monotonic) * 1_000_000 / api.audio_rate);
+            }
         },
     }
     for (snap.stages, 0..) |st, i| t.stages[i] = stageOut(st);

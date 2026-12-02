@@ -438,4 +438,10 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   (host: sent; client: received), `audio_errors`, and `audio_played` (frames
   `telecons_session_read_audio` returned as audio). `telecons share --stats` and
   `telecons connect --stats` print them.
+- Buffering adapts to glitches. Each frame that arrives after its slot played raises the
+  jitter target by 10 ms (up to 100 ms), and 10 s without one lowers it by 5 ms, back to
+  20 ms. Each `telecons_session_read_audio` that comes up short raises the ring's
+  cushion by 5 ms (up to 100 ms), and 10 s of audio without one lowers it by 1 ms.
+  Telemetry counts `audio_underruns`, `audio_concealed` and `audio_late`, and
+  `audio_buffer_us` is the buffering now (jitter target plus cushion).
 - It runs over iroh and the loopback alike.
