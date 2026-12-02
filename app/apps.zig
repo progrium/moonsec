@@ -27,6 +27,7 @@
 //! and sends them on the audio stream, and the client renders from its jitter buffer
 //! into the sink, keeping about one frame queued. Both calls are non-blocking.
 const std = @import("std");
+const log = std.log.scoped(.host);
 const core = @import("core");
 const api = @import("platform");
 const pipe_mod = @import("pipe");
@@ -529,9 +530,21 @@ pub const HostApp = struct {
         a.network(a.be.clock.now());
         if (!a.s.streaming()) return;
         a.applyChanges(null);
-        const f = (a.grab(0, null) catch return) orelse return;
+        const f = (a.grab(0, null) catch |e| return a.onCaptureError(e, null)) orelse return;
         defer a.be.capture.release(&f);
         a.encodeOne(&f, null);
+    }
+
+    /// A capture error. `error.Closed` while sharing a window: the window is gone, so
+    /// there is nothing left to stream; leave, and the client hears why. Anything else
+    /// (or a display, which a restart may bring back) is retried by the caller.
+    fn onCaptureError(a: *HostApp, e: api.Error, lock: ?Lock) void {
+        if (e != error.Closed or a.window == 0) return;
+        if (lock) |l| l.lock();
+        defer if (lock) |l| l.unlock();
+        if (a.s.ended()) return;
+        log.info("the shared window closed; ending the session", .{});
+        a.s.closeFor(a.be.clock.now(), .source_closed, "the shared window closed");
     }
 
     pub fn nextWake(a: *const HostApp, now: Micros) Micros {
@@ -571,7 +584,8 @@ pub const HostApp = struct {
             }
             a.applyChanges(lock);
             const interval = @divTrunc(1_000_000, @as(Micros, @max(a.fps, 1)));
-            const f = (a.grab(interval, lock) catch {
+            const f = (a.grab(interval, lock) catch |e| {
+                a.onCaptureError(e, lock);
                 lock.io.sleep(.fromMilliseconds(2), .awake) catch {};
                 continue;
             }) orelse continue;

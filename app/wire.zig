@@ -169,7 +169,15 @@ pub const Config = struct {
     }
 };
 
-pub const ByeReason = enum(u8) { done = 0, quit = 1, err = 2, _ };
+/// Why a side left (`bye`). `source_closed`: the host's source went away (the shared
+/// window closed), so there is nothing left to stream.
+pub const ByeReason = enum(u8) {
+    done = 0,
+    quit = 1,
+    err = 2,
+    source_closed = 3,
+    _,
+};
 
 pub const ClockReport = struct {
     offset_us: i64,

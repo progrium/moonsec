@@ -144,6 +144,8 @@ pub const ClientSession = struct {
     state: State = .connecting,
     end: End = .none,
     reason: []const u8 = "",
+    /// What the host's bye said (`host_bye`).
+    bye_reason: wire.ByeReason = .done,
     stats: Stats = .{},
     path: pipe_mod.PathStats = .{},
     /// The config of the newest frame out of reassembly (the session's first until then).
@@ -571,7 +573,15 @@ pub const ClientSession = struct {
                         s.display_gen = d.gen;
                         if (s.config != null) s.sendConfigAck();
                     },
-                    .bye => if (s.state == .streaming) s.finish(.host_bye, "host left"),
+                    .bye => if (s.state == .streaming) {
+                        s.bye_reason = if (o.payload.len > 0) @fromBackingInt(o.payload[0]) else .done;
+                        s.finish(.host_bye, switch (s.bye_reason) {
+                            .source_closed => "host left: the shared window closed",
+                            .quit => "host quit",
+                            .err => "host left after an error",
+                            else => "host left",
+                        });
+                    },
                     else => if (o.envelope.kind == @backingInt(clock.Kind.clock_pong)) {
                         const pong = clock.Pong.decode(o.payload) catch {
                             s.stats.malformed += 1;

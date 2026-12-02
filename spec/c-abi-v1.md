@@ -114,7 +114,7 @@ valid during the call.
 | Event | Who | Fields |
 | --- | --- | --- |
 | `SESSION_STARTED` | both | `session`, `format`, `width`, `height` |
-| `SESSION_ENDED` | both | `session`, `code` = `TELECONS_END_*` |
+| `SESSION_ENDED` | both | `session`, `code` = `TELECONS_END_*`, `end_detail` = `TELECONS_BYE_*` (after 1.0: why the bye, the peer's with `PEER_CLOSED` or this side's with `CLOSED`; `SOURCE_CLOSED` when a host sharing one window ended the session because the window closed) |
 | `FORMAT_CHANGED` | both | `session`, `format`, `width`, `height` |
 | `INPUT` | host with `TELECONS_HOST_APP_INPUT` | `session`, `input` |
 | `CLIPBOARD` | both, `TELECONS_CLIPBOARD_APP` | `session` (text via `telecons_session_clipboard_get`) |

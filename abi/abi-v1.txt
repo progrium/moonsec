@@ -161,7 +161,7 @@ struct telecons_telemetry size 680 align 8
   telecons_telemetry.audio_concealed offset 656 size 8
   telecons_telemetry.audio_late offset 664 size 8
   telecons_telemetry.audio_buffer_us offset 672 size 8
-struct telecons_event size 240 align 8
+struct telecons_event size 248 align 8
   telecons_event.struct_size offset 0 size 4
   telecons_event.type offset 4 size 4
   telecons_event.session offset 8 size 8
@@ -174,6 +174,8 @@ struct telecons_event size 240 align 8
   telecons_event.input offset 56 size 48
   telecons_event.peer_id offset 104 size 72
   telecons_event.peer_name offset 176 size 64
+  telecons_event.end_detail offset 240 size 4
+  telecons_event.end_detail_reserved offset 244 size 4
 struct telecons_loopback_config size 16 align 8
   telecons_loopback_config.struct_size offset 0 size 4
   telecons_loopback_config.profile offset 4 size 4
@@ -270,6 +272,10 @@ const TELECONS_END_PEER_CLOSED 2
 const TELECONS_END_TIMEOUT 3
 const TELECONS_END_TRANSPORT 4
 const TELECONS_END_FAILED 5
+const TELECONS_BYE_DONE 0
+const TELECONS_BYE_QUIT 1
+const TELECONS_BYE_ERROR 2
+const TELECONS_BYE_SOURCE_CLOSED 3
 const TELECONS_STAGE_CAPTURE 0
 const TELECONS_STAGE_ENCODE 1
 const TELECONS_STAGE_NETWORK 2

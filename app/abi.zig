@@ -25,6 +25,7 @@ const pairing = @import("pairing.zig");
 const keystore = @import("keystore.zig");
 const pair_cmd = @import("pair_cmd.zig");
 const multi_host = @import("multi_host.zig");
+const wire = @import("wire.zig");
 const clipsync = @import("clipsync.zig");
 const HostSession = @import("host_session.zig").HostSession;
 const system = @import("system.zig");
@@ -1086,6 +1087,19 @@ const Session = struct {
         };
     }
 
+    /// Why a side said bye (`telecons_event.end_detail`): the peer's with
+    /// `END_PEER_CLOSED`, this side's with `END_CLOSED`; `BYE_DONE` otherwise.
+    fn endDetail(s: *const Session) i32 {
+        const r: wire.ByeReason = switch (s.app) {
+            .client => |*a| if (a.s.end == .host_bye) a.s.bye_reason else .done,
+            else => blk: {
+                const h = s.hostSession().?;
+                break :blk if (h.end == .client_bye or h.end == .closed) h.bye_reason else .done;
+            },
+        };
+        return @backingInt(r);
+    }
+
     /// The stream's format and size (zeros before there is one).
     fn format(s: *const Session) struct { f: c.telecons_video_format, w: u32, h: u32, fps: u32, bitrate: u64 } {
         switch (s.app) {
@@ -1221,6 +1235,7 @@ fn check(s: *Session) void {
         var ee = ev;
         ee.type = c.TELECONS_EVENT_SESSION_ENDED;
         ee.code = s.endReason();
+        ee.end_detail = s.endDetail();
         e.push(ee);
     }
 }

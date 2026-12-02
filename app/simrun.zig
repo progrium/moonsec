@@ -10,6 +10,7 @@ const simnet = @import("simnet");
 const synthetic = @import("synthetic");
 pub const TextPanel = synthetic.TextPanel;
 const apps = @import("apps.zig");
+const wire = @import("wire.zig");
 const clipboard = @import("clipboard");
 pub const pathsim = @import("pathsim.zig");
 
@@ -60,6 +61,9 @@ pub const Options = struct {
     /// (0: none), long enough that frames are lost and recovery has to step in.
     outage_at_us: Micros = 0,
     outage_us: Micros = 0,
+    /// The host shares a window (as far as the app knows) and it closes at this time (0:
+    /// never): the capture stops, the host leaves and the client hears why.
+    window_closes_at_us: Micros = 0,
     /// Stream the synthetic tone over the Opus stage alongside the video.
     audio: bool = true,
     /// Let the rate controller drive the encoder bitrate (Phase 3), from `bitrate_bps`.
@@ -198,6 +202,7 @@ pub const Result = struct {
         /// What the hello negotiated.
         format: api.VideoFormat = .{},
         end: []const u8,
+        reason: []const u8 = "",
     },
     client: struct {
         presented: u64,
@@ -241,6 +246,8 @@ pub const Result = struct {
         tile_gaps: u64 = 0,
         tile_last_pixels: u64 = 0,
         end: []const u8,
+        reason: []const u8 = "",
+        bye_reason: wire.ByeReason = .done,
     },
     sim_losses: u64,
 
@@ -388,6 +395,9 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
         .clipboard_poll_us = 50_000,
     }, pipes[0]);
     defer host.deinit();
+    // The synthetic capture shares displays only: the app is told it shares window 1.
+    if (o.window_closes_at_us > 0) host.window = 1;
+    var window_closed = false;
     var client = try apps.ClientApp.init(gpa, cb, .{
         .session = .{ .tiles = o.tiles },
         .content_ctx = sc,
@@ -425,6 +435,10 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
         if (o.outage_us > 0) {
             if (t == o.outage_at_us) net.links[0].cfg.loss = 1.0;
             if (t == o.outage_at_us + o.outage_us) net.links[0].cfg.loss = loss;
+        }
+        if (o.window_closes_at_us > 0 and !window_closed and t >= o.window_closes_at_us) {
+            sh.capture.stop();
+            window_closed = true;
         }
         if (!closing and t >= end_us) {
             client.s.close(net.localTime(.b));
@@ -526,6 +540,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
             .display = host.s.cfg.display,
             .format = host.s.format,
             .end = @tagName(host.s.end),
+            .reason = host.s.reason,
         },
         .client = .{
             .presented = client.s.stats.frames_presented,
@@ -562,6 +577,8 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
             .tile_bad_ops = sc.presenter.stats.tile_bad_ops,
             .tile_last_pixels = sc.presenter.stats.tile_last_pixels,
             .end = @tagName(client.s.end),
+            .reason = client.s.reason,
+            .bye_reason = client.s.bye_reason,
         },
         .sim_losses = net.linkStats(.a).random_losses + net.linkStats(.b).random_losses,
     };

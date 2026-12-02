@@ -81,6 +81,17 @@ test "loss policy: FEC keeps a 120 ms RTT, 5% loss path under the 500 ms freeze 
     try std.testing.expect(r.client.presented * 100 < r.expectedFrames(60) * 25);
 }
 
+test "the shared window closing ends the session; the client hears why" {
+    const r = try simrun.run(std.testing.allocator, .{ .seed = 1, .profile = .lan, .seconds = 10, .window_closes_at_us = 1_000_000 }, null);
+    // The host left on its own, long before the client would have closed at 10 s.
+    try std.testing.expectEqualStrings("closed", r.host.end);
+    try std.testing.expectEqualStrings("the shared window closed", r.host.reason);
+    try std.testing.expectEqualStrings("host_bye", r.client.end);
+    try std.testing.expectEqual(@import("wire.zig").ByeReason.source_closed, r.client.bye_reason);
+    try std.testing.expectEqualStrings("host left: the shared window closed", r.client.reason);
+    try std.testing.expect(r.client.presented > 30 and r.client.presented < 90);
+}
+
 test "runs are deterministic" {
     const a = try simrun.run(std.testing.allocator, .{ .seed = 5, .seconds = 2 }, null);
     const b = try simrun.run(std.testing.allocator, .{ .seed = 5, .seconds = 2 }, null);
