@@ -970,7 +970,7 @@ fn stagesLine(w: *Io.Writer, t: *const c.telecons_telemetry, names: []const stru
 /// "; audio: 512 frames sent" (or received and played), or "; audio: off".
 fn audioPart(w: *Io.Writer, t: *const c.telecons_telemetry, host: bool) !void {
     if (t.audio == 0) return w.writeAll("; audio: off");
-    if (host) try w.print("; audio: {d} frames sent", .{t.audio_frames}) else try w.print("; audio: {d} packets, {d} frames decoded", .{ t.audio_packets, t.audio_frames });
+    if (host) try w.print("; audio: {d} frames sent", .{t.audio_frames}) else try w.print("; audio: {d} packets, {d} frames decoded, {d} concealed, {d} late, buffer {d} ms", .{ t.audio_packets, t.audio_frames, t.audio_concealed, t.audio_late, @divTrunc(t.audio_buffer_us, 1000) });
     if (t.audio_errors != 0) try w.print(", {d} errors", .{t.audio_errors});
 }
 

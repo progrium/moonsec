@@ -204,6 +204,10 @@ final class StatsOverlay: UILabel {
             lines.append(String(format: " audio: %llu packets  %llu decoded  %llu errors ", t.audio_packets, t.audio_frames, t.audio_errors))
             lines.append(String(format: " played %.1f s  engine %@  %ld renders ", Double(t.audio_played) / 48_000,
                                 a.running ? "running" : "stopped", a.renders))
+            // Glitches: underruns (the ring ran dry: the cushion grows), concealed and late
+            // frames (network loss and jitter: the jitter target grows), and the buffering now.
+            lines.append(String(format: " underruns %llu  concealed %llu  late %llu  buffer %.0f ms ", t.audio_underruns,
+                                t.audio_concealed, t.audio_late, Double(t.audio_buffer_us) / 1000))
         }
         text = lines.joined(separator: "\n")
     }

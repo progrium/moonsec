@@ -661,6 +661,27 @@ static void test_app_audio(void) {
     CHECK(t.audio == 1);
     CHECK(t.audio_packets > 100 && t.audio_frames > 100 && t.audio_errors == 0);
     CHECK(t.audio_played == got);
+    CHECK(t.audio_underruns < 3);
+    CHECK(t.audio_buffer_us >= 20000 && t.audio_buffer_us < 40000);
+
+    /* An uneven reader (5 ms, then 25 ms): the first long reads come up short, the
+     * cushion grows, and then every read is full. */
+    uint64_t under0 = t.audio_underruns;
+    float big[1200 * 2];
+    short_reads = 0;
+    for (int i = 0; i < 200; i++) {
+        int n = (i % 2) ? 1200 : 240;
+        OK(telecons_loopback_advance(lb, (i % 2) ? 25000 : 5000));
+        size_t r = telecons_session_read_audio(cs, big, n);
+        if (i >= 100 && r < (size_t)n) short_reads++;
+    }
+    memset(&t, 0, sizeof t);
+    t.struct_size = sizeof t;
+    OK(telecons_session_telemetry(cs, &t));
+    printf("uneven reader: %llu underruns, %zu short at the end, buffer %lld us\n", (unsigned long long)(t.audio_underruns - under0), short_reads, (long long)t.audio_buffer_us);
+    CHECK(t.audio_underruns > under0 && t.audio_underruns - under0 < 20);
+    CHECK(short_reads == 0);
+    CHECK(t.audio_buffer_us >= 25000); /* 20 ms jitter target + at least one 5 ms cushion step */
     memset(&t, 0, sizeof t);
     t.struct_size = sizeof t;
     OK(telecons_session_telemetry(hs, &t));

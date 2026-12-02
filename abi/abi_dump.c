@@ -193,6 +193,10 @@ static void dump(void) {
     F(telecons_telemetry, audio_packets);
     F(telecons_telemetry, audio_errors);
     F(telecons_telemetry, audio_played);
+    F(telecons_telemetry, audio_underruns);
+    F(telecons_telemetry, audio_concealed);
+    F(telecons_telemetry, audio_late);
+    F(telecons_telemetry, audio_buffer_us);
     S(telecons_event);
     F(telecons_event, struct_size);
     F(telecons_event, type);

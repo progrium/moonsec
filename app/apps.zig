@@ -866,8 +866,19 @@ pub const ClientAudio = struct {
     buf: [audio_stage.ClientAudio.max_frame_samples * 2]f32 = undefined,
     pending: []const f32 = &.{},
     stats: struct { received: u64 = 0, rendered: u64 = 0, errors: u64 = 0 } = .{},
+    /// Adaptive jitter buffer: the receiver's target starts at its configured value and
+    /// grows by `late_step_us` for each frame that arrives after its slot played (network
+    /// jitter beyond the target), up to `max_target_us`; after `calm_us` without one it
+    /// shrinks by `calm_step_us`, back down to the start.
+    target_min_us: Micros = 0,
+    last_late: u64 = 0,
+    calm_since: ?Micros = null,
 
     pub const low_water = 480;
+    pub const late_step_us: Micros = 10_000;
+    pub const calm_step_us: Micros = 5_000;
+    pub const calm_us: Micros = 10_000_000;
+    pub const max_target_us: Micros = 100_000;
 
     fn init(gpa: std.mem.Allocator, sink: api.AudioSink) !*ClientAudio {
         const fmt = try sink.start(.{});
@@ -876,6 +887,7 @@ pub const ClientAudio = struct {
         const c = try gpa.create(ClientAudio);
         errdefer gpa.destroy(c);
         c.* = .{ .gpa = gpa, .sink = sink, .channels = fmt.channels, .stage = try audio_stage.ClientAudio.init(gpa, fmt.channels, .{}) };
+        c.target_min_us = c.stage.rx.cfg.target_us;
         return c;
     }
 
@@ -891,7 +903,27 @@ pub const ClientAudio = struct {
         c.stage.onMessage(env, payload, recv_us);
     }
 
+    fn adapt(c: *ClientAudio, now: Micros) void {
+        const cfg = &c.stage.rx.cfg;
+        const late = c.stage.rx.stats.late;
+        const since = c.calm_since orelse now;
+        if (late > c.last_late) {
+            c.last_late = late;
+            cfg.target_us = @min(cfg.target_us + late_step_us, max_target_us);
+            c.calm_since = now;
+        } else if (now - since >= calm_us) {
+            cfg.target_us = @max(cfg.target_us - calm_step_us, c.target_min_us);
+            c.calm_since = now;
+        } else if (c.calm_since == null) c.calm_since = now;
+    }
+
+    /// The receiver's current jitter target.
+    pub fn targetUs(c: *const ClientAudio) Micros {
+        return c.stage.rx.cfg.target_us;
+    }
+
     fn render(c: *ClientAudio, now: Micros) void {
+        c.adapt(now);
         while (true) {
             if (c.pending.len > 0) {
                 const n = c.sink.write(c.pending) catch {
