@@ -8,7 +8,7 @@ returns a `platform.HostBackend` (see [../../api.zig](../../api.zig)).
 | `Capture` | Desktop Duplication (`IDXGIOutputDuplication`), copied into our own BGRA texture and released at once | capture.c |
 | `Encoder` | NVENC through `nvEncodeAPI64.dll` loaded at run time; Media Foundation's software H.264 MFT as the fallback | enc_nvenc.c, enc_mf.c, enc.c |
 | `AudioSource` | WASAPI loopback of the default render endpoint, 48 kHz float, event driven | audio.c |
-| `InputInjector` | `SendInput`: keys by scan code from HID usages, buttons, wheel, relative and absolute motion. Gamepads: a virtual wired Xbox 360 pad per client pad on ViGEmBus | input.c, vigem.c |
+| `InputInjector` | `SendInput`: keys by scan code from HID usages, buttons, wheel, relative and absolute motion. Gamepads: a virtual wired Xbox 360 pad (or DS4 where that fails) per client pad on ViGEmBus, on a worker thread | input.c, vigem.c |
 | `Clock` | `QueryPerformanceCounter` | ../../windows/msw.c |
 
 C code follows [../../windows/README.md](../../windows/README.md): COM in C against Zig's
@@ -24,14 +24,30 @@ install the driver: users who want gamepads install its signed setup once from t
 x64 and ARM64). Sunshine and DS4Windows users usually have it already. The project is
 retired upstream but the signed driver still installs and works.
 
-[vigem.c](vigem.c) speaks the bus's IOCTL protocol directly (the Xbox 360 subset of
-ViGEmClient, MIT), so there is no C++ dependency. The bus is opened on the first pad
-connect. Without the driver the host logs one warning with the download link, drops pad
-input, and tries the bus again on a connect at least 10 s later, so installing it
-mid-session works. Each pad slot plugs in on its first snapshot, gets a report only when
-its state changes, and unplugs when the client pad disconnects or the host closes.
-Plugging in waits for the pad to be ready (bus v1.17+), which takes a moment on the input
-thread. Rumble is not sent back: the client pad protocol has no force feedback yet.
+[vigem.c](vigem.c) speaks the bus's IOCTL protocol directly (the Xbox 360 and DS4 subsets
+of ViGEmClient, MIT), so there is no C++ dependency.
+
+The bus is a kernel driver and can stall: when a pad's own driver fails to install, a
+request can stay pending for good. So the host never talks to it from the thread that
+captures, encodes and sends. A worker thread (`msw_pads`) owns the bus; the injector only
+posts each slot's wanted state and logs the events the worker reports back. Every IOCTL
+has a deadline (2 s, 15 s for a pad to become ready, 0.5 s for a report); a request that
+misses it is cancelled, and a bus that misses one is left alone for the rest of the
+session.
+
+The bus is opened on the first pad connect. Without the driver the host logs one warning
+with the download link, drops pad input, and tries the bus again on a connect at least
+10 s later, so installing it mid-session works. Each pad slot plugs in on its first
+snapshot, gets a report only when its state changes, and unplugs when the client pad
+disconnects or the host closes.
+
+The first pad is tried as an Xbox 360 pad. If that fails to plug in (Windows Server has
+no xusb22 driver, so the pad shows "failed install" in Device Manager) the host tries a
+DualShock 4 pad (054C:05C4), a plain HID device that Server can install; whichever works
+is used for every later pad. DirectInput, Windows.Gaming.Input, SDL and Steam read a DS4;
+XInput-only games do not. If neither type plugs in, or the bus misses a deadline, the
+host logs one error line and drops pad input for the rest of the session instead of
+retrying. Rumble is not sent back: the client pad protocol has no force feedback yet.
 
 A Windows client on the same machine as the host would see the host's virtual pads
 through XInput as ordinary Xbox pads; unlike the Linux host's pads they cannot be told
