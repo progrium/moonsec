@@ -1,0 +1,550 @@
+// TeleconsShared.swift: what the iOS/iPadOS and tvOS clients share. The library wrapper,
+// the audio (AVAudioEngine pulls what the library decodes), the video (VideoToolbox into
+// an AVSampleBufferDisplayLayer), the view that shows it with the host's pointer drawn
+// over it, and gamepads (GameController to telecons_input).
+//
+// It talks to libtelecons only through include/telecons.h, with the client on
+// TELECONS_BACKEND_APP: the library hands each frame's bitstream to on_video, which
+// decodes it synchronously and returns whether it worked, so the library's loss
+// recovery stays exact.
+//
+// The rest is per platform: TeleconsClient.swift (iPhone and iPad: touch, pointer,
+// keyboard) and TeleconsTV.swift (Apple TV: Siri Remote, gamepads, keyboard). Build with
+// `make sim` or `make tvsim` in ios/ (ios/README.md).
+
+import AVFoundation
+import GameController
+import UIKit
+import VideoToolbox
+
+// MARK: - Library wrapper
+
+/// One telecons client (device key and paired hosts in Application Support) and at most
+/// one session. Events are polled on a background thread and delivered on the main queue.
+final class Telecons {
+    static let shared = Telecons()
+
+    private(set) var client: OpaquePointer?
+    private(set) var session: OpaquePointer?
+    let video = VideoDecoder()
+    let audio = AudioPlayer()
+    var onEvent: ((telecons_event) -> Void)?
+    private var polling = false
+
+    private init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("telecons", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var cfg = telecons_client_config()
+        cfg.struct_size = UInt32(MemoryLayout<telecons_client_config>.size)
+        cfg.backend = UInt32(TELECONS_BACKEND_APP)
+        cfg.flags = UInt32(TELECONS_CLIENT_APP_AUDIO) // AudioPlayer pulls it
+        cfg.codecs = VideoDecoder.codecs
+        cfg.relay_mode = UInt32(TELECONS_RELAY_DEFAULT) // n0 relays when no direct path
+        // Pixels, not points: the host scales its capture to fit.
+        let px = UIScreen.main.nativeBounds.size
+        cfg.max_width = UInt32(max(px.width, px.height))
+        cfg.max_height = UInt32(min(px.width, px.height))
+        cfg.video_ctx = Unmanaged.passUnretained(video).toOpaque()
+        cfg.on_video = { ctx, au in
+            guard let ctx, let au else { return Int32(TELECONS_VIDEO_SKIPPED) }
+            return Unmanaged<VideoDecoder>.fromOpaque(ctx).takeUnretainedValue().decode(au.pointee)
+        }
+        let st = dir.path.withCString { path in
+            UIDevice.current.name.withCString { name in
+                cfg.state_dir = path
+                cfg.name = name
+                return telecons_client_create(&cfg, &client)
+            }
+        }
+        if st != TELECONS_OK { NSLog("telecons_client_create: %@", Telecons.lastError()) }
+    }
+
+    static func lastError() -> String {
+        var buf = [CChar](repeating: 0, count: 512)
+        var len = 0
+        telecons_last_error(&buf, buf.count, &len)
+        return String(cString: buf)
+    }
+
+    /// Blocking: call off the main thread. QR ticket alone, or address ticket and PIN.
+    func pair(ticket: String, pin: String?) -> String? {
+        let st = pin.map { p in p.withCString { telecons_client_pair(client, ticket, $0) } }
+            ?? telecons_client_pair(client, ticket, nil)
+        return st == TELECONS_OK ? nil : Telecons.lastError()
+    }
+
+    /// Blocking: call off the main thread.
+    func connect(ticket: String) -> String? {
+        disconnect()
+        var s: OpaquePointer?
+        let st = telecons_client_connect(client, ticket, 30_000, &s)
+        guard st == TELECONS_OK else { return Telecons.lastError() }
+        session = s
+        audio.start(session: s!)
+        // The setup screen's "Gamepad controls mouse" (also changed by the chord or Cmd-G).
+        gamepadMouse = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+        startPolling()
+        return nil
+    }
+
+    /// Gamepads drive the host's mouse (true) or pass through as gamepads (false). The
+    /// library does the mapping; holding Start + Back on the pad also switches it, and
+    /// either way TELECONS_EVENT_GAMEPAD_MODE follows.
+    static let gamepadMouseKey = "gamepadMouse"
+
+    /// Where this client last put the host's pointer (0...1 across the stream), and the
+    /// milliseconds since a gamepad last moved it or clicked (UInt32.max: never).
+    func pointer() -> (CGPoint, UInt32)? {
+        guard let s = session else { return nil }
+        var x: Int32 = 0, y: Int32 = 0
+        var idle: UInt32 = 0
+        guard telecons_session_pointer(s, &x, &y, &idle) == TELECONS_OK else { return nil }
+        return (CGPoint(x: CGFloat(x) / 65535, y: CGFloat(y) / 65535), idle)
+    }
+
+    var gamepadMouse: Bool {
+        get { session.map { telecons_session_gamepad_mode($0) == TELECONS_GAMEPAD_MOUSE } ?? false }
+        set {
+            guard let s = session else { return }
+            telecons_session_set_gamepad_mode(s, UInt32(newValue ? TELECONS_GAMEPAD_MOUSE : TELECONS_GAMEPAD_PASSTHROUGH))
+        }
+    }
+
+    func disconnect() {
+        guard let s = session else { return }
+        session = nil
+        audio.stop() // no more reads before the release
+        telecons_session_close(s)
+        telecons_session_release(s)
+    }
+
+    func telemetry() -> telecons_telemetry? {
+        guard let s = session else { return nil }
+        var t = telecons_telemetry()
+        t.struct_size = UInt32(MemoryLayout<telecons_telemetry>.size)
+        return telecons_session_telemetry(s, &t) == TELECONS_OK ? t : nil
+    }
+
+    func send(_ input: telecons_input) {
+        guard let s = session else { return }
+        var i = input
+        telecons_session_send_input(s, &i)
+    }
+
+    private func startPolling() {
+        guard !polling else { return }
+        polling = true
+        Thread.detachNewThread { [weak self] in
+            var ev = telecons_event()
+            ev.struct_size = UInt32(MemoryLayout<telecons_event>.size)
+            while let self, let c = self.client {
+                if telecons_client_poll_event(c, &ev, 250) == 1 {
+                    let e = ev
+                    DispatchQueue.main.async { self.onEvent?(e) }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Audio: AVAudioEngine pulls 48 kHz stereo from the library
+
+/// The library decodes the stream's Opus into a ring (TELECONS_CLIENT_APP_AUDIO); a source
+/// node's render block drains it with telecons_session_read_audio, which takes no lock,
+/// on the real-time audio thread. Missing audio comes back as silence.
+final class AudioPlayer {
+    private let engine = AVAudioEngine()
+    private var node: AVAudioSourceNode?
+    private var session: OpaquePointer?
+    private static let chunk = 1024 // frames per read; the render block loops for more
+    private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: AudioPlayer.chunk * 2)
+    private var observer: NSObjectProtocol?
+    /// Render callbacks so far (written on the audio thread, read for the stats overlay).
+    private(set) var renders = 0
+    var running: Bool { engine.isRunning }
+
+    deinit { scratch.deallocate() }
+
+    func start(session s: OpaquePointer) {
+        stop()
+        session = s
+        let av = AVAudioSession.sharedInstance()
+        // Playback: the ring/silent switch doesn't mute it. Short periods keep latency down.
+        do {
+            try av.setCategory(.playback, mode: .moviePlayback)
+            try av.setPreferredSampleRate(48_000)
+            try av.setPreferredIOBufferDuration(0.005)
+            try av.setActive(true)
+        } catch { NSLog("audio session: %@", error.localizedDescription) }
+
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let scratch = scratch
+        renders = 0
+        let node = AVAudioSourceNode(format: format) { [unowned self] _, _, frameCount, abl in
+            self.renders &+= 1
+            let bufs = UnsafeMutableAudioBufferListPointer(abl)
+            guard bufs.count >= 2, let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
+                  let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            var done = 0
+            let total = Int(frameCount)
+            while done < total {
+                let n = min(AudioPlayer.chunk, total - done)
+                telecons_session_read_audio(s, scratch, n) // silence where there is none
+                for i in 0 ..< n {
+                    l[done + i] = scratch[2 * i]
+                    r[done + i] = scratch[2 * i + 1]
+                }
+                done += n
+            }
+            return noErr
+        }
+        self.node = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        // A route change (headphones, AirPlay) stops the engine: start it again.
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.session != nil else { return }
+            try? self.engine.start()
+        }
+        do {
+            try engine.start()
+            NSLog("audio: engine running, output %.0f Hz, IO buffer %.1f ms", av.sampleRate, av.ioBufferDuration * 1000)
+        } catch { NSLog("audio: engine start failed: %@", error.localizedDescription) }
+    }
+
+    /// Synchronous: once it returns, the render block no longer reads the session.
+    func stop() {
+        guard session != nil else { return }
+        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        observer = nil
+        engine.stop()
+        if let n = node { engine.detach(n) }
+        node = nil
+        session = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+// MARK: - Video: VideoToolbox decode, AVSampleBufferDisplayLayer present
+
+/// Runs on the library's decode thread (on_video), one frame at a time.
+final class VideoDecoder {
+    /// What this device decodes in hardware (the host picks from these).
+    static var codecs: UInt32 {
+        var m = UInt32(TELECONS_CODECS_H264)
+        if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) { m |= UInt32(TELECONS_CODECS_HEVC) }
+        return m
+    }
+
+    /// Set from the main thread before the session starts; enqueue is thread-safe.
+    var layer: AVSampleBufferDisplayLayer?
+    private var session: VTDecompressionSession?
+    private var format: CMVideoFormatDescription?
+    private var paramSets: [Data] = []
+
+    func decode(_ au: telecons_access_unit) -> Int32 {
+        guard let data = au.data, au.len > 0 else { return Int32(TELECONS_VIDEO_SKIPPED) }
+        let hevc = au.codec == UInt32(TELECONS_CODEC_HEVC)
+        guard hevc || au.codec == UInt32(TELECONS_CODEC_H264) else { return -1 }
+        let nals = Self.splitAnnexB(UnsafeBufferPointer(start: data, count: au.len))
+
+        // Parameter sets (in band on keyframes) make or remake the session.
+        let ps = nals.filter { Self.isParamSet($0, hevc: hevc) }
+        if !ps.isEmpty, ps != paramSets {
+            paramSets = ps
+            guard makeSession(hevc: hevc) else { return -1 }
+        }
+        guard let session, let format else { return -1 } // no keyframe seen yet: recover
+
+        // AVCC: each NAL behind a 4-byte big-endian length.
+        var avcc = Data()
+        for n in nals where !Self.isParamSet(n, hevc: hevc) {
+            var len = UInt32(n.count).bigEndian
+            withUnsafeBytes(of: &len) { avcc.append(contentsOf: $0) }
+            avcc.append(n)
+        }
+        guard let sample = Self.sampleBuffer(avcc, format: format) else { return -1 }
+
+        // Synchronous: without _EnableAsynchronousDecompression the handler runs before
+        // DecodeFrame returns.
+        var shown = false
+        let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
+            [weak self] status, _, image, _, _ in
+            guard status == noErr, let image, let self else { return }
+            shown = self.show(image)
+        }
+        if st == kVTInvalidSessionErr { self.session = nil; paramSets = [] }
+        return st == noErr && shown ? Int32(TELECONS_VIDEO_SHOWN) : -1
+    }
+
+    private func makeSession(hevc: Bool) -> Bool {
+        if let s = session { VTDecompressionSessionInvalidate(s) }
+        session = nil
+        format = nil
+        var fmt: CMFormatDescription?
+        let bufs = paramSets.map { d -> UnsafeMutablePointer<UInt8> in
+            let p = UnsafeMutablePointer<UInt8>.allocate(capacity: d.count)
+            d.copyBytes(to: p, count: d.count)
+            return p
+        }
+        defer { bufs.forEach { $0.deallocate() } }
+        let ptrs = bufs.map { UnsafePointer($0) }
+        let sizes = paramSets.map { $0.count }
+        let st: OSStatus = hevc
+            ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: nil, parameterSetCount: ptrs.count,
+                                                                parameterSetPointers: ptrs, parameterSetSizes: sizes,
+                                                                nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &fmt)
+            : CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: ptrs.count,
+                                                                parameterSetPointers: ptrs, parameterSetSizes: sizes,
+                                                                nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
+        guard st == noErr, let fmt else { return false }
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferMetalCompatibilityKey: true,
+        ]
+        var s: VTDecompressionSession?
+        guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil,
+                                           imageBufferAttributes: attrs as CFDictionary, outputCallback: nil,
+                                           decompressionSessionOut: &s) == noErr, let s else { return false }
+        VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        session = s
+        format = fmt
+        return true
+    }
+
+    /// Wraps the decoded picture and puts it on screen now (no timebase, no pacing).
+    private func show(_ image: CVImageBuffer) -> Bool {
+        guard let layer else { return false }
+        var fmt: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &fmt)
+        guard let fmt else { return false }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: fmt,
+                                                 sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return false }
+        Self.displayImmediately(sample)
+        if layer.status == .failed { layer.flush() }
+        layer.enqueue(sample)
+        return true
+    }
+
+    // Annex B helpers.
+
+    static func splitAnnexB(_ b: UnsafeBufferPointer<UInt8>) -> [Data] {
+        var out: [Data] = []
+        var i = 0, start = -1
+        while i + 2 < b.count {
+            if b[i] == 0, b[i + 1] == 0, b[i + 2] == 1 {
+                if start >= 0 {
+                    var end = i
+                    if end > start, b[end - 1] == 0 { end -= 1 } // 4-byte start code
+                    out.append(Data(b[start ..< end]))
+                }
+                i += 3
+                start = i
+            } else {
+                i += 1
+            }
+        }
+        if start >= 0, start < b.count { out.append(Data(b[start...])) }
+        return out.filter { !$0.isEmpty }
+    }
+
+    static func isParamSet(_ nal: Data, hevc: Bool) -> Bool {
+        guard let h = nal.first else { return false }
+        if hevc { return (32 ... 34).contains((h >> 1) & 0x3F) } // VPS, SPS, PPS
+        return [7, 8].contains(h & 0x1F) // SPS, PPS
+    }
+
+    static func sampleBuffer(_ avcc: Data, format: CMVideoFormatDescription) -> CMSampleBuffer? {
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: avcc.count,
+                                                 blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr,
+              let block else { return nil }
+        let copied = avcc.withUnsafeBytes {
+            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count)
+        }
+        guard copied == noErr else { return nil }
+        var sample: CMSampleBuffer?
+        var size = avcc.count
+        CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                                  sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
+                                  sampleSizeArray: &size, sampleBufferOut: &sample)
+        return sample
+    }
+
+    static func displayImmediately(_ s: CMSampleBuffer) {
+        guard let atts = CMSampleBufferGetSampleAttachmentsArray(s, createIfNecessary: true),
+              CFArrayGetCount(atts) > 0 else { return }
+        let d = unsafeBitCast(CFArrayGetValueAtIndex(atts, 0), to: CFMutableDictionary.self)
+        CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                             Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+    }
+}
+
+// MARK: - The video view and the host's pointer
+
+/// The video layer, with the host's pointer drawn over it. The per-platform stream views
+/// add their input on top.
+class VideoView: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    var streamSize = CGSize(width: 16, height: 9)
+    /// The host's pointer (the stream view controller's updateCursor): an arrow with its
+    /// tip at the layer's origin.
+    private let cursor: CAShapeLayer = {
+        let l = CAShapeLayer()
+        let p = UIBezierPath()
+        for (i, pt) in [(0, 0), (0, 17), (4, 13), (7, 20), (10, 19), (7, 12), (12, 12)].enumerated() {
+            let q = CGPoint(x: pt.0, y: pt.1)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.close()
+        l.path = p.cgPath
+        l.bounds = CGRect(x: 0, y: 0, width: 12, height: 20)
+        l.anchorPoint = .zero
+        l.fillColor = UIColor.black.cgColor
+        l.strokeColor = UIColor.white.cgColor
+        l.lineWidth = 1.5
+        l.lineJoin = .round
+        l.shadowOpacity = 0.4
+        l.shadowRadius = 1.5
+        l.shadowOffset = CGSize(width: 0, height: 1)
+        l.isHidden = true
+        return l
+    }()
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = .black
+        cursor.zPosition = 1
+        layer.addSublayer(cursor)
+        displayLayer.videoGravity = .resizeAspect
+    }
+
+    required init?(coder _: NSCoder) { fatalError() }
+
+    /// The arrow's size in points: 1 on a phone or tablet, larger on a TV across the room.
+    var cursorScale: CGFloat = 1 {
+        didSet { cursor.setAffineTransform(CGAffineTransform(scaleX: cursorScale, y: cursorScale)) }
+    }
+
+    /// Draw the host's pointer at `at` (0...1 across the stream), or hide it (nil).
+    func showCursor(at: CGPoint?, alpha: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let at else { cursor.isHidden = true; return }
+        let r = AVMakeRect(aspectRatio: streamSize, insideRect: bounds)
+        cursor.position = CGPoint(x: r.minX + at.x * r.width, y: r.minY + at.y * r.height)
+        cursor.opacity = Float(alpha)
+        cursor.isHidden = false
+    }
+}
+
+/// One telecons_input key event (a USB HID keyboard usage).
+func sendKey(_ usage: UInt32, _ down: Bool) {
+    var i = telecons_input()
+    i.kind = UInt32(TELECONS_INPUT_KEY)
+    i.code = usage
+    i.down = down ? 1 : 0
+    Telecons.shared.send(i)
+}
+
+/// One telecons_input mouse button event (1 left, 2 right, 3 middle).
+func sendButton(_ code: UInt32, _ down: Bool) {
+    var i = telecons_input()
+    i.kind = UInt32(TELECONS_INPUT_BUTTON)
+    i.code = code
+    i.down = down ? 1 : 0
+    Telecons.shared.send(i)
+}
+
+// MARK: - Gamepads and the locked pointer (GameController)
+
+final class Gamepads {
+    static let shared = Gamepads()
+    /// Pointer lock on: GCMouse deltas go out as relative motion.
+    var relativeMouse = false
+    private var observers: [NSObjectProtocol] = []
+
+    func start() {
+        let nc = NotificationCenter.default
+        observers = [
+            nc.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach() },
+            nc.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.attach() },
+            nc.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attachMice() },
+        ]
+        attach()
+        attachMice()
+    }
+
+    func stop() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+    }
+
+    private func attach() {
+        // Gamepads only: on tvOS the Siri Remote is a controller too (a micro gamepad, see
+        // TeleconsTV.swift), and must not take a pad index.
+        let pads = GCController.controllers().compactMap(\.extendedGamepad)
+        for (index, g) in pads.prefix(4).enumerated() {
+            // iOS keeps Menu, Options (Share / Create / View) and Home for its own gestures
+            // (screenshots, recording, the Home screen) and holds back or drops their presses,
+            // so holding Start + Back never reached the library and the chord never fired.
+            // The host is where these buttons mean something: take them.
+            for b in [g.buttonMenu, g.buttonOptions, g.buttonHome].compactMap({ $0 }) {
+                b.preferredSystemGestureState = .disabled
+            }
+            g.valueChangedHandler = { g, _ in Gamepads.send(g, index: UInt32(index)) }
+        }
+    }
+
+    private func attachMice() {
+        for m in GCMouse.mice() {
+            m.mouseInput?.mouseMovedHandler = { [weak self] _, dx, dy in
+                guard self?.relativeMouse == true else { return }
+                var i = telecons_input()
+                i.kind = UInt32(TELECONS_INPUT_MOVE_REL)
+                i.x = Int32(dx.rounded())
+                i.y = Int32(-dy.rounded()) // GCMouse: up positive; telecons: down positive
+                Telecons.shared.send(i)
+            }
+        }
+    }
+
+    static func send(_ g: GCExtendedGamepad, index: UInt32) {
+        var b: UInt32 = 0
+        func bit(_ on: Bool, _ v: UInt32) { if on { b |= v } }
+        bit(g.dpad.up.isPressed, 0x0001); bit(g.dpad.down.isPressed, 0x0002)
+        bit(g.dpad.left.isPressed, 0x0004); bit(g.dpad.right.isPressed, 0x0008)
+        bit(g.buttonMenu.isPressed, 0x0010); bit(g.buttonOptions?.isPressed ?? false, 0x0020)
+        bit(g.leftThumbstickButton?.isPressed ?? false, 0x0040); bit(g.rightThumbstickButton?.isPressed ?? false, 0x0080)
+        bit(g.leftShoulder.isPressed, 0x0100); bit(g.rightShoulder.isPressed, 0x0200)
+        bit(g.buttonHome?.isPressed ?? false, 0x0400)
+        bit(g.buttonA.isPressed, 0x1000); bit(g.buttonB.isPressed, 0x2000)
+        bit(g.buttonX.isPressed, 0x4000); bit(g.buttonY.isPressed, 0x8000)
+        func axis(_ v: Float) -> Int16 { Int16(max(-1, min(1, v)) * 32767) }
+        var i = telecons_input()
+        i.kind = UInt32(TELECONS_INPUT_GAMEPAD)
+        i.code = index
+        i.down = 1
+        i.pad_buttons = b
+        i.pad_lx = axis(g.leftThumbstick.xAxis.value); i.pad_ly = axis(g.leftThumbstick.yAxis.value)
+        i.pad_rx = axis(g.rightThumbstick.xAxis.value); i.pad_ry = axis(g.rightThumbstick.yAxis.value)
+        i.pad_lt = UInt16(g.leftTrigger.value * 65535); i.pad_rt = UInt16(g.rightTrigger.value * 65535)
+        Telecons.shared.send(i)
+        shared.onButtons?(b)
+    }
+
+    /// A pad's buttons (the XInput bits above) after each change, on the main queue:
+    /// for a chord of the app's own (tvOS: leave the stream).
+    var onButtons: ((UInt32) -> Void)?
+    static let startButton: UInt32 = 0x0010, backButton: UInt32 = 0x0020, lbButton: UInt32 = 0x0100, rbButton: UInt32 = 0x0200
+}

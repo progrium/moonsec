@@ -63,8 +63,8 @@ pub const Config = struct {
     ramp_time: Micros = 700_000,
     /// Speed factor (pointer and scroll) while the left trigger is pressed past half.
     precision: f32 = 0.3,
-    /// Scroll at full deflection, wheel units per second (120 per notch): 30 notches.
-    scroll_speed: f32 = 3600,
+    /// Scroll at full deflection, wheel units per second (120 per notch): 120 notches.
+    scroll_speed: f32 = 14400,
     /// Scroll is sent in steps of this many wheel units (a quarter notch), not every tick.
     scroll_step: i32 = 30,
     /// How often a deflected stick is integrated into motion.
@@ -551,10 +551,10 @@ test "deadzone, precision and scroll" {
     try testing.expect(fast > 20);
     try testing.expect(h.mx > 0 and h.mx * 2 < fast);
 
-    // Right stick up: scroll up, in quarter-notch steps (3600 a second at full).
+    // Right stick up: scroll up, in quarter-notch steps (14400 a second at full).
     m.pad(&s, 0, .{ .ry = 32767 }, t);
     try run(&m, &s, &h, &t, t + 500_000);
-    try testing.expect(h.scroll_y >= 1500 and h.scroll_y <= 1800);
+    try testing.expect(h.scroll_y >= 6000 and h.scroll_y <= 7200);
     try testing.expectEqual(@as(i64, 0), @mod(h.scroll_y, 30));
     // Half deflection scrolls slower; the left trigger slows it too.
     m.pad(&s, 0, .{}, t);
@@ -563,13 +563,13 @@ test "deadzone, precision and scroll" {
     m.pad(&s, 0, .{ .ry = 16384 }, t);
     try run(&m, &s, &h, &t, t + 500_000);
     const half = h.scroll_y;
-    try testing.expect(half > 0 and half < 1500);
+    try testing.expect(half > 0 and half < 6000);
     m.pad(&s, 0, .{}, t);
     try run(&m, &s, &h, &t, t + 20_000);
     h.scroll_y = 0;
     m.pad(&s, 0, .{ .ry = 32767, .lt = 65535 }, t);
     try run(&m, &s, &h, &t, t + 500_000);
-    try testing.expect(h.scroll_y >= 450 and h.scroll_y <= 600);
+    try testing.expect(h.scroll_y >= 1800 and h.scroll_y <= 2160);
 }
 
 test "holding the chord toggles, and held buttons do not leak" {
