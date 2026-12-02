@@ -151,6 +151,9 @@ final class StreamViewController: GCEventViewController {
     private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
     private var leaveTimer: Timer?
+    // Stats overlay: LB + RB + Back on a pad shows or hides it.
+    private let stats = StatsOverlay(fontSize: 24)
+    private var statsChordHeld = false
 
     override func loadView() { view = VideoView() }
 
@@ -183,6 +186,7 @@ final class StreamViewController: GCEventViewController {
             mouseBadge.heightAnchor.constraint(equalToConstant: 48),
         ])
         mouseBadge.isHidden = !Telecons.shared.gamepadMouse
+        stats.attach(to: view)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -225,6 +229,11 @@ final class StreamViewController: GCEventViewController {
     /// LB + RB + Start held for a second: leave. (Start + Back is the library's mode chord,
     /// so this one leaves Back out.)
     private func gamepadButtons(_ b: UInt32) {
+        // LB + RB + Back: the stats overlay, once per press of the chord.
+        let statsChord = Gamepads.lbButton | Gamepads.rbButton | Gamepads.backButton
+        let held = b & statsChord == statsChord
+        if held && !statsChordHeld { stats.toggle() }
+        statsChordHeld = held
         let chord = Gamepads.lbButton | Gamepads.rbButton | Gamepads.startButton
         if b & chord == chord {
             if leaveTimer == nil {
@@ -240,6 +249,7 @@ final class StreamViewController: GCEventViewController {
         guard presentingViewController != nil, !isBeingDismissed else { return }
         leaveTimer?.invalidate()
         leaveTimer = nil
+        stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
         remote.stop()

@@ -149,6 +149,66 @@ final class Telecons {
     }
 }
 
+// MARK: - Stats overlay
+
+/// A corner readout of the stream, once a second while shown: size, frames, loss and rtt,
+/// then the audio path (packets from the host, frames decoded, seconds the engine played
+/// as audio, and whether the engine runs), so a silent stream shows where audio stops.
+final class StatsOverlay: UILabel {
+    private var timer: Timer?
+
+    init(fontSize: CGFloat) {
+        super.init(frame: .zero)
+        numberOfLines = 0
+        font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textColor = .white
+        backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+    }
+
+    required init?(coder _: NSCoder) { fatalError() }
+
+    /// Bottom left of `view`'s safe area.
+    func attach(to view: UIView) {
+        view.addSubview(self)
+        NSLayoutConstraint.activate([
+            bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+        ])
+    }
+
+    func toggle() {
+        guard timer == nil else { return stop() }
+        isHidden = false
+        update()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.update() }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        isHidden = true
+    }
+
+    private func update() {
+        guard let t = Telecons.shared.telemetry() else { text = " no session "; return }
+        let a = Telecons.shared.audio
+        var lines = [
+            String(format: " %ux%u  %llu frames  %llu lost  rtt %.1f ms%@ ", t.width, t.height, t.frames, t.frames_lost,
+                   Double(t.rtt_us) / 1000, t.flags & UInt32(TELECONS_TELEMETRY_RELAYED) != 0 ? "  relayed" : ""),
+        ]
+        if t.audio == 0 {
+            lines.append(" audio: off in the library ")
+        } else {
+            lines.append(String(format: " audio: %llu packets  %llu decoded  %llu errors ", t.audio_packets, t.audio_frames, t.audio_errors))
+            lines.append(String(format: " played %.1f s  engine %@  %ld renders ", Double(t.audio_played) / 48_000,
+                                a.running ? "running" : "stopped", a.renders))
+        }
+        text = lines.joined(separator: "\n")
+    }
+}
+
 // MARK: - Audio: AVAudioEngine pulls 48 kHz stereo from the library
 
 /// The library decodes the stream's Opus into a ring (TELECONS_CLIENT_APP_AUDIO); a source

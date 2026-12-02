@@ -160,17 +160,7 @@ final class StreamViewController: UIViewController {
         ])
         mouseBadge.isHidden = !Telecons.shared.gamepadMouse
 
-        statsLabel.numberOfLines = 0
-        statsLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        statsLabel.textColor = .white
-        statsLabel.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.isHidden = true
-        view.addSubview(statsLabel)
-        NSLayoutConstraint.activate([
-            statsLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-            statsLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-        ])
+        stats.attach(to: view)
         addKeyCommand(UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(toggleStats)))
         let stats = UITapGestureRecognizer(target: self, action: #selector(toggleStats))
         stats.numberOfTouchesRequired = 4
@@ -181,38 +171,8 @@ final class StreamViewController: UIViewController {
     private var cursorLink: CADisplayLink?
 
     // Stats overlay (Cmd-I, or a four-finger tap): video and audio, once a second.
-    private let statsLabel = UILabel()
-    private var statsTimer: Timer?
-
-    @objc private func toggleStats() {
-        if statsTimer != nil {
-            statsTimer?.invalidate()
-            statsTimer = nil
-            statsLabel.isHidden = true
-            return
-        }
-        statsLabel.isHidden = false
-        updateStats()
-        statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.updateStats() }
-    }
-
-    private func updateStats() {
-        guard let t = Telecons.shared.telemetry() else { statsLabel.text = " no session "; return }
-        let a = Telecons.shared.audio
-        var lines = [
-            String(format: " %ux%u  %llu frames  %llu lost  rtt %.1f ms%@ ", t.width, t.height, t.frames, t.frames_lost,
-                   Double(t.rtt_us) / 1000, t.flags & UInt32(TELECONS_TELEMETRY_RELAYED) != 0 ? "  relayed" : ""),
-        ]
-        if t.audio == 0 {
-            lines.append(" audio: off in the library ")
-        } else {
-            // packets: from the host; decoded: into the ring; played: read by the engine as audio.
-            lines.append(String(format: " audio: %llu packets  %llu decoded  %llu errors ", t.audio_packets, t.audio_frames, t.audio_errors))
-            lines.append(String(format: " played %.1f s  engine %@  %ld renders ", Double(t.audio_played) / 48_000,
-                                a.running ? "running" : "stopped", a.renders))
-        }
-        statsLabel.text = lines.joined(separator: "\n")
-    }
+    private let stats = StatsOverlay(fontSize: 12)
+    @objc private func toggleStats() { stats.toggle() }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -254,8 +214,7 @@ final class StreamViewController: UIViewController {
     }
 
     @objc private func leave() {
-        statsTimer?.invalidate()
-        statsTimer = nil
+        stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
         Gamepads.shared.stop()
