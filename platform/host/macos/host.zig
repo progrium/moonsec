@@ -557,6 +557,8 @@ pub const Audio = struct {
         c.mh_audio_stats(self.audio, &st);
         if (st.buffers > 0) {
             log.info("system audio: {d} buffers in the first 5 s", .{st.buffers});
+        } else if (st.rejected > 0 and st.bad_status != 0) {
+            log.err("system audio: {d} buffers whose samples CoreMedia would not give (OSStatus {d})", .{ st.rejected, st.bad_status });
         } else if (st.rejected > 0) {
             log.err("system audio: {d} buffers in a format this can't use (format 0x{x}, flags 0x{x}, {d} bits)", .{ st.rejected, st.bad_format_id, st.bad_flags, st.bad_bits });
         } else {
