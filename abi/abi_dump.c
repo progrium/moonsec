@@ -210,6 +210,8 @@ static void dump(void) {
     F(telecons_event, input);
     F(telecons_event, peer_id);
     F(telecons_event, peer_name);
+    F(telecons_event, end_detail);
+    F(telecons_event, end_detail_reserved);
     S(telecons_loopback_config);
     F(telecons_loopback_config, struct_size);
     F(telecons_loopback_config, profile);
@@ -307,6 +309,10 @@ static void dump(void) {
     K(TELECONS_END_TIMEOUT);
     K(TELECONS_END_TRANSPORT);
     K(TELECONS_END_FAILED);
+    K(TELECONS_BYE_DONE);
+    K(TELECONS_BYE_QUIT);
+    K(TELECONS_BYE_ERROR);
+    K(TELECONS_BYE_SOURCE_CLOSED);
     K(TELECONS_STAGE_CAPTURE);
     K(TELECONS_STAGE_ENCODE);
     K(TELECONS_STAGE_NETWORK);

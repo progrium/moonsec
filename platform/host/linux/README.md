@@ -66,7 +66,9 @@ captured output's size, so absolute positions land on the captured pixels.
 - **Errors.** No session bus, no portal or no PipeWire: `error.Unsupported`. The user
   cancelled: `error.Unsupported` (logged as cancelled). The session closed or the stream
   ended (monitor unplugged, sharing revoked): `error.DeviceLost`, and `start` again
-  (silently, with a restore token).
+  (silently, with a restore token). While a window is shared, the compositor ends the stream or the
+  session when the window closes: `acquire` stops and returns `error.Closed` instead,
+  and the app ends the session with a `source_closed` bye.
 
 ### Unattended hosts: restore tokens
 

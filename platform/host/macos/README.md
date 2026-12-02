@@ -100,6 +100,9 @@ window's frame where it is at that moment (`mh_input_set_window`). With
 `CaptureConfig.focus_window` (the app sets it when a session starts), `start` brings the
 window forward (`mh_window_focus`): its app frontmost and the window raised and made main
 through Accessibility, or the app activated with AppKit when Accessibility is not granted.
+The same check, at any size, sees the window close: once the window server no longer
+lists it, `acquire` stops the stream and returns `error.Closed` (also when the stream
+stopped first), and the app ends the session with a `source_closed` bye.
 
 ## Displays
 

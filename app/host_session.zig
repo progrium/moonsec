@@ -256,6 +256,8 @@ pub const HostSession = struct {
     state: State = .waiting,
     end: End = .none,
     reason: []const u8 = "",
+    /// The reason our byes carry (`closeFor`), or the client's bye said (`client_bye`).
+    bye_reason: wire.ByeReason = .done,
     stats: Stats = .{},
     path: pipe_mod.PathStats = .{},
 
@@ -266,6 +268,7 @@ pub const HostSession = struct {
     in_encoder: bool = false,
     byes_left: u8 = 0,
     next_bye: Micros = 0,
+    close_why: []const u8 = "closed",
     last_pacing: u64 = 0,
     /// Host minus client clock, from the client's reports.
     offset: ?Micros = null,
@@ -431,10 +434,18 @@ pub const HostSession = struct {
 
     /// Leave: send byes, then end.
     pub fn close(s: *HostSession, now: Micros) void {
+        s.closeFor(now, .done, "closed");
+    }
+
+    /// Leave with a reason the client hears in its bye (`source_closed`: the shared window
+    /// went away) and `why` as this side's end reason.
+    pub fn closeFor(s: *HostSession, now: Micros, reason: wire.ByeReason, why: []const u8) void {
         if (s.state == .ended or s.byes_left > 0) return;
+        s.bye_reason = reason;
+        s.close_why = why;
         s.byes_left = s.cfg.byes;
         s.next_bye = now;
-        if (s.byes_left == 0) s.finish(.closed, "closed");
+        if (s.byes_left == 0) s.finish(.closed, why);
     }
 
     fn envSeq(s: *const HostSession) u32 {
@@ -576,10 +587,10 @@ pub const HostSession = struct {
         s.onPathState(now);
         s.pumpTiles(now);
         if (s.byes_left > 0 and now >= s.next_bye) {
-            s.sendOther(.control_fast, @backingInt(wire.Kind.bye), &.{@backingInt(wire.ByeReason.done)}, now);
+            s.sendOther(.control_fast, @backingInt(wire.Kind.bye), &.{@backingInt(s.bye_reason)}, now);
             s.byes_left -= 1;
             s.next_bye = now + s.cfg.bye_interval_us;
-            if (s.byes_left == 0) return s.finish(.closed, "closed");
+            if (s.byes_left == 0) return s.finish(.closed, s.close_why);
         }
         if (s.state == .streaming and s.byes_left == 0 and now >= s.next_resend) {
             if (s.unacked()) {
@@ -791,7 +802,10 @@ pub const HostSession = struct {
                         s.stats.malformed += 1;
                         return;
                     }, now),
-                    .bye => if (s.state != .waiting) s.finish(.client_bye, "client left"),
+                    .bye => if (s.state != .waiting) {
+                        s.bye_reason = if (payload.len > 0) @fromBackingInt(payload[0]) else .done;
+                        s.finish(.client_bye, "client left");
+                    },
                     .select_display => {
                         const sel = display_mod.SelectDisplay.decode(payload) orelse {
                             s.stats.malformed += 1;

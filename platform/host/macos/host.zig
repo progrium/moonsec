@@ -162,23 +162,34 @@ pub const Capture = struct {
 
     const window_check_us = 250_000;
 
-    /// A window captured at its own size: when it has been resized, ask SCK for frames
-    /// of its new size (the app sees a new frame size and reconfigures the encoder).
-    fn followWindow(self: *Capture) void {
-        if (self.cfg.window == 0 or self.cfg.width != 0 or self.cfg.height != 0) return;
+    /// Sharing a window: `error.Closed` once it is gone (the app ends the session). And
+    /// when it is captured at its own size and has been resized, ask SCK for frames of
+    /// its new size (the app sees a new frame size and reconfigures the encoder).
+    fn followWindow(self: *Capture) api.Error!void {
+        if (self.cfg.window == 0) return;
         const now = nowUs();
         if (now < self.next_window_check_us) return;
         self.next_window_check_us = now + window_check_us;
         var w: u32 = 0;
         var h: u32 = 0;
-        // Gone: the stream stops too, and acquire reports that.
-        if (c.mh_window_pixels(@intCast(self.cfg.window), &w, &h) != c.MH_OK) return;
+        const rc = c.mh_window_pixels(@intCast(self.cfg.window), &w, &h);
+        if (rc == c.MH_ERR_DEVICE_LOST) return self.windowGone();
+        if (rc != c.MH_OK) return;
+        if (self.cfg.width != 0 or self.cfg.height != 0) return;
         if (w == self.size.width and h == self.size.height) return;
         if (c.mh_capture_update(self.cap, w, h, 0) != c.MH_OK) {
             log.warn("window resized to {d}x{d}; capture kept {d}x{d}: {s}", .{ w, h, self.size.width, self.size.height, lastError() });
             return;
         }
         self.size = .{ .width = w, .height = h };
+    }
+
+    /// The shared window is gone: stop capturing and say so once; `acquire` reports
+    /// `error.Closed` from here on.
+    fn windowGone(self: *Capture) api.Error {
+        log.info("window {d} is gone; stopping capture", .{self.cfg.window});
+        self.stop();
+        return error.Closed;
     }
 
     /// The active displays (`CaptureConfig.display` is the index in this list, 0 = main).
@@ -188,12 +199,15 @@ pub const Capture = struct {
 
     pub fn acquire(self: *Capture, timeout_us: api.Micros) api.Error!?api.CapturedFrame {
         if (!self.started) return error.Closed;
-        self.followWindow();
+        try self.followWindow();
         const start_us = nowUs();
         var f: c.mh_frame = undefined;
         const rc = c.mh_capture_acquire(self.cap, timeout_us, &f);
         if (rc == c.MH_TIMEOUT) return null;
         if (rc == c.MH_ERR_DEVICE_LOST) {
+            // A shared window that closed stops the stream too: that is the end, not
+            // something a restart fixes.
+            if (self.cfg.window != 0 and !windowExists(@intCast(self.cfg.window))) return self.windowGone();
             // The stream stopped (display reconfigured, sleep): start it again once and
             // report no frame; a second failure is the app's to handle.
             log.info("capture stream stopped ({s}); restarting", .{lastError()});
@@ -291,6 +305,13 @@ pub fn listDisplays(out: []api.DisplayInfo) api.Error!usize {
 /// The windows ScreenCaptureKit can capture: normal on-screen windows of other apps, in
 /// SCK's order. Ids are CGWindowIDs (what `CaptureConfig.window` takes); frames are in
 /// points on the global display space. Needs Screen Recording permission.
+/// Whether window `id` is still on the window server (minimized and hidden count).
+fn windowExists(id: u32) bool {
+    var w: u32 = 0;
+    var h: u32 = 0;
+    return c.mh_window_pixels(id, &w, &h) != c.MH_ERR_DEVICE_LOST;
+}
+
 pub fn listWindows(out: []api.WindowInfo) api.Error!usize {
     var buf: [256]c.mh_window_info = undefined;
     var total: u32 = 0;

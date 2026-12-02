@@ -318,3 +318,13 @@ test "tiles to several clients: encoded once, each exact, a late joiner gets the
     // One engine for the one encode: members share its tiles.
     try testing.expect(r.host.tiles_encoded > 0 and r.host.tiles_encoded < sent);
 }
+
+test "the shared window closing ends every member's session with the reason" {
+    const r = try runShow(.{ .seed = 1, .seconds = 6, .window_closes_at_us = 1_000_000, .clients = &.{ .{ .name = "Alice" }, .{ .name = "Bob" } } });
+    errdefer show(&r);
+    for (r.clients[0..2]) |c| {
+        try testing.expectEqualStrings("host_bye", c.end);
+        try testing.expectEqual(@import("wire.zig").ByeReason.source_closed, c.bye_reason);
+        try testing.expect(c.presented > 0 and c.presented < 2 * 60);
+    }
+}

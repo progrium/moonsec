@@ -418,6 +418,12 @@ TELECONS_API telecons_status telecons_client_connect_loopback(telecons_client *c
 #define TELECONS_END_TRANSPORT 4    /* the connection closed */
 #define TELECONS_END_FAILED 5       /* no common codec, backend failure, ... */
 
+/* Why a side said bye (telecons_event.end_detail with TELECONS_EVENT_SESSION_ENDED). */
+#define TELECONS_BYE_DONE 0          /* closed, no particular reason */
+#define TELECONS_BYE_QUIT 1          /* its user quit */
+#define TELECONS_BYE_ERROR 2         /* it failed */
+#define TELECONS_BYE_SOURCE_CLOSED 3 /* host: the window it shared closed, so the session ended */
+
 TELECONS_API int32_t telecons_session_state(telecons_session *session); /* TELECONS_STATE_*, or <0 */
 /* Close: say bye and end. The handle stays valid until released. */
 TELECONS_API telecons_status telecons_session_close(telecons_session *session);
@@ -569,6 +575,10 @@ typedef struct telecons_event {
     telecons_input input;
     char peer_id[72]; /* 64 hex digits */
     char peer_name[64];
+    /* Added after 1.0: a 1.0-sized struct ends before these. */
+    int32_t end_detail; /* TELECONS_EVENT_SESSION_ENDED: TELECONS_BYE_*, the peer's bye with
+                           TELECONS_END_PEER_CLOSED or this side's with TELECONS_END_CLOSED; 0 otherwise */
+    uint32_t end_detail_reserved;
 } telecons_event;
 
 /* Take the oldest event: 1 if `*event` was filled, 0 if the queue is empty,

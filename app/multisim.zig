@@ -12,6 +12,7 @@ const pipe_mod = @import("pipe");
 const apps = @import("apps.zig");
 const simrun = @import("simrun.zig");
 const multi_host = @import("multi_host.zig");
+const wire = @import("wire.zig");
 
 const multi = core.multi;
 const Micros = i64;
@@ -81,6 +82,9 @@ pub const Options = struct {
     tiles: bool = false,
     text: ?synthetic.TextPanel = null,
     still: []const synthetic.Capture.StillWindow = &.{},
+    /// The host shares a window (as far as the app knows) that closes at this time (0:
+    /// never): every member's session ends with the reason in its bye.
+    window_closes_at_us: Micros = 0,
 };
 
 pub const ClientResult = struct {
@@ -96,6 +100,7 @@ pub const ClientResult = struct {
     retransmits: u64 = 0,
     parity_shards: u64 = 0,
     end: []const u8 = "",
+    bye_reason: wire.ByeReason = .done,
     /// From the client's roster view at the end of the run, before anyone left; the most
     /// members any roster listed.
     have_input: bool = false,
@@ -281,6 +286,9 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
         .session = .{ .rate_control = o.rate_control, .loss_policy = o.loss_policy },
     }, .{ .roster = o.roster, .rate = o.rate, .intersect_acks = o.intersect_acks });
     defer host.deinit();
+    // The synthetic capture shares displays only: the app is told it shares window 1.
+    if (o.window_closes_at_us > 0) host.opts.window = 1;
+    var window_closed = false;
     defer for (slots) |*s| {
         if (s.app) |*a| a.deinit();
         if (s.sc) |sc| sc.backend().deinit();
@@ -336,6 +344,10 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
                 },
                 .host_take => _ = host.m.hostGive(multi.host_id),
             }
+        }
+        if (o.window_closes_at_us > 0 and !window_closed and t >= o.window_closes_at_us) {
+            sh.capture.stop();
+            window_closed = true;
         }
         for (slots) |*s| try s.net.runUntil(t);
         host.tick();
@@ -403,6 +415,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
                 .retransmits = ps.retransmits,
                 .parity_shards = ps.parity_shards,
                 .end = @tagName(a.s.end),
+                .bye_reason = a.s.bye_reason,
                 .have_input = if (s.snap) |v| v.haveInput() else false,
                 .members_seen = s.most_members,
                 .rosters = s.view.stats.rosters,

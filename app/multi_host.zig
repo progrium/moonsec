@@ -29,10 +29,12 @@
 //! Sans-I/O like `HostSession`: `step(now)`, then `encodeParams` / `onEncoded` around each
 //! encode, and `popAction` for the injector.
 const std = @import("std");
+const log = std.log.scoped(.host);
 const core = @import("core");
 const api = @import("platform");
 const pipe_mod = @import("pipe");
 const host_session = @import("host_session.zig");
+const wire = @import("wire.zig");
 const apps = @import("apps.zig");
 const qprefine = @import("qprefine.zig");
 
@@ -249,6 +251,11 @@ pub const MultiHost = struct {
 
     pub fn close(m: *MultiHost, now: Micros) void {
         for (m.peers.items) |p| if (!p.left) p.s.close(now);
+    }
+
+    /// Every member leaves with `reason` in its byes (`HostSession.closeFor`).
+    pub fn closeFor(m: *MultiHost, now: Micros, reason: wire.ByeReason, why: []const u8) void {
+        for (m.peers.items) |p| if (!p.left) p.s.closeFor(now, reason, why);
     }
 
     pub fn step(m: *MultiHost, now: Micros) void {
@@ -704,7 +711,7 @@ pub const MultiHostApp = struct {
         a.network(a.be.clock.now());
         if (!a.m.streaming()) return;
         a.syncCaptureHdr(null);
-        const f = (a.grab(0, null) catch return) orelse return;
+        const f = (a.grab(0, null) catch |e| return a.onCaptureError(e, null)) orelse return;
         defer a.be.capture.release(&f);
         a.encodeOne(&f, null);
     }
@@ -802,13 +809,25 @@ pub const MultiHostApp = struct {
                 continue;
             }
             a.syncCaptureHdr(lock);
-            const f = (a.grab(interval, lock) catch {
+            const f = (a.grab(interval, lock) catch |e| {
+                a.onCaptureError(e, lock);
                 lock.io.sleep(.fromMilliseconds(2), .awake) catch {};
                 continue;
             }) orelse continue;
             a.encodeOne(&f, lock);
             a.be.capture.release(&f);
         }
+    }
+
+    /// `error.Closed` while sharing a window: the window is gone; every member leaves and
+    /// hears why (as `apps.HostApp`). Other errors are retried by the caller.
+    fn onCaptureError(a: *MultiHostApp, e: api.Error, lock: ?apps.Lock) void {
+        if (e != error.Closed or a.opts.window == 0) return;
+        if (lock) |l| l.lock();
+        defer if (lock) |l| l.unlock();
+        if (!a.m.streaming()) return;
+        log.info("the shared window closed; ending every member's session", .{});
+        a.m.closeFor(a.be.clock.now(), .source_closed, "the shared window closed");
     }
 
     fn grab(a: *MultiHostApp, timeout_us: Micros, lock: ?apps.Lock) api.Error!?api.CapturedFrame {

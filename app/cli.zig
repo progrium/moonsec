@@ -720,9 +720,16 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     var sessions: std.ArrayList(*c.telecons_session) = .empty;
     var ev = std.mem.zeroes(c.telecons_event);
     ev.struct_size = @sizeOf(c.telecons_event);
+    // The shared window closed: its sessions ended, and no client can stream it again.
+    var window_gone = false;
     while (!stop_requested.load(.acquire)) {
         if (end) |e| if (nowS(ctx.io) >= e) break;
         if (mode == .pair_only and !pairing_open) break;
+        if (window_gone and sessions.items.len == 0) {
+            try emit(ctx, "window_closed", .{}, "The shared window closed; stopping.", .{});
+            try w.flush();
+            break;
+        }
         while (try polled(abi.telecons_host_poll_event(host, &ev, 200))) {
             const peer = std.mem.sliceTo(&ev.peer_name, 0);
             const pid = std.mem.sliceTo(&ev.peer_id, 0);
@@ -739,8 +746,9 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                 c.TELECONS_EVENT_SESSION_ENDED => {
                     if (mode == .share) {
                         if (o.stats or o.verbose > 0) try hostStats(ctx, ev.session.?);
-                        try emit(ctx, "disconnected", .{ .peer = peer, .peer_id = pid, .reason = endReason(ev.code) }, "{f} disconnected ({s})", .{ Peer{ .name = peer, .short = short }, endReason(ev.code) });
+                        try emit(ctx, "disconnected", .{ .peer = peer, .peer_id = pid, .reason = endReason(ev.code, ev.end_detail) }, "{f} disconnected ({s})", .{ Peer{ .name = peer, .short = short }, endReason(ev.code, ev.end_detail) });
                     }
+                    if (ev.end_detail == c.TELECONS_BYE_SOURCE_CLOSED) window_gone = true;
                     for (sessions.items, 0..) |s, i| if (s == ev.session.?) {
                         _ = sessions.swapRemove(i);
                         break;
@@ -869,7 +877,11 @@ fn polled(r: i32) !bool {
     return r == 1;
 }
 
-fn endReason(code: i32) []const u8 {
+fn endReason(code: i32, detail: i32) []const u8 {
+    if (detail == c.TELECONS_BYE_SOURCE_CLOSED) return switch (code) {
+        c.TELECONS_END_PEER_CLOSED => "the host's shared window closed",
+        else => "the shared window closed",
+    };
     return switch (code) {
         c.TELECONS_END_CLOSED => "closed here",
         c.TELECONS_END_PEER_CLOSED => "closed by the other side",
@@ -1187,6 +1199,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     ev.struct_size = @sizeOf(c.telecons_event);
     var streaming = false;
     var ended: ?i32 = null;
+    var end_detail: i32 = c.TELECONS_BYE_DONE;
     var end: ?i64 = null;
     const give_up = nowS(ctx.io) + o.timeout_s;
     var next_stats = nowS(ctx.io) + 2;
@@ -1205,7 +1218,10 @@ fn connect(ctx: *Ctx, t: Target) !bool {
             },
             c.TELECONS_EVENT_FORMAT_CHANGED => try emit(ctx, "format", .{ .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "stream now {s} {d}x{d}", .{ codecName(ev.format.codec), ev.width, ev.height }),
             c.TELECONS_EVENT_PATH_CHANGED => try emit(ctx, "path", .{ .relayed = ev.code != 0 }, "path: {s}", .{if (ev.code != 0) "relayed" else "direct"}),
-            c.TELECONS_EVENT_SESSION_ENDED => ended = ev.code,
+            c.TELECONS_EVENT_SESSION_ENDED => {
+                ended = ev.code;
+                end_detail = ev.end_detail;
+            },
             c.TELECONS_EVENT_GAMEPAD_MODE => {
                 const mouse = ev.code == c.TELECONS_GAMEPAD_MOUSE;
                 try emit(ctx, "gamepad", .{ .mode = if (mouse) "mouse" else "pad" }, "gamepad: {s}{s}", .{
@@ -1223,7 +1239,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     }
     if (ended) |code| {
         if (o.stats or o.verbose > 0) try clientStats(ctx, session.?);
-        try emit(ctx, "ended", .{ .reason = endReason(code) }, "Session ended: {s}", .{endReason(code)});
+        try emit(ctx, "ended", .{ .reason = endReason(code, end_detail) }, "Session ended: {s}", .{endReason(code, end_detail)});
         return streaming and (code == c.TELECONS_END_PEER_CLOSED or code == c.TELECONS_END_CLOSED);
     }
     if (o.stats or o.verbose > 0) try clientStats(ctx, session.?);

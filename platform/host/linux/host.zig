@@ -250,7 +250,20 @@ pub const Capture = struct {
         const now = nowUs();
         if (now < self.next_poll_us) return;
         self.next_poll_us = now + std.time.us_per_s;
-        if (self.portal) |p| try check("ScreenCast session", c.mlh_portal_poll(p));
+        if (self.portal) |p| {
+            const rc = c.mlh_portal_poll(p);
+            if (rc == c.MLH_E_LOST and self.portal_window) return self.windowGone("the ScreenCast session closed");
+            try check("ScreenCast session", rc);
+        }
+    }
+
+    /// Sharing a window, the stream or the portal session ended: the compositor ends
+    /// them when the window closes (or the user stops sharing it). Stop capturing;
+    /// `acquire` reports `error.Closed` from here on and the app ends the session.
+    fn windowGone(self: *Capture, why: []const u8) api.Error {
+        log.info("the shared window is gone ({s}); stopping capture", .{why});
+        self.stop();
+        return error.Closed;
     }
 
     /// A new picture, or a repeat of the last one with the cursor moved (`repeat` set).
@@ -262,6 +275,7 @@ pub const Capture = struct {
         var f: c.mlh_frame = undefined;
         const rc = c.mlh_capture_acquire(h, timeout_us, &f);
         if (rc == c.MLH_TIMEOUT) return null;
+        if (rc == c.MLH_E_LOST and self.portal_window) return self.windowGone("the stream ended");
         try check("capture acquire", rc);
         self.out = f;
         return self.toFrame(&f, start_us);
