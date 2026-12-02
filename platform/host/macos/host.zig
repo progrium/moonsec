@@ -443,7 +443,7 @@ pub const Encoder = struct {
     pub fn configure(self: *Encoder, cfg: api.EncoderConfig) api.Error!void {
         if (!self.codecs.has(cfg.codec)) return error.Unsupported;
         const cp = self.caps();
-        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@intFromEnum(cfg.codec)).supports(cfg.format)) return error.Unsupported;
+        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@backingInt(cfg.codec)).supports(cfg.format)) return error.Unsupported;
         const ten = cfg.format.bit_depth == 10;
         var cc: c.mh_enc_config = .{
             .codec = if (cfg.codec == .hevc) c.MH_CODEC_HEVC else c.MH_CODEC_H264,
