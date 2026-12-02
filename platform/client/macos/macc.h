@@ -64,7 +64,17 @@ typedef struct macc_event {
     uint8_t repeat;
     uint8_t precise;
     uint8_t inverted;
-    uint8_t _pad[5];
+    /* Mouse events: x, y and view_w, view_h are set. */
+    uint8_t has_pos;
+    /* The pointer was captured (macc_window_set_mouse_captured) when the event came. */
+    uint8_t captured;
+    uint8_t _pad[3];
+    /* Mouse events: the pointer in the view, in points from its top left corner (outside
+     * it while a drag leaves the view), and the view's size in points. */
+    double x;
+    double y;
+    double view_w;
+    double view_h;
     /* NSEvent.timestamp on the macc_now_ns clock. */
     uint64_t time_ns;
 } macc_event;
@@ -84,7 +94,9 @@ void macc_window_destroy(macc_window *win);
 int macc_window_open(macc_window *win);
 /* Native fullscreen on, or back to the window. */
 void macc_window_set_fullscreen(macc_window *win, int on);
-/* Pointer lock: hide the cursor and detach it from the mouse (deltas keep coming). */
+/* Pointer lock: hide the cursor and detach it from the mouse (deltas keep coming). Mouse
+ * events after it carry `captured`. Not captured (the default), the cursor stays visible
+ * and is the pointer the user aims with: the client sends its position. */
 void macc_window_set_mouse_captured(macc_window *win, int on);
 /* Copies up to `max` queued event records into `out`, oldest first. The queue holds
  * 1024 records; beyond that the oldest are dropped and counted. */
@@ -96,8 +108,8 @@ void macc_window_size(macc_window *win, uint32_t *w, uint32_t *h);
  * Apps that don't run [NSApp run] call this from the main thread. */
 void macc_pump_events(void);
 /* Test hook: builds an NSEvent of `kind` (key down/up/flags changed with `key_code`
- * and `modifier_flags`, or a mouse move of dx, dy) and feeds it to the window's view
- * as AppKit would. Returns 1 when the view queued a record. */
+ * and `modifier_flags`, or a mouse move of dx, dy at the view's centre) and feeds it to
+ * the window's view as AppKit would. Returns 1 when the view queued a record. */
 int macc_window_inject(macc_window *win, uint32_t kind, uint16_t key_code, uint64_t modifier_flags, double dx,
                        double dy);
 

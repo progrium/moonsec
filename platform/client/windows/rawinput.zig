@@ -3,8 +3,15 @@
 //! The C side (rawinput.c) registers for keyboard and mouse Raw Input on the
 //! client window and hands over the RAWKEYBOARD / RAWMOUSE fields it reads
 //! from each WM_INPUT unchanged. This file is the pure part: scan codes to
-//! USB HID usages, button flags to button events, and calls on
+//! USB HID usages, button flags to button events, the cursor's place in the
+//! window to a position on the streamed picture, and calls on
 //! `core.input.Sender`. It builds and is tested on every OS.
+//!
+//! Pointer: the window's cursor stays visible over the video and is the pointer
+//! the user aims with, so motion and clicks go out as absolute positions
+//! (`mouseEventsAt`): the host's pointer lands under the local one whatever the
+//! window's size, the stream's resolution or either side's pointer acceleration.
+//! Raw deltas (`mouseEvents`) are for a captured pointer (games).
 //!
 //! Scan codes, not virtual keys: they name the physical key whatever the
 //! keyboard layout, which is what the host's SendInput (KEYEVENTF_SCANCODE)
@@ -193,6 +200,60 @@ pub fn mouseEvents(r: RawMouse, out: *[max_mouse_events]What) usize {
     return n;
 }
 
+/// The cursor when a mouse record came: its position in the window's client area (pixels,
+/// outside it while a drag leaves the window) and the client area's size.
+pub const Cursor = struct { x: i32, y: i32, view_w: u32, view_h: u32 };
+
+/// State for `mouseEventsAt`.
+pub const Pointer = struct {
+    /// Where the picture sits in the window (the presenter keeps it); null: the whole window.
+    letterbox: ?*const api.Letterbox = null,
+    /// Buttons held (bit 0 = button 1): a drag keeps sending positions outside the window.
+    buttons: u8 = 0,
+};
+
+/// `mouseEvents` with the pointer as positions on the picture: motion, and a press or
+/// release, send where `cursor` is (a click's position before its button, so it lands
+/// where the cursor is) instead of the record's deltas. Outside the client area nothing
+/// is sent unless a button is held (a drag), which clamps to the picture's edge. With
+/// no cursor (the window is not in the foreground) motion is dropped.
+pub fn mouseEventsAt(p: *Pointer, r: RawMouse, cursor: ?Cursor, out: *[max_mouse_events]What) usize {
+    var n: usize = 0;
+    var pressed: u8 = 0;
+    var released: u8 = 0;
+    for (button_bits, 0..) |bits, i| {
+        if (r.button_flags & bits[0] != 0) pressed |= @as(u8, 1) << @intCast(i);
+        if (r.button_flags & bits[1] != 0) released |= @as(u8, 1) << @intCast(i);
+    }
+    const moved = r.flags & mouse_move_absolute != 0 or r.last_x != 0 or r.last_y != 0;
+    p.buttons |= pressed;
+    if (cursor) |cur| if (moved or pressed | released != 0) {
+        const inside = cur.x >= 0 and cur.y >= 0 and cur.x < cur.view_w and cur.y < cur.view_h;
+        if (inside or p.buttons != 0) {
+            // Pixel centres: a cursor on the last column is the picture's right edge.
+            const x = @as(f64, @floatFromInt(cur.x)) + 0.5;
+            const y = @as(f64, @floatFromInt(cur.y)) + 0.5;
+            const vw: f64 = @floatFromInt(cur.view_w);
+            const vh: f64 = @floatFromInt(cur.view_h);
+            const a = if (p.letterbox) |l| l.toAbs(x, y, vw, vh) else api.Letterbox.mapAbs(x, y, vw, vh, 0, 0);
+            if (a) |v| {
+                out[n] = .{ .move_abs = .{ .x = v.x, .y = v.y } };
+                n += 1;
+            }
+        }
+    };
+    p.buttons &= ~released;
+    // Buttons and wheels as `mouseEvents` gives them, without its motion.
+    var rest: [max_mouse_events]What = undefined;
+    var still = r;
+    still.flags &= ~mouse_move_absolute;
+    still.last_x = 0;
+    still.last_y = 0;
+    const k = mouseEvents(still, &rest);
+    @memcpy(out[n .. n + k], rest[0..k]);
+    return n + k;
+}
+
 fn clampAbs(v: i32) u16 {
     return @intCast(std.math.clamp(v, 0, 65535));
 }
@@ -273,6 +334,48 @@ test "mouse: absolute devices clamp to 0..65535" {
     try testing.expectEqual(@as(u16, 65535), out[0].move_abs.x);
     try testing.expectEqual(@as(u16, 0), out[0].move_abs.y);
     try testing.expectEqual(@as(u16, 4), out[1].button.code); // back
+}
+
+test "mouse at the cursor: positions on the picture, clicks where the cursor is" {
+    var lb: api.Letterbox = .{};
+    lb.setPicture(1920, 1080); // 16:9 in a 800x600 client area: bars of 75 above and below
+    var p: Pointer = .{ .letterbox = &lb };
+    var out: [max_mouse_events]What = undefined;
+    const at = struct {
+        fn f(x: i32, y: i32) Cursor {
+            return .{ .x = x, .y = y, .view_w = 800, .view_h = 600 };
+        }
+    }.f;
+    // Motion: the cursor's position, whatever the deltas (acceleration doesn't matter).
+    var n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0, .button_data = 0, .last_x = 40, .last_y = 0 }, at(400, 300), &out);
+    try testing.expectEqual(@as(usize, 1), n);
+    // Pixel (400, 300)'s centre, half a pixel right of and below the middle.
+    try testing.expectEqual(What{ .move_abs = .{ .x = 32808, .y = 32840 } }, out[0]);
+    // Over the bar: the picture's top edge.
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0, .button_data = 0, .last_x = 0, .last_y = -3 }, at(0, 10), &out);
+    try testing.expectEqual(What{ .move_abs = .{ .x = 41, .y = 0 } }, out[0]);
+    // Outside the window, nothing held: nothing.
+    try testing.expectEqual(@as(usize, 0), mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0, .button_data = 0, .last_x = 5, .last_y = 0 }, at(900, 300), &out));
+    // A press with no motion still says where; then the button.
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0x0001, .button_data = 0, .last_x = 0, .last_y = 0 }, at(200, 300), &out);
+    try testing.expectEqual(@as(usize, 2), n);
+    try testing.expectEqual(What{ .move_abs = .{ .x = 16425, .y = 32840 } }, out[0]);
+    try testing.expectEqual(What{ .button = .{ .code = 1, .down = true } }, out[1]);
+    // Dragged out of the window: clamped to the edge, through the release.
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0, .button_data = 0, .last_x = 300, .last_y = 0 }, at(1200, 300), &out);
+    try testing.expectEqual(What{ .move_abs = .{ .x = 65535, .y = 32840 } }, out[0]);
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0x0002, .button_data = 0, .last_x = 0, .last_y = 0 }, at(1200, 299), &out);
+    try testing.expectEqual(@as(usize, 2), n);
+    try testing.expectEqual(What{ .button = .{ .code = 1, .down = false } }, out[1]);
+    try testing.expectEqual(@as(usize, 0), mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0, .button_data = 0, .last_x = 5, .last_y = 0 }, at(1200, 299), &out));
+    // Wheel only: no position.
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = ri_mouse_wheel, .button_data = 120, .last_x = 0, .last_y = 0 }, at(400, 300), &out);
+    try testing.expectEqual(@as(usize, 1), n);
+    try testing.expectEqual(@as(i32, 120), out[0].scroll.dy);
+    // Not in the foreground (no cursor): buttons and wheel only.
+    n = mouseEventsAt(&p, .{ .flags = 0, .button_flags = 0x0001, .button_data = 0, .last_x = 9, .last_y = 9 }, null, &out);
+    try testing.expectEqual(@as(usize, 1), n);
+    try testing.expectEqual(What{ .button = .{ .code = 1, .down = true } }, out[0]);
 }
 
 test "every button flag produces its event" {

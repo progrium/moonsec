@@ -4,8 +4,16 @@
 //! keyboard, mouse and scroll NSEvent the client view receives into a
 //! `macc_event` and queues it. This file is the pure part: macOS virtual key
 //! codes to USB HID usages, modifier-flag changes to key downs and ups,
+//! the pointer's place in the view to a position on the streamed picture, and
 //! fractional mouse and trackpad deltas to whole counts. It builds and is
 //! tested on every OS.
+//!
+//! Pointer: while the mouse is not captured the Mac's own cursor stays visible
+//! over the video and is the pointer the user aims with, so motion and clicks go
+//! out as absolute positions (`move_abs`) through the window's letterbox: the
+//! host's pointer lands under the local one whatever the window's size, the
+//! stream's resolution or the host's pointer acceleration. Captured (pointer
+//! lock, for games), motion goes out as deltas (`move_rel`).
 //!
 //! Virtual key codes (kVK_*), not characters: they name the physical key
 //! whatever the keyboard layout, which is what the host's injector and HID
@@ -43,6 +51,12 @@ pub const Record = struct {
     /// Mouse: NSEvent.deltaX/Y. Scroll: NSEvent.scrollingDeltaX/Y.
     dx: f64 = 0,
     dy: f64 = 0,
+    /// Mouse: where the pointer is in the view, in points from its top left corner
+    /// (outside the view while dragging out of it), and the view's size; null when
+    /// unknown.
+    pos: ?Pos = null,
+    /// The pointer was captured (`macc_window_set_mouse_captured`) when this came.
+    captured: bool = false,
     /// Scroll: hasPreciseScrollingDeltas (trackpad, Magic Mouse: points, not lines).
     precise: bool = false,
     /// Scroll: isDirectionInvertedFromDevice ("natural" scrolling on).
@@ -115,6 +129,8 @@ const modifiers = [_]struct { u16, u64, u64 }{
 
 const caps_lock_code: u16 = 0x39;
 
+pub const Pos = struct { x: f64, y: f64, view_w: f64, view_h: f64 };
+
 /// State across events: which modifier keys are down (flags-changed events
 /// say only what the flags are now) and the fractions of motion and scroll
 /// not sent yet.
@@ -125,6 +141,22 @@ pub const State = struct {
     rem_y: f64 = 0,
     scroll_rem_x: f64 = 0,
     scroll_rem_y: f64 = 0,
+    /// Mouse buttons held (bit = NSEvent.buttonNumber): a drag keeps sending positions
+    /// after the pointer leaves the view.
+    buttons: u32 = 0,
+    /// Where the picture sits in the view (the presenter keeps it); null: the whole view.
+    letterbox: ?*const api.Letterbox = null,
+
+    /// The absolute position for a mouse record, or null when it should go as deltas
+    /// (captured, no position) or not at all (moving outside the view, no button held).
+    fn absolute(s: *const State, r: Record) ?api.Letterbox.Abs {
+        if (r.captured) return null;
+        const p = r.pos orelse return null;
+        const inside = p.x >= 0 and p.y >= 0 and p.x <= p.view_w and p.y <= p.view_h;
+        if (!inside and s.buttons == 0) return null;
+        if (s.letterbox) |l| return l.toAbs(p.x, p.y, p.view_w, p.view_h);
+        return api.Letterbox.mapAbs(p.x, p.y, p.view_w, p.view_h, 0, 0);
+    }
 
     /// Whether a flags-changed event for modifier `i` means it went down. With
     /// device-dependent bits present (real keyboards) they say it; synthetic
@@ -138,7 +170,8 @@ pub const State = struct {
     }
 };
 
-/// Most events one record can produce (Caps Lock: down and up).
+/// Most events one record can produce (Caps Lock: down and up; a click: the
+/// position, then the button).
 pub const max_events = 2;
 
 /// Wheel units per line of scroll (one notch), as on Windows.
@@ -152,9 +185,14 @@ pub const points_per_line = 10.0;
 /// Caps Lock reports a flags change on each press and nothing on release, so
 /// each change goes out as a down then an up, which toggles the host's lock.
 ///
-/// Motion: NSEvent deltas are points and may be fractional (high-resolution
-/// mice and trackpads); fractions carry over to the next event so slow motion
-/// isn't lost. Positive dy is down, as with Raw Input.
+/// Motion and clicks, not captured: the position on the picture (`move_abs`),
+/// a click's before its button so it lands where the cursor is. Motion outside
+/// the view is dropped unless a button is held (a drag), which clamps to the
+/// picture's edge.
+///
+/// Motion, captured or without a position: NSEvent deltas are points and may be
+/// fractional (high-resolution mice and trackpads); fractions carry over to the
+/// next event so slow motion isn't lost. Positive dy is down, as with Raw Input.
 ///
 /// Scroll: 120 per line, positive away from the user (dy) or to the right
 /// (dx), the Windows wheel convention. NSEvent's deltas are positive for up
@@ -189,10 +227,24 @@ pub fn translate(s: *State, r: Record, out: *[max_events]What) usize {
         },
         .mouse_down, .mouse_up => {
             if (r.button > 31) return 0;
-            out[0] = .{ .button = .{ .code = r.button + 1, .down = r.kind == .mouse_down } };
-            return 1;
+            const down = r.kind == .mouse_down;
+            const bit = @as(u32, 1) << @intCast(r.button);
+            if (down) s.buttons |= bit;
+            var n: usize = 0;
+            if (s.absolute(r)) |a| {
+                out[n] = .{ .move_abs = .{ .x = a.x, .y = a.y } };
+                n += 1;
+            }
+            if (!down) s.buttons &= ~bit;
+            out[n] = .{ .button = .{ .code = r.button + 1, .down = down } };
+            return n + 1;
         },
         .mouse_move => {
+            if (s.absolute(r)) |a| {
+                out[0] = .{ .move_abs = .{ .x = a.x, .y = a.y } };
+                return 1;
+            }
+            if (!r.captured and r.pos != null) return 0;
             const dx = take(&s.rem_x, r.dx);
             const dy = take(&s.rem_y, r.dy);
             if (dx == 0 and dy == 0) return 0;
@@ -307,6 +359,50 @@ test "Caps Lock: each change is a press and release" {
     try testing.expectEqual(What{ .key = .{ .code = 0x39, .down = true } }, out[0]);
     try testing.expectEqual(What{ .key = .{ .code = 0x39, .down = false } }, out[1]);
     try testing.expectEqual(@as(usize, 2), translate(&s, .{ .kind = .flags_changed, .key_code = 0x39, .modifier_flags = 0 }, &out));
+}
+
+fn at(x: f64, y: f64) Pos {
+    return .{ .x = x, .y = y, .view_w = 800, .view_h = 600 };
+}
+
+test "not captured: motion and clicks are positions on the picture" {
+    var lb: api.Letterbox = .{};
+    lb.setPicture(1920, 1080); // 16:9 in 800x600 points: bars of 75 above and below
+    var s: State = .{ .letterbox = &lb };
+    // Deltas are ignored: the position is what counts (no acceleration on either side).
+    try testing.expectEqual(What{ .move_abs = .{ .x = 32768, .y = 32768 } }, one(&s, .{ .kind = .mouse_move, .dx = 99, .dy = 99, .pos = at(400, 300) }).?);
+    try testing.expectEqual(What{ .move_abs = .{ .x = 0, .y = 0 } }, one(&s, .{ .kind = .mouse_move, .pos = at(0, 75) }).?);
+    // Over the bar: the picture's edge.
+    try testing.expectEqual(What{ .move_abs = .{ .x = 65535, .y = 65535 } }, one(&s, .{ .kind = .mouse_move, .pos = at(800, 590) }).?);
+    // Outside the view with no button held: nothing.
+    try testing.expect(one(&s, .{ .kind = .mouse_move, .dx = 5, .pos = at(900, 300) }) == null);
+
+    // A click: the position first, then the button.
+    var out: [max_events]What = undefined;
+    try testing.expectEqual(@as(usize, 2), translate(&s, .{ .kind = .mouse_down, .button = 0, .pos = at(200, 300) }, &out));
+    try testing.expectEqual(What{ .move_abs = .{ .x = 16384, .y = 32768 } }, out[0]);
+    try testing.expectEqual(What{ .button = .{ .code = 1, .down = true } }, out[1]);
+    // Dragging out of the view keeps following, clamped to the edge, until the release.
+    try testing.expectEqual(What{ .move_abs = .{ .x = 65535, .y = 32768 } }, one(&s, .{ .kind = .mouse_move, .pos = at(1200, 300) }).?);
+    try testing.expectEqual(@as(usize, 2), translate(&s, .{ .kind = .mouse_up, .button = 0, .pos = at(1300, 300) }, &out));
+    try testing.expectEqual(What{ .move_abs = .{ .x = 65535, .y = 32768 } }, out[0]);
+    try testing.expectEqual(What{ .button = .{ .code = 1, .down = false } }, out[1]);
+    // Released: outside the view is ignored again.
+    try testing.expect(one(&s, .{ .kind = .mouse_move, .pos = at(1300, 300) }) == null);
+}
+
+test "not captured, no picture yet: the whole view" {
+    var s: State = .{};
+    try testing.expectEqual(What{ .move_abs = .{ .x = 65535, .y = 0 } }, one(&s, .{ .kind = .mouse_move, .pos = at(800, 0) }).?);
+}
+
+test "captured: motion is deltas, clicks have no position" {
+    var lb: api.Letterbox = .{};
+    var s: State = .{ .letterbox = &lb };
+    try testing.expectEqual(What{ .move_rel = .{ .dx = 7, .dy = -3 } }, one(&s, .{ .kind = .mouse_move, .dx = 7, .dy = -3, .pos = at(400, 300), .captured = true }).?);
+    var out: [max_events]What = undefined;
+    try testing.expectEqual(@as(usize, 1), translate(&s, .{ .kind = .mouse_down, .button = 1, .pos = at(400, 300), .captured = true }, &out));
+    try testing.expectEqual(What{ .button = .{ .code = 2, .down = true } }, out[0]);
 }
 
 test "mouse buttons are 1-based" {

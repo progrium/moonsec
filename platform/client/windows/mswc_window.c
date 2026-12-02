@@ -105,6 +105,17 @@ static void on_input(mswc_window *win, HRAWINPUT h) {
         r.mouse_button_data = buf.ri.data.mouse.usButtonData;
         r.mouse_last_x = buf.ri.data.mouse.lLastX;
         r.mouse_last_y = buf.ri.data.mouse.lLastY;
+        /* Where the cursor is now: the system moved it for this input before posting
+         * WM_INPUT. Only in the foreground; a background window (RIDEV_INPUTSINK) must
+         * not move the host's pointer. */
+        POINT pt;
+        if (GetForegroundWindow() == win->hwnd && GetCursorPos(&pt) && ScreenToClient(win->hwnd, &pt)) {
+            r.cursor_x = pt.x;
+            r.cursor_y = pt.y;
+            r.view_w = (uint32_t)win->w;
+            r.view_h = (uint32_t)win->h;
+            r.has_cursor = r.view_w > 0 && r.view_h > 0;
+        }
     } else {
         return;
     }

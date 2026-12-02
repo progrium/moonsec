@@ -37,6 +37,15 @@ typedef struct mswc_raw {
     uint16_t _pad;
     int32_t mouse_last_x;
     int32_t mouse_last_y;
+    /* Mouse records while the window is in the foreground (has_cursor): the cursor in the
+     * client area, in pixels (outside it while a drag leaves the window), and the client
+     * area's size. */
+    int32_t cursor_x;
+    int32_t cursor_y;
+    uint32_t view_w;
+    uint32_t view_h;
+    uint32_t has_cursor;
+    uint32_t _pad2;
     /* QueryPerformanceCounter, in ns (msw_qpc_ns), when the message was read. */
     uint64_t time_ns;
 } mswc_raw;

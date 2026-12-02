@@ -753,6 +753,54 @@ pub const InputEvent = struct {
     };
 };
 
+/// Where the picture sits in a client's window, for turning a local pointer position into
+/// a `move_abs`. The presenter draws the stream fitted inside the window with its aspect
+/// kept (black bars on two sides); a point over the picture maps to 0..65535 across it, so
+/// the host's pointer lands where the local one is, whatever the window's size, the
+/// stream's resolution or the host's pointer acceleration.
+///
+/// The presenter writes the picture's size on its thread (`setPicture`), the input source
+/// reads it on another (`toAbs`).
+pub const Letterbox = struct {
+    /// (width << 32) | height of the last picture presented; 0 until one.
+    picture: std.atomic.Value(u64) = .init(0),
+
+    pub const Abs = struct { x: u16, y: u16 };
+
+    pub fn setPicture(l: *Letterbox, width: u32, height: u32) void {
+        const v = (@as(u64, width) << 32) | height;
+        if (l.picture.load(.monotonic) != v) l.picture.store(v, .monotonic);
+    }
+
+    /// `x`, `y` in a view of `view_w` x `view_h` (any one unit, origin top left) to the
+    /// position on the picture letterboxed in it. Points over the bars or outside the view
+    /// clamp to the picture's nearest edge. Before any picture the whole view is the
+    /// picture. null for an empty view.
+    pub fn toAbs(l: *const Letterbox, x: f64, y: f64, view_w: f64, view_h: f64) ?Abs {
+        const p = l.picture.load(.monotonic);
+        return mapAbs(x, y, view_w, view_h, @floatFromInt(p >> 32), @floatFromInt(p & 0xFFFF_FFFF));
+    }
+
+    /// `toAbs` for a picture of `pic_w` x `pic_h` (0: unknown, the whole view).
+    pub fn mapAbs(x: f64, y: f64, view_w: f64, view_h: f64, pic_w: f64, pic_h: f64) ?Abs {
+        if (!(view_w > 0 and view_h > 0) or !std.math.isFinite(x) or !std.math.isFinite(y)) return null;
+        var rw = view_w;
+        var rh = view_h;
+        if (pic_w > 0 and pic_h > 0) {
+            const scale = @min(view_w / pic_w, view_h / pic_h);
+            rw = pic_w * scale;
+            rh = pic_h * scale;
+        }
+        const x0 = (view_w - rw) / 2;
+        const y0 = (view_h - rh) / 2;
+        return .{ .x = unit((x - x0) / rw), .y = unit((y - y0) / rh) };
+    }
+
+    fn unit(f: f64) u16 {
+        return @intFromFloat(@round(std.math.clamp(f, 0, 1) * 65535));
+    }
+};
+
 /// Local keyboard, mouse and gamepads (Raw Input, NSEvent, evdev/SDL). Polled from the
 /// input or network thread; never blocks.
 pub const InputSource = struct {
@@ -974,4 +1022,28 @@ test "window info strings are cut at a character boundary" {
     try std.testing.expectEqualStrings(&@as([62]u8, @splat('a')), w.app());
     w.setTitle("");
     try std.testing.expectEqualStrings("", w.title());
+}
+
+test "letterbox: local pointer positions to the picture" {
+    const t = std.testing;
+    var l: Letterbox = .{};
+    // No picture yet: the whole view.
+    try t.expectEqual(Letterbox.Abs{ .x = 0, .y = 0 }, l.toAbs(0, 0, 800, 600).?);
+    try t.expectEqual(Letterbox.Abs{ .x = 65535, .y = 65535 }, l.toAbs(800, 600, 800, 600).?);
+    // A 16:9 picture in a 4:3 view: bars above and below (75 points each at 800x600).
+    l.setPicture(1920, 1080);
+    try t.expectEqual(Letterbox.Abs{ .x = 32768, .y = 32768 }, l.toAbs(400, 300, 800, 600).?);
+    try t.expectEqual(Letterbox.Abs{ .x = 0, .y = 0 }, l.toAbs(0, 75, 800, 600).?);
+    try t.expectEqual(Letterbox.Abs{ .x = 65535, .y = 65535 }, l.toAbs(800, 525, 800, 600).?);
+    // Over a bar, or dragged outside the view: the nearest edge.
+    try t.expectEqual(Letterbox.Abs{ .x = 32768, .y = 0 }, l.toAbs(400, 10, 800, 600).?);
+    try t.expectEqual(Letterbox.Abs{ .x = 65535, .y = 65535 }, l.toAbs(5000, 5000, 800, 600).?);
+    try t.expectEqual(Letterbox.Abs{ .x = 0, .y = 0 }, l.toAbs(-30, -30, 800, 600).?);
+    // A 4:3 picture in a wide view: bars left and right. A quarter of the way in.
+    l.setPicture(1024, 768);
+    try t.expectEqual(Letterbox.Abs{ .x = 16384, .y = 16384 }, l.toAbs(720 + 120, 90, 1920, 360).?);
+    // Units don't matter: points or pixels give the same position.
+    try t.expectEqual(l.toAbs(840, 90, 1920, 360).?, l.toAbs(1680, 180, 3840, 720).?);
+    try t.expect(l.toAbs(1, 1, 0, 0) == null);
+    try t.expect(l.toAbs(std.math.nan(f64), 1, 10, 10) == null);
 }

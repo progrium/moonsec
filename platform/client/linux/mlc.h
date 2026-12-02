@@ -107,6 +107,11 @@ int mlc_window_closed(const mlc_window *w);
  * (a headless compositor), so input is never gated on focus that cannot come. */
 int mlc_window_focused(const mlc_window *w);
 
+/* The input thread's view of the pointer: dispatches the pointer's own event queue
+ * without blocking, then 1 with its position in surface coordinates (outside the surface
+ * while a drag leaves it) and the surface's size when it is over the window, else 0. */
+int mlc_window_pointer(mlc_window *w, double *x, double *y, uint32_t *view_w, uint32_t *view_h);
+
 void mlc_window_set_fullscreen(mlc_window *w, int on);
 /* Swap interval 0 and tearing allowed (lowest latency) or vsync (smooth). */
 int mlc_window_set_mode(mlc_window *w, int mode);

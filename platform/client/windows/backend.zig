@@ -10,7 +10,8 @@
 //!               latency overlay drawn on the CPU (platform/client/common).
 //!   AudioSink   WASAPI shared mode, f32; IAudioClient3's smallest period when the
 //!               mix format allows it.
-//!   InputSource Raw Input keyboard and mouse from the window's own thread; gamepads
+//!   InputSource Raw Input keyboard and mouse from the window's own thread, the
+//!               pointer as the cursor's position on the picture; gamepads
 //!               through XInput (platform/client/gamepad/xinput.zig).
 //!
 //! Decoder and presenter share one D3D11 device (multithread-protected), so decoded
@@ -208,6 +209,8 @@ pub const Presenter = struct {
     canvas: []u32,
     canvas_w: u32,
     canvas_h: u32,
+    /// Told each picture's size, so input maps the cursor onto it.
+    letterbox: ?*api.Letterbox = null,
     // Frame rate over the last second of presents.
     fps_window_start: api.Micros = 0,
     fps_count: u32 = 0,
@@ -242,6 +245,7 @@ pub const Presenter = struct {
             f.index = img.gpu_index;
             f.width = img.width;
             f.height = img.height;
+            if (p.letterbox) |l| l.setPicture(img.width, img.height);
         } else return error.Unsupported;
 
         try ok("draw", c.mswc_presenter_draw(p.pr, &f));
@@ -347,6 +351,8 @@ pub const AudioSink = struct {
 pub const InputSource = struct {
     window: *c.mswc_window,
     kb: rawinput.Keyboard = .{},
+    /// The mouse as positions on the picture (rawinput.zig).
+    pointer: rawinput.Pointer = .{},
     raw: [64]c.mswc_raw = undefined,
     /// Events translated from a record that did not fit in the caller's buffer.
     pending: [rawinput.max_mouse_events]api.InputEvent = undefined,
@@ -369,7 +375,7 @@ pub const InputSource = struct {
             if (got == 0) break;
             for (s.raw[0..got]) |r| {
                 var evs: [rawinput.max_mouse_events]api.InputEvent = undefined;
-                const k = translate(&s.kb, r, &evs);
+                const k = translate(&s.kb, &s.pointer, r, &evs);
                 for (evs[0..k]) |e| {
                     if (n < out.len) {
                         out[n] = e;
@@ -387,7 +393,7 @@ pub const InputSource = struct {
     }
 };
 
-fn translate(kb: *rawinput.Keyboard, r: c.mswc_raw, out: *[rawinput.max_mouse_events]api.InputEvent) usize {
+fn translate(kb: *rawinput.Keyboard, ptr: *rawinput.Pointer, r: c.mswc_raw, out: *[rawinput.max_mouse_events]api.InputEvent) usize {
     const t: api.Micros = @intCast(r.time_ns / 1000);
     switch (r.kind) {
         c.MSWC_RAW_KEYBOARD => {
@@ -397,13 +403,13 @@ fn translate(kb: *rawinput.Keyboard, r: c.mswc_raw, out: *[rawinput.max_mouse_ev
         },
         c.MSWC_RAW_MOUSE => {
             var ws: [rawinput.max_mouse_events]rawinput.What = undefined;
-            const k = rawinput.mouseEvents(.{
+            const k = rawinput.mouseEventsAt(ptr, .{
                 .flags = r.mouse_flags,
                 .button_flags = r.mouse_button_flags,
                 .button_data = r.mouse_button_data,
                 .last_x = r.mouse_last_x,
                 .last_y = r.mouse_last_y,
-            }, &ws);
+            }, if (r.has_cursor != 0) .{ .x = r.cursor_x, .y = r.cursor_y, .view_w = r.view_w, .view_h = r.view_h } else null, &ws);
             for (ws[0..k], 0..) |w, i| out[i] = .{ .time_us = t, .what = w };
             return k;
         },
@@ -427,6 +433,8 @@ pub const Client = struct {
     presenter: Presenter,
     audio: AudioSink = .{},
     input: InputSource,
+    /// Where the presenter put the picture, for the input source's pointer positions.
+    letterbox: api.Letterbox = .{},
 
     pub fn backend(cl: *Client) api.ClientBackend {
         return .{
@@ -511,6 +519,8 @@ pub fn open(gpa: std.mem.Allocator, opts: Options) !*Client {
             .pads = if (opts.gamepads) gamepad.xinput.Source.open(clock) else .{ .clock = clock },
         },
     };
+    cl.presenter.letterbox = &cl.letterbox;
+    cl.input.pointer.letterbox = &cl.letterbox;
     return cl;
 }
 

@@ -17,6 +17,13 @@
 //! Reading evdev needs read access to the device nodes (the `input` group on most
 //! distributions). The devices are not grabbed unless asked: the compositor sees the
 //! same keys, which is what a windowed client wants.
+//!
+//! Pointer: not grabbed, the compositor's cursor stays visible over the video and is
+//! the pointer the user aims with, so motion and clicks go out as that cursor's position
+//! on the picture (`atPointer`, from the window's wl_pointer) instead of the device's
+//! counts: the host's pointer lands under the local one whatever the window's size, the
+//! stream's resolution or either side's pointer acceleration. Grabbed (EVIOCGRAB, the
+//! compositor sees nothing), motion is the raw counts.
 const std = @import("std");
 const api = @import("platform");
 const linux = std.os.linux;
@@ -177,6 +184,42 @@ pub const Translator = struct {
         t.n_keys = 0;
     }
 };
+
+/// The window's pointer (wl_pointer) when events were read: surface coordinates (outside
+/// the surface while a drag leaves it) and the surface's size.
+pub const WindowPointer = struct { x: f64, y: f64, view_w: f64, view_h: f64 };
+
+/// Not grabbed: motion becomes the window cursor's position on the picture (`move_abs`,
+/// through `letterbox`; null: the whole window), and a click's position goes out before
+/// its button so it lands where the cursor is. With the cursor not over the window (`p`
+/// null) motion is dropped and buttons pass. Other events pass unchanged. Writes 0..2
+/// events to `out`; returns how many.
+pub fn atPointer(e: api.InputEvent, p: ?WindowPointer, letterbox: ?*const api.Letterbox, out: *[2]api.InputEvent) usize {
+    const abs: ?api.Letterbox.Abs = if (p) |q|
+        (if (letterbox) |l| l.toAbs(q.x, q.y, q.view_w, q.view_h) else api.Letterbox.mapAbs(q.x, q.y, q.view_w, q.view_h, 0, 0))
+    else
+        null;
+    switch (e.what) {
+        .move_rel => {
+            const a = abs orelse return 0;
+            out[0] = .{ .time_us = e.time_us, .what = .{ .move_abs = .{ .x = a.x, .y = a.y } } };
+            return 1;
+        },
+        .button => {
+            var n: usize = 0;
+            if (abs) |a| {
+                out[n] = .{ .time_us = e.time_us, .what = .{ .move_abs = .{ .x = a.x, .y = a.y } } };
+                n += 1;
+            }
+            out[n] = e;
+            return n + 1;
+        },
+        else => {
+            out[0] = e;
+            return 1;
+        },
+    }
+}
 
 /// Keys and buttons currently held, so focus loss can release them.
 pub const Held = struct {
@@ -535,4 +578,26 @@ test "classify by capability bits" {
     try testing.expect(classify(&ev_bits, &key_bits, &rel_bits).mouse);
     key_bits[BTN_SOUTH / 8] |= 1 << (BTN_SOUTH % 8);
     try testing.expect(!classify(&ev_bits, &key_bits, &rel_bits).any());
+}
+
+test "not grabbed: motion and clicks at the window's cursor" {
+    var lb: api.Letterbox = .{};
+    lb.setPicture(1280, 720); // 16:9 in 800x600: bars of 75 above and below
+    const p: WindowPointer = .{ .x = 400, .y = 300, .view_w = 800, .view_h = 600 };
+    var out: [2]api.InputEvent = undefined;
+    // Counts don't matter: the cursor's position does.
+    try testing.expectEqual(@as(usize, 1), atPointer(.{ .time_us = 5, .what = .{ .move_rel = .{ .dx = 40, .dy = 3 } } }, p, &lb, &out));
+    try testing.expectEqual(api.InputEvent{ .time_us = 5, .what = .{ .move_abs = .{ .x = 32768, .y = 32768 } } }, out[0]);
+    // Over the bar: the picture's edge.
+    _ = atPointer(.{ .time_us = 5, .what = .{ .move_rel = .{ .dx = 0, .dy = -1 } } }, .{ .x = 0, .y = 20, .view_w = 800, .view_h = 600 }, &lb, &out);
+    try testing.expectEqual(api.InputEvent.What{ .move_abs = .{ .x = 0, .y = 0 } }, out[0].what);
+    // A click: position, then the button.
+    try testing.expectEqual(@as(usize, 2), atPointer(.{ .time_us = 6, .what = .{ .button = .{ .code = 1, .down = true } } }, p, &lb, &out));
+    try testing.expectEqual(api.InputEvent.What{ .move_abs = .{ .x = 32768, .y = 32768 } }, out[0].what);
+    try testing.expectEqual(api.InputEvent.What{ .button = .{ .code = 1, .down = true } }, out[1].what);
+    // Cursor not over the window: motion dropped, buttons and keys pass.
+    try testing.expectEqual(@as(usize, 0), atPointer(.{ .time_us = 7, .what = .{ .move_rel = .{ .dx = 1, .dy = 1 } } }, null, &lb, &out));
+    try testing.expectEqual(@as(usize, 1), atPointer(.{ .time_us = 7, .what = .{ .button = .{ .code = 2, .down = false } } }, null, &lb, &out));
+    try testing.expectEqual(@as(usize, 1), atPointer(.{ .time_us = 7, .what = .{ .key = .{ .code = 4, .down = true } } }, p, &lb, &out));
+    try testing.expectEqual(api.InputEvent.What{ .key = .{ .code = 4, .down = true } }, out[0].what);
 }
