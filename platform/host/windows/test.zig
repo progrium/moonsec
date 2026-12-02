@@ -280,26 +280,58 @@ test "pad snapshots become XInput reports" {
     try testing.expectEqual(@as(i16, -1), r.ry);
 }
 
-test "ViGEmBus: a pad plugs in, takes reports and unplugs (driver installed only)" {
+extern "kernel32" fn Sleep(ms: u32) callconv(.winapi) void;
+
+/// Waits up to `ms` for the pad worker to show slot `index` plugged in (or not).
+fn waitPlugged(pads: *host.Pads, index: u8, want: bool, ms: u32) !void {
+    var left = ms;
+    while ((pads.plugged(index) != null) != want) : (left -|= 10) {
+        if (left == 0) return error.Timeout;
+        Sleep(10);
+    }
+}
+
+test "ViGEmBus: Xbox 360 and DS4 pads plug in, take reports and unplug (driver installed only)" {
     var bus: ?*c.msw_vigem = null;
     const hr = c.msw_vigem_open(&bus);
     if (hr == c.MSW_E_VIGEM_NOT_INSTALLED) return skip("vigem", "ViGEmBus is not installed", hr);
     try hrOk(hr);
     defer c.msw_vigem_close(bus);
-    var serial: u32 = 0;
-    try hrOk(c.msw_vigem_plug(bus, &serial));
-    try testing.expect(serial != 0);
-    const r = host.xusbReport(.{ .buttons = host.Gamepad.Button.a, .lx = 16000, .rt = 65535 });
-    try hrOk(c.msw_vigem_update(bus, serial, &r));
-    try hrOk(c.msw_vigem_unplug(bus, serial));
+    const r = host.xusbReport(.{ .buttons = host.Gamepad.Button.a | host.Gamepad.Button.dpad_up, .lx = 16000, .rt = 65535 });
+    // Windows Server has no Xbox 360 driver, so only one of the two needs to work.
+    var plugged: u32 = 0;
+    for ([_]c_int{ c.MSW_PAD_XBOX360, c.MSW_PAD_DS4 }) |t| {
+        var serial: u32 = 0;
+        const phr = c.msw_vigem_plug(bus, t, &serial);
+        if (phr < 0) {
+            std.debug.print("pad type {d} did not plug in: {f}\n", .{ t, win.fmtHr(phr) });
+            try testing.expect(phr != c.MSW_E_VIGEM_TIMEOUT);
+            continue;
+        }
+        try testing.expect(serial != 0);
+        try hrOk(c.msw_vigem_update(bus, t, serial, &r));
+        try hrOk(c.msw_vigem_unplug(bus, serial));
+        plugged += 1;
+    }
+    try testing.expect(plugged > 0);
 
-    // Through the injector: connect, report, disconnect.
+    // Through the injector's worker: connect, report, disconnect.
     var pads: host.Pads = .{};
     defer pads.deinit();
     pads.apply(0, .{ .buttons = host.Gamepad.Button.b });
-    try testing.expect(pads.serials[0] != 0);
+    try waitPlugged(&pads, 0, true, 20_000);
+    pads.apply(0, .{ .buttons = host.Gamepad.Button.x });
     pads.apply(0, null);
-    try testing.expectEqual(@as(u32, 0), pads.serials[0]);
+    try waitPlugged(&pads, 0, false, 5_000);
+}
+
+test "Pads: snapshots post to the worker and deinit stops it" {
+    // apply only posts to the worker, whatever the bus does (missing on CI runners).
+    var pads: host.Pads = .{};
+    defer pads.deinit();
+    var i: u32 = 0;
+    while (i < 1000) : (i += 1) pads.apply(@intCast(i % 4), .{ .lx = @intCast(i) });
+    for (0..4) |k| pads.apply(@intCast(k), null);
 }
 
 test "openHost on WARP: the bundle encodes through the platform interface" {

@@ -304,7 +304,7 @@ pub const Encoder = struct {
             else => return error.Unsupported,
         };
         const cp = self.caps();
-        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@intFromEnum(cfg.codec)).supports(cfg.format)) return error.Unsupported;
+        if (!api.effectiveFormats(cp.codecs, cp.coded).get(@backingInt(cfg.codec)).supports(cfg.format)) return error.Unsupported;
         var hdr: c.msw_hdr_metadata = std.mem.zeroes(c.msw_hdr_metadata);
         if (cfg.format.hdr) |m| hdr = .{
             .primaries = m.primaries,
@@ -519,93 +519,90 @@ pub const Injector = struct {
     }
 };
 
-/// Client pads as virtual wired Xbox 360 pads on the ViGEmBus driver, which the user
-/// installs once (https://github.com/nefarius/ViGEmBus/releases). The bus is opened on
-/// the first pad; without the driver pads are dropped, with one warning, and the bus is
-/// tried again on a later connect so installing it mid-session works.
+/// Client pads as virtual wired pads on the ViGEmBus driver, which the user installs once
+/// (https://github.com/nefarius/ViGEmBus/releases). The bus is a kernel driver that can
+/// stall (a pad whose driver fails to install leaves requests pending), so all of it runs
+/// on its own worker thread (`msw_pads` in vigem.c): `apply` only posts the wanted state
+/// and logs what the worker reported, and never waits on the driver. Pads are Xbox 360
+/// pads, or DS4 pads where those fail (Windows Server); when neither works, pads are off
+/// for the session, with one log line.
 pub const Gamepad = core.input.Gamepad;
 
 pub const Pads = struct {
-    bus: ?*c.msw_vigem = null,
-    /// When opening the bus last failed.
-    open_failed_us: ?api.Micros = null,
-    warned: bool = false,
-    /// ViGEm serial of each client pad slot; 0 when not plugged in.
-    serials: [core.input.max_pads]u32 = @splat(0),
-    /// The last report sent per slot: snapshots repeat, the bus only hears changes.
-    last: [core.input.max_pads]c.msw_xusb_report = @splat(rest),
-
-    /// A new pad starts at rest, so an all-released snapshot needs no report.
-    const rest = std.mem.zeroes(c.msw_xusb_report);
-    /// How long a failed open is remembered before the next connect tries again.
-    const retry_us: api.Micros = 10 * std.time.us_per_s;
+    worker: ?*c.msw_pads = null,
+    /// The worker thread could not start: pads are dropped.
+    failed: bool = false,
 
     /// A pad snapshot for slot `index`, or null when it disconnected.
     pub fn apply(self: *Pads, index: u8, state: ?core.input.Gamepad) void {
-        if (index >= self.serials.len) return;
-        const g = state orelse {
-            self.unplug(index);
-            return;
-        };
-        const bus = self.open() orelse return;
-        if (self.serials[index] == 0) {
-            var serial: u32 = 0;
-            const hr = c.msw_vigem_plug(bus, &serial);
-            if (!ok(hr)) {
-                log.warn("pad {d}: ViGEmBus plug-in failed: {f}", .{ index + 1, win.fmtHr(hr) });
-                return;
-            }
-            self.serials[index] = serial;
-            self.last[index] = rest;
-            log.info("pad {d} connected (virtual Xbox 360 pad)", .{index + 1});
-        }
-        const r = xusbReport(g);
-        if (std.meta.eql(r, self.last[index])) return;
-        const hr = c.msw_vigem_update(bus, self.serials[index], &r);
-        if (!ok(hr)) {
-            // The pad went away under us (removed in Device Manager): plug in a new one next time.
-            log.warn("pad {d}: report refused: {f}", .{ index + 1, win.fmtHr(hr) });
-            self.unplug(index);
-            return;
-        }
-        self.last[index] = r;
+        if (index >= core.input.max_pads) return;
+        const w = self.start() orelse return;
+        self.drain(w);
+        if (state) |g| {
+            const r = xusbReport(g);
+            c.msw_pads_set(w, index, &r);
+        } else c.msw_pads_set(w, index, null);
     }
 
-    fn open(self: *Pads) ?*c.msw_vigem {
-        if (self.bus) |b| return b;
-        const now = nowUs();
-        if (self.open_failed_us) |t| if (now -% t < retry_us) return null;
-        var bus: ?*c.msw_vigem = null;
-        const hr = c.msw_vigem_open(&bus);
+    /// The pad type plugged in for slot `index` now (`c.MSW_PAD_*`), or null.
+    pub fn plugged(self: *const Pads, index: u8) ?c_int {
+        const w = self.worker orelse return null;
+        const t = c.msw_pads_type(w, index);
+        return if (t < 0) null else t;
+    }
+
+    fn start(self: *Pads) ?*c.msw_pads {
+        if (self.worker) |w| return w;
+        if (self.failed) return null;
+        var w: ?*c.msw_pads = null;
+        const hr = c.msw_pads_create(&w);
         if (!ok(hr)) {
-            self.open_failed_us = now;
-            if (!self.warned) {
-                self.warned = true;
-                if (hr == c.MSW_E_VIGEM_NOT_INSTALLED) {
-                    log.warn("gamepads need the ViGEmBus driver (https://github.com/nefarius/ViGEmBus/releases); pads are dropped until it is installed", .{});
-                } else {
-                    log.warn("ViGEmBus: {f}; pads are dropped", .{win.fmtHr(hr)});
-                }
-            }
+            self.failed = true;
+            log.warn("gamepads: worker thread: {f}; pads are dropped", .{win.fmtHr(hr)});
             return null;
         }
-        log.info("ViGEmBus opened: client pads appear as Xbox 360 pads", .{});
-        self.bus = bus;
-        self.open_failed_us = null;
-        return bus;
+        self.worker = w;
+        return w;
     }
 
-    fn unplug(self: *Pads, index: usize) void {
-        if (self.serials[index] == 0) return;
-        if (self.bus) |b| _ = c.msw_vigem_unplug(b, self.serials[index]);
-        self.serials[index] = 0;
-        log.info("pad {d} disconnected", .{index + 1});
+    /// Logs what the worker did since the last call.
+    pub fn drain(self: *Pads, w: *c.msw_pads) void {
+        _ = self;
+        var ev: c.msw_pads_event = undefined;
+        while (c.msw_pads_poll_event(w, &ev) != 0) {
+            const n = ev.slot + 1;
+            switch (ev.kind) {
+                c.MSW_PADS_EV_OPENED => log.info("ViGEmBus opened", .{}),
+                c.MSW_PADS_EV_OPEN_FAILED => if (ev.hr == c.MSW_E_VIGEM_NOT_INSTALLED)
+                    log.warn("gamepads need the ViGEmBus driver (https://github.com/nefarius/ViGEmBus/releases); pads are dropped until it is installed", .{})
+                else
+                    log.warn("ViGEmBus: {f}; pads are dropped", .{win.fmtHr(ev.hr)}),
+                c.MSW_PADS_EV_CONNECTED => log.info("pad {d} connected (virtual {s} pad)", .{ n, padName(ev.type) }),
+                c.MSW_PADS_EV_DISCONNECTED => log.info("pad {d} disconnected", .{n}),
+                c.MSW_PADS_EV_REFUSED => log.warn("pad {d}: report refused: {f}; plugging in a new pad", .{ n, win.fmtHr(ev.hr) }),
+                c.MSW_PADS_EV_FALLBACK => log.warn("pad {d}: virtual Xbox 360 pad failed to plug in ({f}); trying a DS4 pad", .{ n, win.fmtHr(ev.hr) }),
+                c.MSW_PADS_EV_DISABLED => if (ev.hr == c.MSW_E_VIGEM_TIMEOUT)
+                    log.err("gamepads disabled for this session: ViGEmBus stopped answering; restart the host after fixing the driver", .{})
+                else
+                    log.err("gamepads disabled for this session: virtual {s} pad failed to plug in ({f}); check Device Manager for a failed controller install", .{ padName(ev.type), win.fmtHr(ev.hr) }),
+                else => {},
+            }
+        }
     }
 
-    /// Unplugs every pad and closes the bus.
+    fn padName(t: c_int) []const u8 {
+        return switch (t) {
+            c.MSW_PAD_XBOX360 => "Xbox 360",
+            c.MSW_PAD_DS4 => "DS4",
+            else => "ViGEmBus",
+        };
+    }
+
+    /// Stops the worker, which unplugs every pad.
     pub fn deinit(self: *Pads) void {
-        for (0..self.serials.len) |i| self.unplug(i);
-        if (self.bus) |b| c.msw_vigem_close(b);
+        if (self.worker) |w| {
+            c.msw_pads_destroy(w);
+        }
         self.* = .{};
     }
 };

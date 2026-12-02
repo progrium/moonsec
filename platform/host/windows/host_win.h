@@ -233,6 +233,12 @@ typedef struct msw_vigem msw_vigem;
 #define MSW_E_VIGEM_NOT_INSTALLED ((msw_hr)0x80070037u)
 /* The bus refused this client's protocol version. HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH). */
 #define MSW_E_VIGEM_VERSION ((msw_hr)0x8007051Au)
+/* The bus did not answer a request in time. HRESULT_FROM_WIN32(ERROR_TIMEOUT). */
+#define MSW_E_VIGEM_TIMEOUT ((msw_hr)0x800705B4u)
+
+/* Virtual pad types: ViGEm's VIGEM_TARGET_TYPE values. */
+#define MSW_PAD_XBOX360 0
+#define MSW_PAD_DS4 2
 
 /* One XInput report: XINPUT_GAMEPAD's fields. */
 typedef struct msw_xusb_report {
@@ -241,14 +247,54 @@ typedef struct msw_xusb_report {
     int16_t lx, ly, rx, ry;
 } msw_xusb_report;
 
+/* The bus, called directly. Each call waits for the driver, with a deadline
+ * (MSW_E_VIGEM_TIMEOUT), so call them off the capture/encode/send path: msw_pads does. */
+
 /* Opens the ViGEmBus device. MSW_E_VIGEM_NOT_INSTALLED when there is none. */
 msw_hr msw_vigem_open(msw_vigem **out);
 /* Unplugs every pad plugged through this handle. */
 void msw_vigem_close(msw_vigem *v);
-/* Plugs in a wired Xbox 360 pad and waits until it takes reports. *serial names it. */
-msw_hr msw_vigem_plug(msw_vigem *v, uint32_t *serial);
+/* Plugs in a wired pad of `type` (MSW_PAD_*) and waits until it takes reports. *serial names it. */
+msw_hr msw_vigem_plug(msw_vigem *v, int type, uint32_t *serial);
 msw_hr msw_vigem_unplug(msw_vigem *v, uint32_t serial);
-msw_hr msw_vigem_update(msw_vigem *v, uint32_t serial, const msw_xusb_report *r);
+/* Sends an XInput report to a pad of `type`, converted for a DS4. */
+msw_hr msw_vigem_update(msw_vigem *v, int type, uint32_t serial, const msw_xusb_report *r);
+
+/* The pad worker: a thread that owns the bus. The host only posts the wanted state of
+ * each slot (never waiting on the driver) and reads back events to log.
+ *
+ * The bus is opened on the first connect; while it is missing a connect at least 10 s
+ * later tries again. Each slot plugs in on its first report: an Xbox 360 pad, or a DS4
+ * when the Xbox 360 pad fails (Windows Server has no xusb22 driver); whichever works is
+ * used for every later pad. When neither plugs in, or the bus misses a deadline, pads are
+ * off for the rest of the session (MSW_PADS_EV_DISABLED). */
+typedef struct msw_pads msw_pads;
+
+#define MSW_PADS_EV_OPENED 1       /* the bus opened */
+#define MSW_PADS_EV_OPEN_FAILED 2  /* hr: why (MSW_E_VIGEM_NOT_INSTALLED: no driver); once per failure streak */
+#define MSW_PADS_EV_CONNECTED 3    /* slot plugged in as `type` */
+#define MSW_PADS_EV_DISCONNECTED 4 /* slot unplugged */
+#define MSW_PADS_EV_REFUSED 5      /* slot's report refused (hr); it plugs in again on the next report */
+#define MSW_PADS_EV_FALLBACK 6     /* the Xbox 360 pad failed (hr); trying a DS4 */
+#define MSW_PADS_EV_DISABLED 7     /* `type` (-1: the bus itself) failed (hr); pads are off for the session */
+
+typedef struct msw_pads_event {
+    int kind;
+    uint32_t slot;
+    int type;
+    msw_hr hr;
+} msw_pads_event;
+
+msw_hr msw_pads_create(msw_pads **out);
+/* Stops the worker, which unplugs every pad. Waits for it at most a few seconds. */
+void msw_pads_destroy(msw_pads *p);
+/* The wanted state of `slot`: a report, or NULL when the client pad disconnected. Takes
+ * a lock the worker holds only to copy, never across a driver call. */
+void msw_pads_set(msw_pads *p, uint32_t slot, const msw_xusb_report *r);
+/* Pops the oldest event into *ev: 1, or 0 when there is none. */
+int msw_pads_poll_event(msw_pads *p, msw_pads_event *ev);
+/* The type plugged in for `slot` now, or -1. */
+int msw_pads_type(msw_pads *p, uint32_t slot);
 
 #ifdef __cplusplus
 }
