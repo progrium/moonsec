@@ -12,6 +12,8 @@
 #   make tvsim            build, boot an Apple TV simulator, install and launch
 #   make tvdevice PROFILE=path/to/TeleconsTV.mobileprovision
 #                         device build, install and launch on a paired Apple TV
+#   make udid / tvudid    the UDIDs of the paired iPhones and iPads (Apple TVs), to
+#                         register on developer.apple.com for the profile
 #   make clean
 #
 # The tv targets are the others with OS=tvos (make OS=tvos sim is make tvsim).
@@ -183,6 +185,19 @@ device:
 	xcrun devicectl device install app --device "$$DEV" build/$(OS_NAME)-device/Telecons.app; \
 	xcrun devicectl device process launch --terminate-existing --device "$$DEV" "$$ID"
 
+# The UDID developer.apple.com asks for when registering a device. devicectl's own
+# Identifier column is a CoreDevice id, not the UDID, so read it from the JSON.
+UDID_PICK := import json,sys; \
+  ds=json.load(open(sys.argv[1]))["result"]["devices"]; \
+  ds=[d for d in ds if d.get("hardwareProperties",{}).get("platform","")=="$(SIM_OS)"]; \
+  [print(d["hardwareProperties"].get("udid","?"), " ", d.get("deviceProperties",{}).get("name","?"), \
+    "(" + d.get("connectionProperties",{}).get("pairingState","?") + ")") for d in ds]; \
+  ds or print("no $(SIM_OS) device; pair one first (see README.md)")
+
+udid:
+	@mkdir -p build; xcrun devicectl list devices --quiet --json-output build/devices.json >/dev/null; \
+	/usr/bin/python3 -c '$(UDID_PICK)' build/devices.json
+
 # ---- Apple TV: the same with OS=tvos -----------------------------------------------
 tv:
 	$(MAKE) OS=tvos
@@ -190,8 +205,10 @@ tvsim:
 	$(MAKE) OS=tvos sim
 tvdevice:
 	$(MAKE) OS=tvos device
+tvudid:
+	@$(MAKE) --no-print-directory OS=tvos udid
 
 clean:
 	rm -rf build
 
-.PHONY: all libs sim device tv tvsim tvdevice clean
+.PHONY: all libs sim device udid tv tvsim tvdevice tvudid clean

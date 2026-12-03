@@ -199,11 +199,45 @@ doubled.
 
 A device build needs an Apple Development signing identity and a development provisioning
 profile for the device (developer.apple.com: an App ID, the device, an iOS App Development
-profile, or a tvOS App Development profile for an Apple TV). An Apple TV is paired once
-from Xcode: on the TV, Settings > Remotes and Devices > Remote App and Devices, then
-Window > Devices and Simulators in Xcode on the same network. `devicectl` sees it after
-that. The bundle ID and entitlements are read from the profile. `SIGN_ID` and `DEVICE`
-override the identity and device it picks.
+profile, or a tvOS App Development profile for an Apple TV). The bundle ID and
+entitlements are read from the profile. `SIGN_ID` and `DEVICE` override the identity and
+device it picks. `make udid` (`make tvudid`) prints the UDIDs of the paired devices.
+
+### On an Apple TV
+
+No Xcode project is involved. Xcode is only used once, to pair the TV with the Mac.
+
+1. **Pair the TV.** Mac and TV on the same network. On the TV: Settings > Remotes and
+   Devices > Remote App and Devices. In Xcode: Window > Devices and Simulators; the TV
+   shows up under Discovered, select it and Pair, and type the code the TV shows. Leave
+   the TV on that settings screen until Xcode has finished preparing it (the first time
+   it copies debug symbols, which takes a few minutes).
+2. **Get its UDID.** `make tvudid` prints it with the TV's name (it is also the
+   Identifier in Xcode's Devices window). `xcrun devicectl list devices` lists the TV
+   too, but its Identifier column is a CoreDevice id, not the UDID.
+3. **Make the profile** on [developer.apple.com](https://developer.apple.com/account/resources):
+   - Devices > +: platform tvOS, a name, and the UDID.
+   - Identifiers: the App ID from the iPad build (`xyz.progrium.telecons`) works for tvOS
+     too, App IDs aren't per platform. Otherwise +, App IDs, App, explicit bundle ID.
+   - Profiles > +: Development, **tvOS App Development**, that App ID, your Apple
+     Development certificate (the one in your keychain), the Apple TV. Download it, for
+     example to `~/Downloads/TeleconsTV.mobileprovision`.
+4. **Build, install and launch:**
+
+   ```sh
+   make tvdevice PROFILE=~/Downloads/TeleconsTV.mobileprovision
+   ```
+
+   It prints the bundle ID, the device and the signing identity it chose. If there is
+   more than one Apple TV, add `DEVICE=<name or id from xcrun devicectl list devices>`; if
+   your keychain has more than one Apple Development identity, add `SIGN_ID=<hash from
+   security find-identity -v -p codesigning>` (it must be a certificate the profile
+   includes). With a wildcard profile, `BUNDLE_ID=...` sets the bundle ID.
+
+The app stays on the TV after that and opens from the Home screen. A development profile
+expires after a year (free accounts: 7 days); make a new one the same way, then run
+`make tvdevice` again. An iPad is the same with `make udid`, an iOS App Development
+profile and `make device`.
 
 What it links: `libtelecons.a`, `libopus.a` (Zig doesn't merge it into libtelecons.a),
 and `libiroh_shim.a`, plus UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo,
