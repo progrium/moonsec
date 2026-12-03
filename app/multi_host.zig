@@ -459,6 +459,8 @@ pub const MultiHost = struct {
                 lim.max_height = minCap(lim.max_height, d.caps.max_height);
                 lim.fec_overhead = @max(lim.fec_overhead, d.overhead);
             }
+            // Nobody gets a picture bigger than their decoder takes (the hello's caps).
+            lim.max_height = minCap(lim.max_height, m.memberMaxHeight(p.s.client_max.width, p.s.client_max.height));
         }
         const shared = multi.rate.combine(m.cfg.rate, est[0..n]) orelse return;
         const from = m.ladder.current();
@@ -473,6 +475,16 @@ pub const MultiHost = struct {
             m.pending_reconfigure = r;
             for (m.peers.items) |p| p.s.ctl.setFrameRate(@floatFromInt(r.fps));
         }
+    }
+
+    /// A member's hello caps (0: none) as a ladder height cap: the width cap at the
+    /// capture's aspect ratio, or the height cap, whichever is tighter.
+    fn memberMaxHeight(m: *const MultiHost, max_width: u32, max_height: u32) ?u32 {
+        const top = m.ladder.rungs[0];
+        var h: ?u32 = if (max_height != 0) max_height else null;
+        if (max_width != 0 and top.width > 0)
+            h = minCap(h, @as(?u32, @intCast(@as(u64, max_width) * top.height / top.width)));
+        return h;
     }
 
     /// The tighter of two optional caps (null: none).

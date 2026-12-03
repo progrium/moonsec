@@ -556,6 +556,8 @@ typedef struct telecons_telemetry {
     uint64_t audio_concealed; /* client: frames the decoder concealed (lost, not recovered by FEC) */
     uint64_t audio_late;     /* client: frames that arrived after their slot played */
     int64_t audio_buffer_us; /* client: audio buffering now: the adaptive jitter target, plus the app ring's cushion */
+    /* Added after the audio fields. */
+    uint64_t encoder_drops; /* host: captured frames the encoder dropped instead of sending (low-latency rate control that could not fit them) */
 } telecons_telemetry;
 
 TELECONS_API telecons_status telecons_session_telemetry(telecons_session *session, telecons_telemetry *out);

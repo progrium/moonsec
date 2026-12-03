@@ -11,7 +11,8 @@
 //   leaves the stream.
 // - The Siri Remote is a trackpad: swipe on the touch surface to move the pointer, click
 //   it to click (hold the click to drag), Play/Pause is a right click, and swiping while
-//   Play/Pause is held scrolls. Back (Menu) is Escape; holding it for a second leaves.
+//   Play/Pause is held scrolls. Holding Play/Pause for a second without swiping shows or
+//   hides the stats overlay. Back (Menu) is Escape; holding it for a second leaves.
 // - Keyboards come through GCKeyboard: GCKeyCode is a USB HID usage, as UIKey.keyCode
 //   is on iOS. Cmd-G switches the gamepad mode.
 //
@@ -107,7 +108,8 @@ final class ConnectViewController: UIViewController {
         help.textColor = .secondaryLabel
         help.font = .preferredFont(forTextStyle: .footnote)
         help.text = "Siri Remote: swipe to move the pointer, click to click, Play/Pause to right click "
-            + "(hold it and swipe to scroll), Back for Escape. Hold Back, or LB + RB + Start on a gamepad, to leave."
+            + "(hold it and swipe to scroll, hold it still for stats), Back for Escape. "
+            + "Hold Back, or LB + RB + Start on a gamepad, to leave."
         let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadMouseButton, buttons, status, help])
         stack.axis = .vertical
         stack.spacing = 30
@@ -212,6 +214,7 @@ final class StreamViewController: GCEventViewController {
 
         remote.streamSize = { [weak self] in self?.videoView.streamSize ?? CGSize(width: 16, height: 9) }
         remote.onLeave = { [weak self] in self?.leave() }
+        remote.onStats = { [weak self] in self?.stats.toggle() }
         Gamepads.shared.onButtons = { [weak self] b in self?.gamepadButtons(b) }
 
         mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
@@ -312,6 +315,9 @@ final class StreamViewController: GCEventViewController {
 final class SiriRemote {
     var streamSize: () -> CGSize = { CGSize(width: 16, height: 9) }
     var onLeave: (() -> Void)?
+    /// Play/Pause held a second without swiping: show or hide the stats overlay.
+    var onStats: (() -> Void)?
+    private var playTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var lastTouch: CGPoint? // the finger on the touch surface, -1...1 (nil: lifted)
     private var playHeld = false, scrolled = false
@@ -345,6 +351,8 @@ final class SiriRemote {
         }
         backTimer?.invalidate()
         backTimer = nil
+        playTimer?.invalidate()
+        playTimer = nil
         if clickHeld { sendButton(1, false) }
         clickHeld = false
         playDown = false
@@ -395,13 +403,22 @@ final class SiriRemote {
         let play = m.buttonX.isPressed
         if play != playDown {
             playDown = play
-            // Play/Pause: a right click on release, unless the finger scrolled meanwhile.
+            // Play/Pause: a right click on release, unless the finger scrolled meanwhile or
+            // it was held a second (the stats overlay).
             if play {
                 playHeld = true
                 scrolled = false
                 scrollRest = .zero
+                playTimer?.invalidate()
+                playTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+                    guard let self, self.playHeld, !self.scrolled else { return }
+                    self.scrolled = true // no right click on release
+                    self.onStats?()
+                }
             } else if playHeld {
                 playHeld = false
+                playTimer?.invalidate()
+                playTimer = nil
                 if !scrolled {
                     placePointer()
                     sendButton(2, true)

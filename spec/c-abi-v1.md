@@ -449,4 +449,7 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   cushion by 5 ms (up to 100 ms), and 10 s of audio without one lowers it by 1 ms.
   Telemetry counts `audio_underruns`, `audio_concealed` and `audio_late`, and
   `audio_buffer_us` is the buffering now (jitter target plus cushion).
+- Telemetry, after the audio fields: `encoder_drops` (host) counts captured frames the
+  encoder dropped instead of sending, as the low-latency rate control does with frames it
+  cannot fit. `telecons share -v --stats` prints it next to the frames sent.
 - It runs over iroh and the loopback alike.

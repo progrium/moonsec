@@ -384,6 +384,9 @@ final class SavedHostsView: UIStackView {
 /// as audio, and whether the engine runs), so a silent stream shows where audio stops.
 final class StatsOverlay: UILabel {
     private var timer: Timer?
+    /// Frames presented at the last update, and when: for frames shown per second.
+    private var lastFrames: UInt64 = 0
+    private var lastAt = Date()
 
     init(fontSize: CGFloat) {
         super.init(frame: .zero)
@@ -409,6 +412,8 @@ final class StatsOverlay: UILabel {
     func toggle() {
         guard timer == nil else { return stop() }
         isHidden = false
+        lastFrames = Telecons.shared.telemetry()?.frames ?? 0
+        lastAt = Date()
         update()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.update() }
     }
@@ -422,9 +427,23 @@ final class StatsOverlay: UILabel {
     private func update() {
         guard let t = Telecons.shared.telemetry() else { text = " no session "; return }
         let a = Telecons.shared.audio
+        let now = Date(), dt = now.timeIntervalSince(lastAt)
+        let fps = dt > 0 ? Double(t.frames &- lastFrames) / dt : 0
+        lastFrames = t.frames
+        lastAt = now
+        let v = Telecons.shared.video.stats()
+        // p50/p95 in ms of a library stage, or "-" before it has samples.
+        func stage(_ i: Int32) -> String {
+            let s = withUnsafeBytes(of: t.stages) { $0.load(fromByteOffset: Int(i) * MemoryLayout<telecons_stage_stats>.stride, as: telecons_stage_stats.self) }
+            return s.count == 0 ? "-" : String(format: "%.1f/%.1f", Double(s.p50_us) / 1000, Double(s.p95_us) / 1000)
+        }
         var lines = [
             String(format: " %ux%u  %llu frames  %llu lost  rtt %.1f ms%@ ", t.width, t.height, t.frames, t.frames_lost,
                    Double(t.rtt_us) / 1000, t.flags & UInt32(TELECONS_TELEMETRY_RELAYED) != 0 ? "  relayed" : ""),
+            String(format: " %.0f fps shown  %llu freezes  longest gap %.0f ms  %ld decode failures ", fps, t.freezes,
+                   Double(t.longest_gap_us) / 1000, v.failures),
+            " decode \(stage(TELECONS_STAGE_DECODE))  present \(stage(TELECONS_STAGE_PRESENT))  glass \(stage(TELECONS_STAGE_TOTAL)) ms  "
+                + String(format: "VT %.1f/%.1f ms ", v.p50Ms, v.p95Ms),
         ]
         if t.audio == 0 {
             lines.append(" audio: off in the library ")
@@ -535,8 +554,37 @@ final class VideoDecoder {
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var paramSets: [Data] = []
+    /// For the stats overlay: VideoToolbox's decode times of the last frames (ms) and the
+    /// frames that did not decode. Written on the decode thread, read on the main one.
+    private let statsLock = NSLock()
+    private var decodeMs: [Double] = []
+    private var failures = 0
+
+    /// Decode failures so far and VideoToolbox's p50/p95 decode time over the last 120 frames.
+    func stats() -> (failures: Int, p50Ms: Double, p95Ms: Double) {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        let s = decodeMs.sorted()
+        guard !s.isEmpty else { return (failures, 0, 0) }
+        return (failures, s[s.count / 2], s[min(s.count - 1, s.count * 95 / 100)])
+    }
+
+    private func note(ms: Double?, failed: Bool) {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        if failed { failures += 1 }
+        guard let ms else { return }
+        decodeMs.append(ms)
+        if decodeMs.count > 120 { decodeMs.removeFirst(decodeMs.count - 120) }
+    }
 
     func decode(_ au: telecons_access_unit) -> Int32 {
+        let r = decodeFrame(au)
+        if r < 0 { note(ms: nil, failed: true) }
+        return r
+    }
+
+    private func decodeFrame(_ au: telecons_access_unit) -> Int32 {
         guard let data = au.data, au.len > 0 else { return Int32(TELECONS_VIDEO_SKIPPED) }
         let hevc = au.codec == UInt32(TELECONS_CODEC_HEVC)
         guard hevc || au.codec == UInt32(TELECONS_CODEC_H264) else { return -1 }
@@ -562,12 +610,14 @@ final class VideoDecoder {
         // Synchronous: without _EnableAsynchronousDecompression the handler runs before
         // DecodeFrame returns.
         var shown = false
+        let t0 = CACurrentMediaTime()
         let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
             [weak self] status, _, image, _, _ in
             guard status == noErr, let image, let self else { return }
             shown = self.show(image)
         }
         if st == kVTInvalidSessionErr { self.session = nil; paramSets = [] }
+        if st == noErr { note(ms: (CACurrentMediaTime() - t0) * 1000, failed: false) }
         return st == noErr && shown ? Int32(TELECONS_VIDEO_SHOWN) : -1
     }
 

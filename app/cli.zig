@@ -928,6 +928,7 @@ fn statsJson(t: *const c.telecons_telemetry) struct {
     longest_gap_ms: f64,
     retransmits: u64,
     parity_shards: u64,
+    encoder_drops: u64,
     input_events: u64,
     path_changes: u64,
     reconnects: u64,
@@ -956,6 +957,7 @@ fn statsJson(t: *const c.telecons_telemetry) struct {
         .longest_gap_ms = ms(t.longest_gap_us),
         .retransmits = t.retransmits,
         .parity_shards = t.parity_shards,
+        .encoder_drops = t.encoder_drops,
         .input_events = t.input_events,
         .path_changes = t.path_changes,
         .reconnects = t.reconnects,
@@ -996,8 +998,8 @@ fn hostStats(ctx: *Ctx, s: *c.telecons_session) !void {
         try audioPart(w, &t, true);
         return w.writeByte('\n');
     }
-    try w.print("  {s} {d}x{d}@{d}: {d} kbit/s (pacing {d}), rtt {d:.1} ms{s}; {d} frames, {d} keyframes, {d} refreshes, {d} retransmits, {d} FEC parity, {d} inputs, {d} path changes, {d} reconnects", .{
-        codecName(t.format.codec), t.width, t.height, t.fps, t.bitrate_bps / 1000, t.pacing_bps / 1000, ms(t.rtt_us), relayed, t.frames, t.keyframes, t.refreshes, t.retransmits, t.parity_shards, t.input_events, t.path_changes, t.reconnects,
+    try w.print("  {s} {d}x{d}@{d}: {d} kbit/s (pacing {d}), rtt {d:.1} ms{s}; {d} frames ({d} dropped by the encoder), {d} keyframes, {d} refreshes, {d} retransmits, {d} FEC parity, {d} inputs, {d} path changes, {d} reconnects", .{
+        codecName(t.format.codec), t.width, t.height, t.fps, t.bitrate_bps / 1000, t.pacing_bps / 1000, ms(t.rtt_us), relayed, t.frames, t.encoder_drops, t.keyframes, t.refreshes, t.retransmits, t.parity_shards, t.input_events, t.path_changes, t.reconnects,
     });
     try stagesLine(w, &t, &.{ .{ "capture", c.TELECONS_STAGE_CAPTURE }, .{ "encode", c.TELECONS_STAGE_ENCODE }, .{ "input", c.TELECONS_STAGE_INPUT } }, true);
     try audioPart(w, &t, true);
