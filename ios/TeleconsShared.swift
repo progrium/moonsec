@@ -19,22 +19,24 @@ import VideoToolbox
 
 // MARK: - Library wrapper
 
-/// One telecons client (device key and paired hosts in Application Support) and at most
-/// one session. Events are polled on a background thread and delivered on the main queue.
+/// One telecons client (device key and paired hosts in its state directory, see
+/// `StateDir`) and at most one session. Events are polled on a background thread and
+/// delivered on the main queue.
 final class Telecons {
     static let shared = Telecons()
 
     private(set) var client: OpaquePointer?
     private(set) var session: OpaquePointer?
+    /// Why telecons_client_create failed, shown instead of the library's "not a client"
+    /// when there is no client to pair or connect with.
+    private var createError: String?
     let video = VideoDecoder()
     let audio = AudioPlayer()
     var onEvent: ((telecons_event) -> Void)?
     private var polling = false
 
     private init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("telecons", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = StateDir.prepare()
 
         var cfg = telecons_client_config()
         cfg.struct_size = UInt32(MemoryLayout<telecons_client_config>.size)
@@ -58,7 +60,13 @@ final class Telecons {
                 return telecons_client_create(&cfg, &client)
             }
         }
-        if st != TELECONS_OK { NSLog("telecons_client_create: %@", Telecons.lastError()) }
+        if st != TELECONS_OK {
+            let why = "Can't start the client: \(Telecons.lastError()) (\(dir.path))"
+            createError = why
+            NSLog("telecons_client_create: %@", why)
+        } else {
+            StateDir.save(dir) // a new device key, on first run
+        }
     }
 
     static func lastError() -> String {
@@ -70,6 +78,8 @@ final class Telecons {
 
     /// Blocking: call off the main thread. QR ticket alone, or address ticket and PIN.
     func pair(ticket: String, pin: String?) -> String? {
+        guard let client else { return createError ?? "no client" }
+        defer { StateDir.save() }
         let st = pin.map { p in p.withCString { telecons_client_pair(client, ticket, $0) } }
             ?? telecons_client_pair(client, ticket, nil)
         return st == TELECONS_OK ? nil : Telecons.lastError()
@@ -78,8 +88,10 @@ final class Telecons {
     /// Blocking: call off the main thread.
     func connect(ticket: String) -> String? {
         disconnect()
+        guard let client else { return createError ?? "no client" }
         var s: OpaquePointer?
         let st = telecons_client_connect(client, ticket, 30_000, &s)
+        StateDir.save() // connecting can update a host's saved address
         guard st == TELECONS_OK else { return Telecons.lastError() }
         session = s
         audio.start(session: s!)
@@ -149,6 +161,67 @@ final class Telecons {
     }
 }
 
+// MARK: - State directory
+
+/// Where the library keeps this device's key (`identity.key`) and paired hosts
+/// (`paired-hosts`).
+///
+/// iOS: Application Support. tvOS: an app can't write Application Support or Documents on
+/// a real Apple TV (the simulator allows it, which hid this), only Caches and tmp, which
+/// the system may purge; the persistent store is UserDefaults. So on tvOS the directory is
+/// under Caches, and its files are copied into UserDefaults after every change and put
+/// back before the client starts if the system purged them.
+enum StateDir {
+    private static let files = ["identity.key", "paired-hosts"]
+    private static let defaultsKey = "teleconsState"
+
+    static var url: URL {
+        #if os(tvOS)
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
+        return base.appendingPathComponent("telecons", isDirectory: true)
+    }
+
+    /// Creates the directory (0700: the library refuses one others can write) and, on
+    /// tvOS, restores files the system purged.
+    static func prepare() -> URL {
+        let dir = url
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            NSLog("telecons state dir %@: %@", dir.path, error.localizedDescription)
+        }
+        #if os(tvOS)
+        let saved = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: Data] ?? [:]
+        for name in files {
+            let f = dir.appendingPathComponent(name)
+            guard let data = saved[name], !fm.fileExists(atPath: f.path) else { continue }
+            // 0600: the library refuses a key file others can read.
+            if !fm.createFile(atPath: f.path, contents: data, attributes: [.posixPermissions: 0o600]) {
+                NSLog("telecons: could not restore %@", f.path)
+            }
+        }
+        #endif
+        return dir
+    }
+
+    /// tvOS: copies the files into UserDefaults (a few hundred bytes). iOS: nothing to do.
+    static func save(_ dir: URL = url) {
+        #if os(tvOS)
+        var saved: [String: Data] = [:]
+        for name in files {
+            if let data = FileManager.default.contents(atPath: dir.appendingPathComponent(name).path) {
+                saved[name] = data
+            }
+        }
+        UserDefaults.standard.set(saved, forKey: defaultsKey)
+        #endif
+    }
+}
+
 // MARK: - Saved hosts
 
 /// A host this device paired with: the library's saved list (telecons_client_paired_hosts),
@@ -187,7 +260,9 @@ extension Telecons {
 
     /// Removes a host from the saved list: connecting to it needs pairing again.
     func forget(hostID: String) -> String? {
+        guard let client else { return createError ?? "no client" }
         let st = telecons_client_forget_host(client, hostID)
+        StateDir.save()
         var last = UserDefaults.standard.dictionary(forKey: Telecons.lastConnectedKey) ?? [:]
         last.removeValue(forKey: hostID)
         UserDefaults.standard.set(last, forKey: Telecons.lastConnectedKey)
