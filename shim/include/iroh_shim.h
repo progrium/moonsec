@@ -165,6 +165,9 @@ size_t iroh_conn_max_datagram_size(const IrohConn *c);
 uint64_t iroh_conn_local_drops(const IrohConn *c); /* = IrohConnStats.dgram_recv_drops_shim */
 int32_t iroh_conn_remote_id(const IrohConn *c, char *buf, size_t cap);
 void iroh_conn_free(IrohConn *c, uint32_t error_code);
+/* Why the connection closed: IROH_OK and the error code the peer passed to iroh_conn_free;
+ * IROH_ERR_AGAIN while open; IROH_ERR_CLOSED for any other close (timeout, reset, local). */
+int32_t iroh_conn_close_code(const IrohConn *c, uint32_t *out_code);
 
 /* --- Rate (AppRate congestion controller) ---
  * The target is the core's capacity estimate in bits/s (0 = unpaced). It applies to the
