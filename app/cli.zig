@@ -20,6 +20,7 @@ const core = @import("core");
 const abi = @import("abi.zig");
 const pairing = @import("pairing.zig");
 const pair_cmd = @import("pair_cmd.zig");
+const share_ctl = @import("share_ctl.zig");
 const clipboard = @import("clipboard");
 
 const c = abi.c;
@@ -90,6 +91,8 @@ pub const help_text =
     \\pair (host):
     \\  --seconds N (default 120)  --pairings N (default 1)  --allow view|full|input,clipboard
     \\  --pin-only | --qr-only  --ticket-file F (QR ticket to F, address ticket to F.addr)  --qr-svg F
+    \\  While `share` runs, `pair` opens its window on the share: paired devices connect at once.
+    \\  --reset-identity          a new device key first; every client has to pair again
     \\
     \\Example:
     \\  desktop$ telecons pair            # shows a QR code, a ticket and a PIN
@@ -135,6 +138,8 @@ const Opts = struct {
     allow: ?[]const u8 = null,
     pin_only: bool = false,
     qr_only: bool = false,
+    /// `pair --reset-identity` (command line only): a new device key; every client pairs again.
+    reset_identity: bool = false,
     ticket_file: ?[]const u8 = null,
     qr_svg: ?[]const u8 = null,
     pin: ?[]const u8 = null,
@@ -158,7 +163,7 @@ const Opts = struct {
 
 /// Options that take no value; `--no-NAME` sets them false, and config.toml says
 /// `name = true|false`.
-const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "game", "audio", "clipboard", "stats", "pin-only", "qr-only", "fullscreen", "view-only", "json", "gamepad-chord" };
+const bool_opts = [_][]const u8{ "pair", "focus", "yuv444", "ten-bit", "hdr", "sharp-text", "adapt", "game", "audio", "clipboard", "stats", "pin-only", "qr-only", "reset-identity", "fullscreen", "view-only", "json", "gamepad-chord" };
 
 fn isBool(key: []const u8) bool {
     for (bool_opts) |b| if (eq(u8, b, key)) return true;
@@ -353,6 +358,10 @@ const Config = struct {
     }
 
     fn applySection(cfg: *const Config, o: *Opts, section: []const u8) !void {
+        for (cfg.entries.items) |e| if (std.ascii.eqlIgnoreCase(e.section, section)) {
+            // Not a setting: it would make a new key on every run.
+            if (std.mem.eql(u8, e.key, "reset-identity") or std.mem.eql(u8, e.key, "reset_identity")) return usageError("config.toml: reset-identity only works on the command line", .{});
+        };
         for (cfg.entries.items) |e| if (std.ascii.eqlIgnoreCase(e.section, section)) apply(o, e.key, e.value) catch |err| {
             std.debug.print("telecons: in config.toml{s}{s}{s}: {s} = {s}\n", .{ if (section.len > 0) " [" else "", section, if (section.len > 0) "]" else "", e.key, e.value });
             return err;
@@ -640,6 +649,12 @@ const HostMode = enum { share, pair_only };
 
 fn share(ctx: *Ctx, mode: HostMode) !bool {
     const o = &ctx.o;
+    if (o.reset_identity and mode != .pair_only) return usageError("--reset-identity goes with `telecons pair`", .{});
+    if (mode == .pair_only) {
+        if (o.reset_identity) {
+            if (!try resetIdentity(ctx)) return false;
+        } else if (try pairThroughShare(ctx)) |ok| return ok;
+    }
     var flags: u32 = 0;
     if (o.adapt) flags |= c.TELECONS_HOST_RATE_CONTROL | c.TELECONS_HOST_LOSS_POLICY;
     if (o.yuv444) flags |= c.TELECONS_HOST_YUV444;
@@ -694,10 +709,29 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     const name = o.name orelse deviceName(ctx, &nb);
 
     var st_dir = try ctx.openState();
+    defer st_dir.close();
     var clients = try st_dir.loadList(.clients);
-    st_dir.close();
     const n_clients = clients.len();
     clients.deinit();
+
+    // `telecons pair` while this runs opens its window here (app/share_ctl.zig).
+    var hctl: HostCtl = .{ .host = host, .name = name, .id = id };
+    var ctl_srv: ?share_ctl.Server = null;
+    if (mode == .share) {
+        if (share_ctl.Server.init(ctx.io, st_dir.dir, hctl.ctlHost())) |srv| {
+            ctl_srv = srv;
+            ctl_srv.?.start() catch |e| {
+                std.debug.print("telecons: `telecons pair` cannot reach this share ({t}); pair before sharing\n", .{e});
+                ctl_srv.?.deinit();
+                ctl_srv = null;
+            };
+        } else |e| switch (e) {
+            error.AlreadyRunning => std.debug.print("telecons: another `telecons share` is running with this state directory ({s}); both use this device's key, so clients may reach either\n", .{ctx.state_dir}),
+            else => std.debug.print("telecons: `telecons pair` cannot reach this share ({t}); pair before sharing\n", .{e}),
+        }
+    }
+    defer if (ctl_srv) |*srv| srv.deinit();
+    const ctl: ?*share_ctl.Server = if (ctl_srv) |*srv| srv else null;
 
     if (mode == .share) {
         var sb: [64]u8 = undefined;
@@ -709,6 +743,7 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     var pairing_open = false;
     var paired: usize = 0;
     if (mode == .pair_only or o.pair) {
+        if (ctl) |srv| _ = srv.setLocal(true);
         try beginPairing(ctx, host, name, id);
         pairing_open = true;
     }
@@ -758,10 +793,14 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                 c.TELECONS_EVENT_FORMAT_CHANGED => if (mode == .share) try emit(ctx, "format", .{ .codec = codecName(ev.format.codec), .width = ev.width, .height = ev.height, .bit_depth = ev.format.bit_depth }, "stream now {s} {d}x{d}", .{ codecName(ev.format.codec), ev.width, ev.height }),
                 c.TELECONS_EVENT_PATH_CHANGED => if (mode == .share) try emit(ctx, "path", .{ .relayed = ev.code != 0 }, "path: {s}", .{if (ev.code != 0) "relayed" else "direct"}),
                 c.TELECONS_EVENT_PAIRED => {
-                    paired += 1;
-                    try emit(ctx, "paired", .{ .peer = peer, .peer_id = pid }, "paired with {s} ({s})", .{ peer, short });
-                    if (o.allow) |a| {
-                        const p = pair.allowlist.Perms.parse(a).?;
+                    // A window `telecons pair` opened here: it shows the outcome too.
+                    const owner, const remote_perms = if (ctl) |srv| srv.current() else share_ctl.Server.Current{ .none, null };
+                    const remote = owner == .remote;
+                    if (ctl) |srv| _ = srv.forward(.{ .paired = .{ .id = pid, .name = peer } });
+                    if (!remote) paired += 1;
+                    try emit(ctx, "paired", .{ .peer = peer, .peer_id = pid }, "paired with {s} ({s}){s}", .{ peer, short, if (remote) " through `telecons pair`" else "" });
+                    const allow: ?pair.allowlist.Perms = if (remote) remote_perms else if (o.allow) |a| pair.allowlist.Perms.parse(a).? else null;
+                    if (allow) |p| {
                         var bits: u32 = 0;
                         if (p.input) bits |= c.TELECONS_PERM_INPUT;
                         if (p.clipboard) bits |= c.TELECONS_PERM_CLIPBOARD;
@@ -776,13 +815,23 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
                         c.TELECONS_PAIR_FAIL_EXPIRED => "the window had closed",
                         else => "error",
                     };
+                    if (ctl) |srv| _ = srv.forward(.{ .failed = .{ .id = pid, .reason = why } });
                     try emit(ctx, "pair_failed", .{ .peer_id = pid, .reason = why }, "pairing with {s} failed: {s}", .{ short, why });
                 },
                 c.TELECONS_EVENT_PAIR_CLOSED => {
+                    if (ctl) |srv| if (srv.forward(.{ .closed = @intCast(@max(ev.code, 0)) })) {
+                        try emit(ctx, "pair_closed", .{ .paired = ev.code }, "pairing window from `telecons pair` closed: {d} device(s) paired", .{ev.code});
+                        continue;
+                    };
                     pairing_open = false;
+                    if (ctl) |srv| _ = srv.setLocal(false);
                     try emit(ctx, "pair_closed", .{ .paired = paired }, "pairing window closed: {d} device(s) paired", .{paired});
                 },
-                c.TELECONS_EVENT_REFUSED => if (mode == .share) try emit(ctx, "refused", .{ .peer_id = pid }, "refused {s}: not paired (pair it with `telecons share --pair` or `telecons pair`)", .{short}),
+                c.TELECONS_EVENT_REFUSED => if (mode == .share) {
+                    if (ev.code == 1) {
+                        try emit(ctx, "refused", .{ .peer_id = pid, .reason = "busy" }, "refused {s}: the host has as many clients as --max-clients allows", .{short});
+                    } else try emit(ctx, "refused", .{ .peer_id = pid, .reason = "not_paired" }, "refused {s}: not paired (pair it with `telecons pair`)", .{short});
+                },
                 else => {},
             }
         }
@@ -821,7 +870,143 @@ fn deviceName(ctx: *Ctx, buf: []u8) []const u8 {
     return "this computer";
 }
 
-fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []const u8) !void {
+/// `telecons pair` while `telecons share` runs here: the share opens the window on its own
+/// endpoint, so the device it pairs can connect at once. Null: no share is running.
+fn pairThroughShare(ctx: *Ctx) !?bool {
+    const o = &ctx.o;
+    var st = try ctx.openState();
+    defer st.close();
+    var cl = (try share_ctl.Client.connect(ctx.io, st.dir)) orelse return null;
+    defer cl.close();
+    const ident = try st.identity();
+    const own_id = pair.id.toHex(&ident.id);
+    const pc = try pairConfig(ctx);
+    var why: []const u8 = "";
+    const op = cl.request(.{
+        .seconds = pc.seconds,
+        .pairings = pc.pairings,
+        .method = if (o.pin_only) .pin else if (o.qr_only) .qr else .both,
+        .perms = if (o.allow) |a| pair.allowlist.Perms.parse(a).? else null,
+    }, &why) catch |e| switch (e) {
+        error.Refused => {
+            std.debug.print("telecons: the running `telecons share` did not open a pairing window: {s}\n", .{why});
+            return false;
+        },
+        error.Protocol => {
+            std.debug.print("telecons: the running `telecons share` did not answer; restart it, or stop it and run `telecons pair` again\n", .{});
+            return false;
+        },
+    };
+    // What answered on the control port has to be this device: its tickets name this
+    // device's key, which only the share holding it can serve.
+    if (!ownsTickets(&ident.id, op) or !eq(u8, op.id, &own_id)) {
+        std.debug.print("telecons: the process at the share control port is not this device's share; not pairing through it\n", .{});
+        return false;
+    }
+    if (!o.json) try ctx.w.writeAll("Pairing through the running `telecons share`: paired devices can connect right away.\n");
+    try showPairing(ctx, op.name, op.id, op);
+    try ctx.w.flush();
+    var paired: u32 = 0;
+    while (cl.next()) |ev| {
+        switch (ev) {
+            .paired => |p| {
+                paired += 1;
+                try emit(ctx, "paired", .{ .peer = p.name, .peer_id = p.id }, "paired with {s} ({s})", .{ p.name, p.id[0..@min(8, p.id.len)] });
+                if (o.allow) |a| if (!o.json) try ctx.w.print("  allowed: {f}\n", .{pair.allowlist.Perms.parse(a).?});
+            },
+            .failed => |f| try emit(ctx, "pair_failed", .{ .peer_id = f.id, .reason = f.reason }, "pairing with {s} failed: {s}", .{ f.id[0..@min(8, f.id.len)], f.reason }),
+            .closed => {
+                try emit(ctx, "pair_closed", .{ .paired = paired }, "pairing window closed: {d} device(s) paired", .{paired});
+                if (paired > 0 and !o.json) try ctx.w.writeAll("Paired. The running share accepts it now.\n");
+                return paired > 0;
+            },
+        }
+        try ctx.w.flush();
+    }
+    std.debug.print("telecons: the running `telecons share` stopped before the pairing window closed\n", .{});
+    return paired > 0;
+}
+
+/// Both tickets in a reply name `id`, and the PIN is six digits or absent.
+fn ownsTickets(id: *const pair.Id, op: share_ctl.Opened) bool {
+    if (op.pin.len != 0 and op.pin.len != pair.pin.len) return false;
+    for (op.pin) |ch| if (!std.ascii.isDigit(ch)) return false;
+    for ([_][]const u8{ op.qr_ticket, op.addr_ticket }, 0..) |t, i| {
+        if (t.len == 0 and i == 0) continue;
+        var scratch: [pair.ticket.max_binary]u8 = undefined;
+        const tk = pair.Ticket.decode(t, &scratch) catch return false;
+        if (!eq(u8, &tk.host_id, id)) return false;
+    }
+    return true;
+}
+
+/// `pair --reset-identity`: a new device key and an empty paired-clients list, so every
+/// client has to pair again (its saved host is the old key). Refused while a share runs.
+fn resetIdentity(ctx: *Ctx) !bool {
+    var st = try ctx.openState();
+    defer st.close();
+    if (try share_ctl.Client.connect(ctx.io, st.dir)) |cl| {
+        var k = cl;
+        k.close();
+        std.debug.print("telecons: `telecons share` is running with this state directory; stop it before --reset-identity\n", .{});
+        return false;
+    }
+    const old = try st.identity();
+    try st.keyStore().remove(@import("keystore.zig").identity_name);
+    var empty: pair.Allowlist = .init(ctx.gpa);
+    defer empty.deinit();
+    try st.saveList(.clients, &empty);
+    const new = try st.identity();
+    try emit(ctx, "identity_reset", .{ .old_id = &pair.id.toHex(&old.id), .id = &pair.id.toHex(&new.id) }, "New device key: {s} (was {s}). Paired clients were forgotten; pair each again.", .{ &pair.id.short(&new.id), &pair.id.short(&old.id) });
+    return true;
+}
+
+/// The running share's side of `share_ctl`: opens and closes windows on its host.
+const HostCtl = struct {
+    host: ?*c.telecons_host,
+    name: []const u8,
+    id: []const u8,
+
+    fn ctlHost(h: *HostCtl) share_ctl.Host {
+        return .{ .ctx = h, .begin = begin, .end = end };
+    }
+
+    fn begin(ptr: *anyopaque, req: share_ctl.Request, out: *share_ctl.OpenedBuf) error{Refused}!void {
+        const h: *HostCtl = @ptrCast(@alignCast(ptr));
+        var pc = std.mem.zeroes(c.telecons_pair_config);
+        pc.struct_size = @sizeOf(c.telecons_pair_config);
+        pc.seconds = @min(req.seconds, 3600);
+        pc.pairings = req.pairings;
+        pc.method = switch (req.method) {
+            .both => c.TELECONS_PAIR_QR_AND_PIN,
+            .pin => c.TELECONS_PAIR_PIN_ONLY,
+            .qr => c.TELECONS_PAIR_QR_ONLY,
+        };
+        var pi = std.mem.zeroes(c.telecons_pair_info);
+        pi.struct_size = @sizeOf(c.telecons_pair_info);
+        const st = abi.telecons_host_pair_begin(h.host, &pc, &pi);
+        if (st != c.TELECONS_OK) {
+            var len: usize = 0;
+            _ = abi.telecons_last_error(&out.err, out.err.len, &len);
+            out.err_len = @min(len, out.err.len);
+            if (out.err_len == 0) share_ctl.OpenedBuf.set(&out.err, &out.err_len, std.mem.span(abi.telecons_status_string(st)));
+            return error.Refused;
+        }
+        out.seconds = pi.seconds;
+        share_ctl.OpenedBuf.set(&out.id, &out.id_len, h.id);
+        share_ctl.OpenedBuf.set(&out.qr, &out.qr_len, std.mem.sliceTo(&pi.qr_ticket, 0));
+        share_ctl.OpenedBuf.set(&out.addr, &out.addr_len, std.mem.sliceTo(&pi.addr_ticket, 0));
+        share_ctl.OpenedBuf.set(&out.pin, &out.pin_len, std.mem.sliceTo(&pi.pin, 0));
+        share_ctl.OpenedBuf.set(&out.name, &out.name_len, h.name);
+    }
+
+    fn end(ptr: *anyopaque) void {
+        const h: *HostCtl = @ptrCast(@alignCast(ptr));
+        _ = abi.telecons_host_pair_end(h.host);
+    }
+};
+
+fn pairConfig(ctx: *Ctx) !c.telecons_pair_config {
     const o = &ctx.o;
     if (o.pin_only and o.qr_only) return usageError("--pin-only and --qr-only: pick one", .{});
     var pc = std.mem.zeroes(c.telecons_pair_config);
@@ -829,6 +1014,11 @@ fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []cons
     pc.seconds = o.seconds orelse 120;
     pc.pairings = o.pairings;
     pc.method = if (o.pin_only) c.TELECONS_PAIR_PIN_ONLY else if (o.qr_only) c.TELECONS_PAIR_QR_ONLY else c.TELECONS_PAIR_QR_AND_PIN;
+    return pc;
+}
+
+fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []const u8) !void {
+    const pc = try pairConfig(ctx);
     var pi = std.mem.zeroes(c.telecons_pair_info);
     pi.struct_size = @sizeOf(c.telecons_pair_info);
     const st = abi.telecons_host_pair_begin(host, &pc, &pi);
@@ -836,9 +1026,22 @@ fn beginPairing(ctx: *Ctx, host: ?*c.telecons_host, name: []const u8, id: []cons
         libError("cannot open a pairing window", st);
         return error.PairingFailed;
     }
-    const qr = std.mem.sliceTo(&pi.qr_ticket, 0);
-    const addr = std.mem.sliceTo(&pi.addr_ticket, 0);
-    const pin = std.mem.sliceTo(&pi.pin, 0);
+    try showPairing(ctx, name, id, .{
+        .seconds = pi.seconds,
+        .id = id,
+        .qr_ticket = std.mem.sliceTo(&pi.qr_ticket, 0),
+        .addr_ticket = std.mem.sliceTo(&pi.addr_ticket, 0),
+        .pin = std.mem.sliceTo(&pi.pin, 0),
+        .name = name,
+    });
+}
+
+/// Shows an open pairing window: the QR code and ticket, the PIN, and the files asked for.
+fn showPairing(ctx: *Ctx, name: []const u8, id: []const u8, pi: share_ctl.Opened) !void {
+    const o = &ctx.o;
+    const qr = pi.qr_ticket;
+    const addr = pi.addr_ticket;
+    const pin = pi.pin;
     const w = ctx.w;
     if (o.json) {
         try emit(ctx, "pairing", .{ .name = name, .id = id, .seconds = pi.seconds, .pairings = o.pairings, .qr_ticket = qr, .addr_ticket = addr, .pin = pin }, "", .{});

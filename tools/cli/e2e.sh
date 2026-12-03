@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # The everyday `telecons` CLI end to end over iroh on loopback, with the test pattern
 # backend (any build): pairing by QR ticket and by PIN (typed at the prompt), config.toml,
-# `share` and `connect` by name, Ctrl-C on `share`, and `devices` allow, rename and rm.
+# `share` and `connect` by name, pairing a late client through a running `share`, Ctrl-C on
+# `share`, `devices` allow, rename and rm, and `pair --reset-identity`.
 #
 #   tools/cli/e2e.sh path/to/telecons [scratch-dir]     (zig build test-cli runs it)
 set -u
 B=$1
 T=${2:-$(mktemp -d)}
 PORT=$((40000 + $$ % 20000))
-fail() { echo "FAIL: $*"; for f in "$T"/*.log; do echo "--- $f"; grep -v '[█▀▄]' "$f"; done; exit 1; }
+fail() { [ -n "${SP:-}" ] && kill "$SP" 2>/dev/null; echo "FAIL: $*"; for f in "$T"/*.log; do echo "--- $f"; grep -v '[█▀▄]' "$f"; done; exit 1; }
 want() { grep -q "$2" "$1" || fail "$1 has no '$2'"; }
 
-rm -rf "$T/h" "$T/c" "$T/tk" "$T/tk.addr"
+rm -rf "$T/h" "$T/c" "$T/c2" "$T/c3" "$T/tk" "$T/tk.addr" "$T/tk3"
 mkdir -p "$T/h" "$T/c"
 chmod 700 "$T" "$T/h" "$T/c"
 
@@ -64,6 +65,25 @@ want "$T/pair2.log" "paired with tablet"
 "$B" share --state-dir "$T/h" > "$T/share.log" 2>&1 &
 SP=$!
 sleep 1
+
+# 3a. A client that joins late: `pair` while `share` runs opens the window on the share,
+# and the new client connects without restarting it.
+mkdir -p "$T/c3"; chmod 700 "$T/c3"
+cp "$T/c/config.toml" "$T/c3/config.toml"
+rm -f "$T/tk3"
+"$B" pair --state-dir "$T/h" --seconds 20 --ticket-file "$T/tk3" > "$T/pair3.log" 2>&1 &
+HP=$!
+for _ in $(seq 100); do [ -s "$T/tk3" ] && break; sleep 0.1; done
+[ -s "$T/tk3" ] || fail "no ticket file from pair through share"
+want "$T/pair3.log" "Pairing through the running"
+"$B" pair "$(cat "$T/tk3")" --state-dir "$T/c3" --name phone > "$T/client3.log" 2>&1 || fail "client pair through share"
+wait $HP || fail "host pair through share"
+want "$T/pair3.log" "paired with phone"
+"$B" connect studio --state-dir "$T/c3" > "$T/connect3.log" 2>&1 || fail "late client connect"
+want "$T/connect3.log" "Streaming from studio"
+want "$T/share.log" "paired with phone (.*) through"
+"$B" pair --reset-identity --state-dir "$T/h" > "$T/reset1.log" 2>&1 && fail "--reset-identity while sharing should fail"
+want "$T/reset1.log" "stop it before --reset-identity"
 "$B" connect studio --state-dir "$T/c" --stats > "$T/connect.log" 2>&1 || fail "connect by name"
 want "$T/connect.log" "Streaming from studio"
 want "$T/connect.log" "0 lost"
@@ -90,4 +110,13 @@ ID=$(awk '/old tablet/{print $1}' "$T/devices.log")
 "$B" devices rm studio --state-dir "$T/c" > /dev/null || fail "devices rm by name"
 "$B" connect --state-dir "$T/c" > "$T/nohosts.log" 2>&1 && fail "connect with no paired hosts should fail"
 want "$T/nohosts.log" "no paired hosts yet"
+
+# 6. pair --reset-identity: a new key, and the paired clients are forgotten.
+OLD=$("$B" devices --state-dir "$T/h" | sed -n 's/^This device: .*(\(.*\))$/\1/p')
+"$B" pair --reset-identity --state-dir "$T/h" --seconds 1 > "$T/reset2.log" 2>&1
+want "$T/reset2.log" "New device key"
+"$B" devices --state-dir "$T/h" > "$T/devices2.log"
+NEW=$(sed -n 's/^This device: .*(\(.*\))$/\1/p' "$T/devices2.log")
+[ -n "$OLD" ] && [ "$OLD" != "$NEW" ] || fail "the key did not change ($OLD -> $NEW)"
+want "$T/devices2.log" "Clients allowed to connect here (0)"
 echo "telecons CLI end to end: ok"
