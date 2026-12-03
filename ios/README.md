@@ -289,7 +289,9 @@ multicast entitlement (`com.apple.developer.networking.multicast`).
 - **Network changes** (Wi-Fi to cellular): the shim has `iroh_endpoint_network_change`,
   but the C ABI doesn't expose it. An `NWPathMonitor` hook would want a
   `telecons_client_network_changed`.
-- **Key storage**: the device key is a 0600 file under Application Support. The Keychain
+- **Key storage**: the device key is a 0600 file under Application Support (iOS) or
+  Caches (tvOS, where apps can't write Application Support on a real device; the files
+  are mirrored into UserDefaults so a cache purge doesn't lose the pairing). The Keychain
   store from spec/pairing-v0.md is still to come.
 - **Keyboard edge cases**: iPadOS keeps Cmd-Tab and similar shortcuts. The on-screen
   keyboard's mapping is US layout only.
