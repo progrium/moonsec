@@ -319,6 +319,7 @@ final class SiriRemote {
     private var backDown: Date?
     private var backTimer: Timer?
     private var clickHeld = false
+    private var playDown = false, menuDown = false
     private var lastMove: Date?
 
     /// Milliseconds since the remote last moved the pointer or clicked (UInt32.max: never).
@@ -340,11 +341,15 @@ final class SiriRemote {
         observers = []
         for c in GCController.controllers() where c.extendedGamepad == nil {
             c.microGamepad?.valueChangedHandler = nil
+            c.physicalInputProfile.valueDidChangeHandler = nil
         }
         backTimer?.invalidate()
         backTimer = nil
         if clickHeld { sendButton(1, false) }
         clickHeld = false
+        playDown = false
+        playHeld = false
+        menuDown = false
     }
 
     private func attach() {
@@ -353,22 +358,45 @@ final class SiriRemote {
             guard let m = c.microGamepad else { continue }
             m.reportsAbsoluteDpadValues = true // where the finger is, not a virtual stick
             m.allowsRotation = false
-            m.valueChangedHandler = { [weak self] m, element in self?.changed(m, element) }
+            m.valueChangedHandler = { [weak self, weak c] m, element in
+                if element === m.dpad {
+                    self?.touch(CGPoint(x: CGFloat(m.dpad.xAxis.value), y: CGFloat(m.dpad.yAxis.value)))
+                }
+                if let c { self?.syncButtons(c) }
+            }
+            // The click doesn't always come through the micro profile's handler as buttonA:
+            // the second generation remote's clickpad reports it as its own "Button Center"
+            // element, which only the physical profile announces. Watch every element there
+            // and read the buttons' state, rather than matching which one changed.
+            c.physicalInputProfile.valueDidChangeHandler = { [weak self, weak c] _, _ in
+                if let c { self?.syncButtons(c) }
+            }
         }
     }
 
-    private func changed(_ m: GCMicroGamepad, _ e: GCControllerElement) {
-        if e === m.dpad {
-            touch(CGPoint(x: CGFloat(m.dpad.xAxis.value), y: CGFloat(m.dpad.yAxis.value)))
-        } else if e === m.buttonA {
+    /// Whether the touch surface (or the clickpad's centre) is clicked.
+    private func clickPressed(_ c: GCController) -> Bool {
+        if c.microGamepad?.buttonA.isPressed == true { return true }
+        let buttons = c.physicalInputProfile.buttons
+        return buttons["Button Center"]?.isPressed == true || buttons[GCInputButtonA]?.isPressed == true
+    }
+
+    /// Bring the host's buttons in line with the remote's: called on every change, so a
+    /// press seen twice (by both handlers) goes out once.
+    private func syncButtons(_ c: GCController) {
+        guard let m = c.microGamepad else { return }
+        let click = clickPressed(c)
+        if click != clickHeld {
             // Clicking the touch surface: the left button, held as long as the click.
-            guard m.buttonA.isPressed != clickHeld else { return }
-            clickHeld = m.buttonA.isPressed
+            clickHeld = click
             placePointer()
             sendButton(1, clickHeld)
-        } else if e === m.buttonX {
+        }
+        let play = m.buttonX.isPressed
+        if play != playDown {
+            playDown = play
             // Play/Pause: a right click on release, unless the finger scrolled meanwhile.
-            if m.buttonX.isPressed {
+            if play {
                 playHeld = true
                 scrolled = false
                 scrollRest = .zero
@@ -380,8 +408,11 @@ final class SiriRemote {
                     sendButton(2, false)
                 }
             }
-        } else if e === m.buttonMenu {
-            back(m.buttonMenu.isPressed)
+        }
+        let menu = m.buttonMenu.isPressed
+        if menu != menuDown {
+            menuDown = menu
+            back(menu)
         }
     }
 
