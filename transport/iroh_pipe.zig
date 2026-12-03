@@ -247,7 +247,20 @@ pub const IrohPipe = struct {
 /// Every call is non-blocking: dialing and accepting run on a worker task, which hands
 /// connections over to the caller's thread. Connections are freed on the caller's thread.
 /// `PathStats.conn_epoch` counts replacements, and the pacing rate carries over.
+///
+/// Two live connections from one remote endpoint (two clients with the same device key, or
+/// a client that restarted while its old session still runs) would otherwise take the
+/// session from each other forever: each newcomer is installed when it speaks, the other
+/// one's connection closes, it redials, and so on, every switch restarting the rate and
+/// costing a keyframe. So the accepting side closes a connection that a newer one replaced
+/// while it was still open with `close_replaced`, and a dialing link whose connection the
+/// far end closed with that code stops dialing: its `recv` returns `error.Closed`, and
+/// `replaced` turns true. The newest connection keeps the session.
 pub const IrohLink = struct {
+    /// The error code a connection is closed with when a newer one from the same remote
+    /// took over the session while it was still open.
+    pub const close_replaced: u32 = 0x5250;
+
     /// `offered`: like `accept`, but the caller accepts (and admits) connections itself and
     /// hands this link the ones for its session with `offer`, as a host with several
     /// sessions on one endpoint does; the link runs no worker.
@@ -325,6 +338,9 @@ pub const IrohLink = struct {
     redialing: bool = false,
     /// dial: the current connection delivered after the reconnect request.
     heard_since_request: bool = false,
+    /// dial: the far end closed our connection because a newer one from this endpoint took
+    /// over; no more dials, and `recv` reports the pipe closed.
+    was_replaced: bool = false,
     /// Counters of retired connections, so `PathStats` stays cumulative.
     base: pipe.PathStats = .{},
     path_epoch_base: u32 = 0,
@@ -549,8 +565,9 @@ pub const IrohLink = struct {
         return v;
     }
 
-    /// Fold the current connection's counters into `base` and free it.
-    fn retire(self: *IrohLink) void {
+    /// Fold the current connection's counters into `base` and free it (closing it with
+    /// `code`).
+    fn retire(self: *IrohLink, code: u32) void {
         var p = self.cur orelse return;
         const s = p.stats();
         self.base.sent += s.sent;
@@ -559,12 +576,13 @@ pub const IrohLink = struct {
         self.base.recv_drops += s.recv_drops;
         self.path_epoch_base +%= s.path_epoch +% 1;
         self.ctl.drop();
-        p.conn.deinit(0);
+        p.conn.deinit(code);
         self.cur = null;
     }
 
-    fn install(self: *IrohLink, c: iroh.Conn, tag: u32) void {
-        self.retire();
+    /// Install `c`; the current connection goes, closed with `code`.
+    fn installWith(self: *IrohLink, c: iroh.Conn, tag: u32, code: u32) void {
+        self.retire(code);
         self.cur = IrohPipe.init(c);
         self.cur_tag.store(tag, .release);
         if (self.installed > 0) {
@@ -577,6 +595,10 @@ pub const IrohLink = struct {
         if (self.pacing_bps > 0) self.cur.?.setPacingRate(self.pacing_bps);
     }
 
+    fn install(self: *IrohLink, c: iroh.Conn, tag: u32) void {
+        self.installWith(c, tag, 0);
+    }
+
     fn curOpen(self: *const IrohLink) bool {
         return if (self.cur) |p| !p.closed else false;
     }
@@ -584,7 +606,7 @@ pub const IrohLink = struct {
     /// Take a connection from the worker, if it has one.
     fn adopt(self: *IrohLink) void {
         if (self.drop_requested.swap(false, .acq_rel) and self.cur != null) {
-            self.retire();
+            self.retire(0);
             self.onClosed();
         }
         self.lock();
@@ -631,7 +653,7 @@ pub const IrohLink = struct {
     }
 
     fn requestDial(self: *IrohLink) void {
-        if (self.opts.role != .dial or self.redialing or self.refused() or self.done.load(.acquire)) return;
+        if (self.opts.role != .dial or self.redialing or self.refused() or self.done.load(.acquire) or self.was_replaced) return;
         self.redialing = true;
         self.heard_since_request = false;
         self.lock();
@@ -640,7 +662,20 @@ pub const IrohLink = struct {
     }
 
     fn onClosed(self: *IrohLink) void {
-        if (self.opts.role == .dial) self.requestDial();
+        if (self.opts.role != .dial) return;
+        if (self.cur) |p| if (p.conn.peerCloseCode() == close_replaced) {
+            // A newer connection from this endpoint has the session: redialing would only
+            // take it back, and the other one would do the same.
+            self.was_replaced = true;
+            return;
+        };
+        self.requestDial();
+    }
+
+    /// dial: the far end closed the connection because a newer one from this endpoint (a
+    /// restarted client, or another device with the same key) took over the session.
+    pub fn replaced(self: *const IrohLink) bool {
+        return self.was_replaced;
     }
 
     fn send(ptr: *anyopaque, data: []const u8) pipe.SendError!void {
@@ -672,9 +707,10 @@ pub const IrohLink = struct {
             var cp = IrohPipe.init(c);
             if (cp.recv(buf)) |r| {
                 if (r) |got| {
-                    // The client moved to this connection: follow it.
+                    // The client moved to this connection: follow it. The old one is still
+                    // open (else it was installed above): whoever holds it was replaced.
                     self.cand = null;
-                    self.install(c, self.cand_tag);
+                    self.installWith(c, self.cand_tag, close_replaced);
                     return got;
                 }
             } else |e| switch (e) {
@@ -688,12 +724,12 @@ pub const IrohLink = struct {
         }
         if (!self.curOpen()) {
             if (self.cur != null) self.onClosed();
-            return null;
+            return if (self.was_replaced) error.Closed else null;
         }
         const r = self.cur.?.recv(buf) catch |e| switch (e) {
             error.Closed => {
                 self.onClosed();
-                return null;
+                return if (self.was_replaced) error.Closed else null;
             },
             error.BufferTooSmall => return error.BufferTooSmall,
         };

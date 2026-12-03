@@ -32,7 +32,7 @@ use std::time::Duration;
 use apprate::{AppRate, AppRateFactory, NO_SELECTION, PathCounters, RateKnob};
 use bytes::Bytes;
 use iroh::endpoint::{
-    ConnectOptions, Connection, IdleTimeout, PathEvent, PathId, QuicTransportConfig, RecvStream, SendStream,
+    ConnectOptions, Connection, ConnectionError, IdleTimeout, PathEvent, PathId, QuicTransportConfig, RecvStream, SendStream,
     presets,
 };
 use iroh::tls::CaTlsConfig;
@@ -1086,6 +1086,25 @@ pub unsafe extern "C" fn iroh_conn_free(c: *mut IrohConn, error_code: u32) {
     c.conn.close(error_code.into(), b"");
     for t in &c.tasks {
         t.abort();
+    }
+}
+
+/// Why the connection closed. IROH_OK with the peer's error code in `out_code` when the peer
+/// closed it (`iroh_conn_free` with that code on its side); IROH_ERR_AGAIN while it is open;
+/// IROH_ERR_CLOSED when it closed for another reason (idle timeout, reset, a local close).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn iroh_conn_close_code(c: *const IrohConn, out_code: *mut u32) -> i32 {
+    let Some(c) = (unsafe { c.as_ref() }) else { return fail(IROH_ERR_INVALID, "null conn") };
+    if out_code.is_null() {
+        return fail(IROH_ERR_INVALID, "null out");
+    }
+    match c.conn.close_reason() {
+        None => IROH_ERR_AGAIN,
+        Some(ConnectionError::ApplicationClosed(a)) => {
+            unsafe { *out_code = u32::try_from(a.error_code.into_inner()).unwrap_or(u32::MAX) };
+            IROH_OK
+        }
+        Some(_) => IROH_ERR_CLOSED,
     }
 }
 

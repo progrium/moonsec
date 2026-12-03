@@ -224,6 +224,13 @@ pub const Conn = struct {
         return c.iroh_conn_local_drops(self.handle);
     }
 
+    /// The error code the peer closed the connection with (its `deinit(code)`), or null
+    /// while it is open or when it closed some other way (idle timeout, reset, our close).
+    pub fn peerCloseCode(self: Conn) ?u32 {
+        var code: u32 = 0;
+        return if (c.iroh_conn_close_code(self.handle, &code) == c.IROH_OK) code else null;
+    }
+
     pub fn remoteId(self: Conn, buf: []u8) Error![:0]const u8 {
         try check(c.iroh_conn_remote_id(self.handle, buf.ptr, buf.len));
         return cstr(buf);

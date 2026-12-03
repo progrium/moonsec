@@ -631,3 +631,71 @@ test "link gate: peers that connect and stall do not hold up an admitted one" {
     // Well inside the stalled gates' 5 s.
     try std.testing.expect(iroh.nowUs() - t0 < 3_000_000);
 }
+
+test "link: two live clients with one endpoint key, the newest keeps the session and the other stops" {
+    // A client that restarted while its old session still runs, or two devices with the
+    // same key: without `close_replaced` the two take the host's link from each other on
+    // every datagram (each takeover a reconnect: rate restart and keyframe), forever.
+    setup();
+    const io = std.testing.io;
+    const host_ep = try iroh.Endpoint.bind(.{ .alpn = alpn, .relay_mode = .disabled, .bind_addr = "127.0.0.1:0" });
+    defer host_ep.deinit();
+    const key: [32]u8 = @splat(7);
+    const ep_old = try iroh.Endpoint.bind(.{ .secret_key = &key, .relay_mode = .disabled, .bind_addr = "127.0.0.1:0" });
+    defer ep_old.deinit();
+    const ep_new = try iroh.Endpoint.bind(.{ .secret_key = &key, .relay_mode = .disabled, .bind_addr = "127.0.0.1:0" });
+    defer ep_new.deinit();
+    var tbuf: [4096]u8 = undefined;
+    const ticket = try host_ep.ticket(&tbuf);
+
+    const host = try std.testing.allocator.create(IrohLink);
+    defer std.testing.allocator.destroy(host);
+    try host.start(io, host_ep, .{ .role = .accept, .alpn = alpn });
+    defer host.deinit();
+    const hp = host.packetPipe();
+    const old = try std.testing.allocator.create(IrohLink);
+    defer std.testing.allocator.destroy(old);
+    try old.start(io, ep_old, .{ .role = .dial, .ticket = ticket, .alpn = alpn });
+    defer old.deinit();
+    const op = old.packetPipe();
+    const new = try std.testing.allocator.create(IrohLink);
+    defer std.testing.allocator.destroy(new);
+    var new_started = false;
+    defer if (new_started) new.deinit();
+    const np = new.packetPipe();
+
+    var in: [64]u8 = undefined;
+    var from_new: u32 = 0;
+    var old_closed = false;
+    var waited: u32 = 0;
+    while (waited < 3_000) : (waited += 5) {
+        if (waited == 500) {
+            try std.testing.expect(waitConnected(op, 1)); // the old one has the session
+            try new.start(io, ep_new, .{ .role = .dial, .ticket = ticket, .alpn = alpn });
+            new_started = true;
+        }
+        // Both clients talk all the time, as streaming clients do (acks, feedback).
+        op.send("o") catch {};
+        if (op.recv(&in)) |_| {} else |e| switch (e) {
+            error.Closed => old_closed = true,
+            else => return e,
+        }
+        if (new_started) {
+            np.send("n") catch {};
+            _ = try np.recv(&in);
+        }
+        while (try hp.recv(&in)) |r| {
+            if (r.len == 1 and in[0] == 'n') from_new += 1;
+        }
+        _ = hp.stats();
+        sleepMs(5);
+    }
+    // One takeover, not a fight.
+    try std.testing.expectEqual(@as(u64, 1), host.linkStats().switches);
+    try std.testing.expect(old.replaced());
+    try std.testing.expect(old_closed);
+    try std.testing.expectEqual(@as(u64, 1), old.linkStats().dials);
+    try std.testing.expect(!new.replaced());
+    try std.testing.expect(np.stats().connected);
+    try std.testing.expect(from_new > 100);
+}
