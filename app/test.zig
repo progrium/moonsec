@@ -7,6 +7,7 @@ test {
     _ = @import("host_session.zig");
     _ = @import("keystore.zig");
     _ = @import("pairing.zig");
+    _ = @import("share_ctl.zig");
     _ = @import("multi_test.zig");
     _ = @import("qprefine.zig");
     _ = @import("web_tiles.zig");

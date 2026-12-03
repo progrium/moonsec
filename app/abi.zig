@@ -234,6 +234,16 @@ const Endpoint = struct {
         }
     }
 
+    /// Re-reads the list from the state directory (lock held), so changes other processes
+    /// made (`telecons pair` without this host, `devices rm`, `devices allow`) apply here,
+    /// and `saveAllow` writes them back instead of the list this endpoint started with.
+    fn reloadAllow(e: *Endpoint) void {
+        const st = if (e.state) |*s| s else return;
+        const fresh = st.loadList(if (e.role == .host) .clients else .hosts) catch return;
+        e.allow.deinit();
+        e.allow = fresh;
+    }
+
     fn saveAllow(e: *Endpoint) void {
         if (e.state) |*st| st.saveList(if (e.role == .host) .clients else .hosts, &e.allow) catch {};
     }
@@ -1036,9 +1046,20 @@ const Session = struct {
     fn close(s: *Session) void {
         const now = s.clock.now();
         switch (s.app) {
-            .client => |*a| a.s.close(now),
+            .client => |*a| {
+                s.stopDialing();
+                a.s.close(now);
+            },
             else => s.hostSession().?.close(now),
         }
+    }
+
+    /// Client over iroh: the session is closing or over, so its link does not redial.
+    fn stopDialing(s: *Session) void {
+        if (options.iroh) switch (s.transport) {
+            .iroh => |n| if (s.app == .client) n.link.stopDialing(),
+            else => {},
+        };
     }
 
     /// Close and send the first bye now, for a session about to be freed.
@@ -1232,6 +1253,7 @@ fn check(s: *Session) void {
     }
     if (!s.ended_sent and st == c.TELECONS_STATE_ENDED) {
         s.ended_sent = true;
+        s.stopDialing();
         var ee = ev;
         ee.type = c.TELECONS_EVENT_SESSION_ENDED;
         ee.code = s.endReason();
@@ -2067,6 +2089,7 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
             defer e.unlock();
             switch (out) {
                 .paired => |pd| {
+                    e.reloadAllow();
                     e.allow.put(.{ .id = pd.peer_id, .paired_unix_s = pair_cmd.unixNow(io()), .name = pd.name() }) catch {};
                     e.saveAllow();
                     e.net.paired_in_window += 1;
@@ -2081,6 +2104,7 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
         },
         .admit => {
             e.lock();
+            e.reloadAllow();
             const paired = e.allow.contains(&peer_id);
             const need = e.flags & c.TELECONS_HOST_INSECURE_NO_PAIRING == 0;
             // A client of a live session coming back on a new connection (it dropped):
@@ -2393,6 +2417,7 @@ pub export fn telecons_host_set_permissions(h: ?*c.telecons_host, peer_id: ?[*:0
     const p: pair.allowlist.Perms = .{ .input = perms & c.TELECONS_PERM_INPUT != 0, .clipboard = perms & c.TELECONS_PERM_CLIPBOARD != 0 };
     e.lock();
     defer e.unlock();
+    e.reloadAllow();
     for (e.allow.entries.items) |*entry| {
         if (!std.mem.eql(u8, &entry.id, &id)) continue;
         entry.perms = p;
@@ -2471,6 +2496,7 @@ pub export fn telecons_client_connect(h: ?*c.telecons_client, ticket: ?[*:0]cons
     };
     {
         e.lock();
+        e.reloadAllow();
         const paired = e.allow.contains(&rid);
         e.unlock();
         if (e.flags & c.TELECONS_CLIENT_INSECURE_NO_PAIRING == 0 and !paired) {
@@ -2544,6 +2570,7 @@ pub export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u
         .paired => |pd| {
             e.lock();
             defer e.unlock();
+            e.reloadAllow();
             e.allow.put(.{ .id = host_id, .paired_unix_s = pair_cmd.unixNow(io()), .name = pd.name(), .addr = tg.addr }) catch return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
             e.saveAllow();
             return ok;
@@ -2555,6 +2582,7 @@ pub export fn telecons_client_pair(h: ?*c.telecons_client, ticket: ?[*:0]const u
 fn rememberAddress(e: *Endpoint, id: *const pair.Id, addr: []const u8) void {
     e.lock();
     defer e.unlock();
+    e.reloadAllow();
     const old = e.allow.get(id) orelse return;
     if (std.mem.eql(u8, old.addr, addr)) return;
     e.allow.put(.{ .id = old.id, .paired_unix_s = old.paired_unix_s, .name = old.name, .addr = addr, .perms = old.perms }) catch return;
@@ -2589,6 +2617,7 @@ pub export fn telecons_client_forget_host(h: ?*c.telecons_client, host_id: ?[*:0
     const id = pair.id.parseHex(std.mem.span(text)) orelse return invalid("host_id is not a 64 hex digit endpoint ID");
     e.lock();
     defer e.unlock();
+    e.reloadAllow();
     if (!e.allow.remove(&id)) return fail(c.TELECONS_ERR_REFUSED, "{s} is not paired with this device", .{&pair.id.short(&id)});
     e.saveAllow();
     return ok;

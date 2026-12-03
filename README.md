@@ -18,6 +18,7 @@ libraries in platform/client/build.zig and platform/host/linux/build.zig).
 desktop$ telecons pair                    # once: shows a QR code, a ticket and a PIN for 120 s
 laptop$  telecons pair TELECONS1:...      # asks for the PIN if the ticket has no secret
 desktop$ telecons share                   # until Ctrl-C; --pair to pair while sharing
+desktop$ telecons pair                    # while sharing: the share pairs it, it connects at once
 laptop$  telecons connect desktop         # by name or ID prefix; no name with one paired host
 telecons devices                          # paired hosts and clients; rm, allow ID view, rename
 telecons displays | windows               # what `share --display N` / `--window ID|pick` takes

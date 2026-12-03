@@ -194,6 +194,28 @@ through a temporary file and a rename.
 - On Windows the file inherits the state directory's ACL (under `%APPDATA%`, the user's).
   A DPAPI store (Windows) and a Keychain store (macOS) come later behind the same interface.
 
+The key lasts until the user replaces it: `telecons pair --reset-identity` removes it and
+the `paired-clients` list before opening the window, so a new key is made and every client
+pairs again (refused while a `telecons share` runs on the state directory). Neither `share`
+nor `pair` changes it otherwise, so a client's saved host keeps working across restarts.
+
+### Pairing while a share runs
+
+`telecons pair` and `telecons share` both bind iroh with the device key. While `share`
+runs, a second endpoint with the same ID would compete with it for the relay and discovery,
+and the running host would not hear of the new device. So `share` listens on a loopback TCP
+port and writes `share.ctl` (0600) to the state directory: `telecons share control v0`, the
+port, and a random 128-bit token in hex. `pair` reads it and asks the share to open the
+window on its own endpoint; the request carries the token, so only someone who can read the
+state directory can ask. `pair` checks that both tickets in the answer name this device's
+key, which only the real share can serve. Outcomes come back on the same connection, and
+the window closes when `pair` disconnects. The lines are in `app/share_ctl.zig`.
+
+A running host also reads `paired-clients` again before each admission and before each
+change it saves, so a device paired, removed (`devices rm`) or restricted (`devices allow`)
+by another process applies from its next connection, and the host never writes back a stale
+list.
+
 The state directory is `--state-dir`, else `$TELECONS_STATE_DIR`, else
 `$XDG_CONFIG_HOME/telecons` or `~/.config/telecons` (Linux), `~/Library/Application
 Support/telecons` (macOS), `%APPDATA%\telecons` (Windows).

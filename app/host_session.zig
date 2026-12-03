@@ -127,6 +127,11 @@ pub const Config = struct {
     peer_timeout_us: Micros = 5_000_000,
     /// ...or this long when the pipe can reconnect (the client redials after a drop).
     reconnect_timeout_us: Micros = 60_000_000,
+    /// End a session whose client never says hello within this long. Without it a
+    /// connection that goes quiet before its hello (a client that redials as it quits)
+    /// would hold a client slot until the host stops, and with `--max-clients 1` every
+    /// other device would be turned away.
+    hello_timeout_us: Micros = 10_000_000,
     /// Hold video while the pipe reports the selected path stalled, and send a recovery
     /// frame when it recovers (see the file comment).
     pause_on_stall: bool = true,
@@ -264,6 +269,8 @@ pub const HostSession = struct {
     seq: u64 = 0,
     nonce: ?u32 = null,
     last_rx_us: ?Micros = null,
+    /// When `step` first ran (`hello_timeout_us` counts from it).
+    first_step_us: ?Micros = null,
     next_frame_id: u32 = 0,
     in_encoder: bool = false,
     byes_left: u8 = 0,
@@ -618,6 +625,13 @@ pub const HostSession = struct {
                 s.sendConfig(now);
                 s.stats.config_resends += 1;
             }
+        }
+        if (s.state == .waiting) {
+            const since = s.first_step_us orelse blk: {
+                s.first_step_us = now;
+                break :blk now;
+            };
+            if (now - since > s.cfg.hello_timeout_us) return s.finish(.peer_timeout, "no hello from the client");
         }
         if (s.state == .streaming) if (s.last_rx_us) |t| {
             const limit = if (s.pipe.canReconnect()) s.cfg.reconnect_timeout_us else s.cfg.peer_timeout_us;
@@ -1421,4 +1435,16 @@ test "a hello without caps leaves the size alone" {
     s.step(1000);
     try testing.expect(s.streaming());
     try testing.expectEqual(@as(?display_mod.SelectDisplay, null), s.pending_select);
+}
+
+test "a session whose client never says hello ends, so it frees its client slot" {
+    var tp: TestPipe = .{};
+    var s = try HostSession.init(testing.allocator, .{ .codec = .h264, .width = 640, .height = 360 }, .{ .ptr = &tp, .vtable = &TestPipe.vt });
+    defer s.deinit();
+    s.step(1_000);
+    s.step(1_000 + s.cfg.hello_timeout_us);
+    try testing.expectEqual(State.waiting, s.state);
+    s.step(2_000 + s.cfg.hello_timeout_us);
+    try testing.expectEqual(State.ended, s.state);
+    try testing.expectEqual(End.peer_timeout, s.end);
 }

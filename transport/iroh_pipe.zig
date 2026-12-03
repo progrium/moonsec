@@ -342,6 +342,8 @@ pub const IrohLink = struct {
     w_refused: std.atomic.Value(u64) = .init(0),
     /// dial: the gate refused the host; no more dials.
     w_gave_up: std.atomic.Value(bool) = .init(false),
+    /// dial: the session is over (`stopDialing`); a closed connection is not dialed again.
+    done: std.atomic.Value(bool) = .init(false),
     /// accept: gate tasks.
     gates: Io.Group = .init,
     drop_requested: std.atomic.Value(bool) = .init(false),
@@ -413,6 +415,16 @@ pub const IrohLink = struct {
     /// device), so the link stopped dialing.
     pub fn refused(self: *const IrohLink) bool {
         return self.w_gave_up.load(.acquire);
+    }
+
+    /// dial: the session on this link is closing or over, so a connection that closes now
+    /// (the host hanging up after the goodbye) is not dialed again. Without it the far
+    /// end would admit a new connection that nobody uses. Safe from any thread.
+    pub fn stopDialing(self: *IrohLink) void {
+        self.done.store(true, .release);
+        self.lock();
+        self.want_dial = false;
+        self.unlock();
     }
 
     /// The current connection, if any (for tests and diagnostics).
@@ -619,7 +631,7 @@ pub const IrohLink = struct {
     }
 
     fn requestDial(self: *IrohLink) void {
-        if (self.opts.role != .dial or self.redialing or self.refused()) return;
+        if (self.opts.role != .dial or self.redialing or self.refused() or self.done.load(.acquire)) return;
         self.redialing = true;
         self.heard_since_request = false;
         self.lock();
