@@ -18,7 +18,7 @@
 #
 # The tv targets are the others with OS=tvos (make OS=tvos sim is make tvsim).
 # Variables: OS=ios|tvos, PLATFORM=simulator|device, MIN_OS (16.0 for iOS, 17.0 for
-# tvOS), BUNDLE_ID, SIGN_ID (ad hoc "-" for the simulator), DEVICE (name or id from
+# tvOS), BUNDLE_ID, SIGN_ID (ad hoc "-" for the simulator), DEVICE (name, id or UDID from
 # `xcrun devicectl list devices`), SDK_PATH (an SDK other than the one xcrun picks).
 
 ROOT      := ..
@@ -149,12 +149,9 @@ sim:
 # ---- Device: sign with a development profile, install and launch -----------------
 # The bundle ID and entitlements come from the profile (BUNDLE_ID only fills in a
 # wildcard profile). SIGN_ID defaults to the first "Apple Development" identity.
-# DEVICE defaults to the first available iPhone or iPad (Apple TV for OS=tvos).
-ifeq ($(OS),tvos)
-  DEVICE_RE := Apple TV
-else
-  DEVICE_RE := iPad|iPhone
-endif
+# DEVICE (a name, CoreDevice identifier or UDID) picks the device. Without it, pick-device.py
+# takes the paired iPhone or iPad (Apple TV for OS=tvos) in the profile that is reachable
+# now, and stops with a list when more than one could be meant.
 DEVICE   ?=
 DEV_PROF := build/device.profile.plist
 DEV_ENTS := build/device.entitlements
@@ -175,11 +172,8 @@ device:
 		SIGN=$$(security find-identity -v -p codesigning | grep -m1 'Apple Development' | awk '{print $$2}'); \
 	fi; \
 	[ -n "$$SIGN" ] || { echo "no Apple Development signing identity; set SIGN_ID (see README.md)"; exit 1; }; \
-	DEV='$(DEVICE)'; \
-	if [ -z "$$DEV" ]; then \
-		DEV=$$(xcrun devicectl list devices 2>/dev/null | grep -E '$(DEVICE_RE)' | grep available | grep -oE '$(UUID_RE)' | head -1); \
-	fi; \
-	[ -n "$$DEV" ] || { echo "no available $(DEVICE_RE) device; connect and pair one (see README.md), or set DEVICE"; exit 1; }; \
+	xcrun devicectl list devices --quiet --json-output build/devices.json >/dev/null; \
+	DEV=$$(/usr/bin/python3 pick-device.py build/devices.json $(SIM_OS) $(DEV_PROF) '$(DEVICE)'); \
 	echo "bundle ID: $$ID  device: $$DEV  identity: $$SIGN"; \
 	$(MAKE) PLATFORM=device SIGN_ID="$$SIGN" PROFILE="$(PROFILE)" ENTITLEMENTS=$(DEV_ENTS) BUNDLE_ID="$$ID"; \
 	xcrun devicectl device install app --device "$$DEV" build/$(OS_NAME)-device/Telecons.app; \

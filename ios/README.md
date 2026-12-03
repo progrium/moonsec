@@ -165,11 +165,9 @@ There is no Xcode project, as in [NineSwift](https://github.com/progrium/NineSwi
 the platform's own with `swiftc` against `include/telecons.h`, puts `Telecons.app`
 together with [Info.plist](Info.plist) (or [Info-tvOS.plist](Info-tvOS.plist)) and signs
 it. You need macOS with Xcode installed (for the iOS and tvOS SDKs, `simctl` and
-`devicectl`), Zig, and the Rust targets, once:
-
-```sh
-cd shim && rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim && cd ..
-```
+`devicectl`), Zig, and rustup. The Rust iOS and tvOS targets are listed in
+[shim/rust-toolchain.toml](../shim/rust-toolchain.toml), so rustup installs them with the
+pinned toolchain the first time cargo runs in `shim/`.
 
 For the tvOS simulator, Xcode also needs the tvOS platform (`xcodebuild -downloadPlatform
 tvOS`, or Xcode > Settings > Components).
@@ -228,8 +226,10 @@ No Xcode project is involved. Xcode is only used once, to pair the TV with the M
    make tvdevice PROFILE=~/Downloads/TeleconsTV.mobileprovision
    ```
 
-   It prints the bundle ID, the device and the signing identity it chose. If there is
-   more than one Apple TV, add `DEVICE=<name or id from xcrun devicectl list devices>`; if
+   It prints the bundle ID, the device and the signing identity it chose. The device is
+   the paired Apple TV in the profile that is reachable now; if more than one could be
+   meant, it lists them and stops. `DEVICE=<name, Identifier or UDID>` (from `xcrun
+   devicectl list devices` or `make tvudid`) picks one; if
    your keychain has more than one Apple Development identity, add `SIGN_ID=<hash from
    security find-identity -v -p codesigning>` (it must be a certificate the profile
    includes). With a wildcard profile, `BUNDLE_ID=...` sets the bundle ID.

@@ -735,6 +735,19 @@ fn resolveShim(
             cargo.has_side_effects = true;
             // Run inside shim/ so rustup honors shim/rust-toolchain.toml.
             cargo.setCwd(b.path("shim"));
+            // rustc and cc-rs build Apple mobile objects for their own default minimum OS
+            // (or the SDK's) unless told otherwise; match the target's, so the app links
+            // without "built for newer version" warnings and runs on what it says it does.
+            const t = target.result;
+            const deploy_var: ?[]const u8 = switch (t.os.tag) {
+                .ios => "IPHONEOS_DEPLOYMENT_TARGET",
+                .tvos => "TVOS_DEPLOYMENT_TARGET",
+                else => null,
+            };
+            if (deploy_var) |name| {
+                const min = t.os.version_range.semver.min;
+                cargo.setEnvironmentVariable(name, b.fmt("{d}.{d}", .{ min.major, min.minor }));
+            }
             _ = link;
             return .{
                 .lib_dir = target_dir.path(b, b.fmt("{s}/release", .{triple})),
