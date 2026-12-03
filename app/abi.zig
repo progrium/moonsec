@@ -1716,6 +1716,7 @@ pub export fn telecons_session_telemetry(p: ?*c.telecons_session, out: ?*c.telec
             t.input_events = st.inputs_applied;
             t.path_changes = st.path_changes;
             t.reconnects = st.reconnects;
+            t.encoder_drops = st.encode_drops;
             if (hs.offset != null) t.flags |= c.TELECONS_TELEMETRY_CLOCK_SYNCED;
             snap = hs.tele.snapshot();
             const ha: ?*apps.HostAudio = switch (s.app) {

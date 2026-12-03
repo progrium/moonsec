@@ -126,7 +126,7 @@ struct telecons_stage_stats size 56 align 8
   telecons_stage_stats.p95_us offset 32 size 8
   telecons_stage_stats.p99_us offset 40 size 8
   telecons_stage_stats.max_us offset 48 size 8
-struct telecons_telemetry size 680 align 8
+struct telecons_telemetry size 688 align 8
   telecons_telemetry.struct_size offset 0 size 4
   telecons_telemetry.state offset 4 size 4
   telecons_telemetry.end_reason offset 8 size 4
@@ -161,6 +161,7 @@ struct telecons_telemetry size 680 align 8
   telecons_telemetry.audio_concealed offset 656 size 8
   telecons_telemetry.audio_late offset 664 size 8
   telecons_telemetry.audio_buffer_us offset 672 size 8
+  telecons_telemetry.encoder_drops offset 680 size 8
 struct telecons_event size 248 align 8
   telecons_event.struct_size offset 0 size 4
   telecons_event.type offset 4 size 4

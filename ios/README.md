@@ -85,8 +85,10 @@ custom renderer). An iOS system backend can still come later for lower present l
   a two-finger tap is a right click, a two-finger drag scrolls (12 units per point, so 10
   points make a notch), a three-finger tap shows the on-screen keyboard, and a
   three-finger long press leaves the stream. A four-finger tap (or Cmd-I) shows the stats
-  overlay: video size, frames, loss and rtt, then audio packets received, frames
-  decoded, seconds played and whether the audio engine is running.
+  overlay: video size, frames, loss and rtt; frames shown per second, freezes, the
+  longest gap and decode failures; the library's decode, present and glass-to-glass
+  times and VideoToolbox's own decode time (p50/p95 ms); then audio packets received,
+  frames decoded, seconds played and whether the audio engine is running.
 - **iPad pointer**: hover gives absolute moves, clicks are touches of type
   `.indirectPointer` (secondary button = right), and trackpad scrolling uses the same pan.
   A two-finger drag or trackpad scroll keeps going after the fingers lift and slows down
@@ -141,7 +143,8 @@ mouse" is on by default there.
 - **Siri Remote** (a `GCMicroGamepad` with absolute d-pad values): the touch surface is a
   trackpad. A swipe moves the host's pointer, and a quick flick moves it further. Clicking
   the touch surface is the left button, held for as long as the click, so click-and-swipe
-  drags. Play/Pause is a right click, and swiping while holding Play/Pause scrolls. Back
+  drags. Play/Pause is a right click, and swiping while holding Play/Pause scrolls.
+  Holding Play/Pause still for a second shows or hides the stats overlay. Back
   (Menu) is Escape, and holding it for a second leaves the stream. The remote sends
   absolute positions (`TELECONS_INPUT_MOVE_ABS`) from wherever the pointer is
   (`telecons_session_pointer`), so the remote and a gamepad in mouse mode move the same

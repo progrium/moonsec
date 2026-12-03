@@ -203,6 +203,7 @@ static void dump(void) {
     F(telecons_telemetry, audio_concealed);
     F(telecons_telemetry, audio_late);
     F(telecons_telemetry, audio_buffer_us);
+    F(telecons_telemetry, encoder_drops);
     S(telecons_event);
     F(telecons_event, struct_size);
     F(telecons_event, type);

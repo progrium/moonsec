@@ -494,9 +494,13 @@ pub const HostApp = struct {
     fn applySelect(a: *HostApp, q: core.display.SelectDisplay, lock: ?Lock) void {
         const id = if (q.display == core.display.keep_display) a.display else q.display;
         const fps = if (q.max_fps != 0) @min(a.opts.fps, q.max_fps) else a.opts.fps;
-        a.cap = .{ .width = q.max_width, .height = q.max_height, .fps = q.max_fps };
+        // Never past what the client's hello said its decoder takes.
+        if (lock) |l| l.lock();
+        const m = a.s.clientMax(q.max_width, q.max_height);
+        if (lock) |l| l.unlock();
+        a.cap = .{ .width = m.width, .height = m.height, .fps = q.max_fps };
         const sz: ?api.Size = if (a.displaySize(id)) |full| blk: {
-            const f = core.display.fit(full.width, full.height, q.max_width, q.max_height);
+            const f = core.display.fit(full.width, full.height, m.width, m.height);
             // Its own size: capture follows the display's mode. Else ask capture to scale.
             const native = f.width == full.width and f.height == full.height;
             break :blk a.restart(id, if (native) 0 else f.width, if (native) 0 else f.height, fps) catch null;

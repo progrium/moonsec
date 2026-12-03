@@ -321,6 +321,10 @@ pub const HostSession = struct {
     /// Newest select applied (0 = none), and one waiting for the app.
     request_applied: u32 = 0,
     pending_select: ?display_mod.SelectDisplay = null,
+    /// The largest picture the client's hello said it takes (0: no cap), for every select
+    /// the app applies (`clientMax`): a decoder that tops out at 1080p (an Apple TV HD)
+    /// never gets a bigger stream, whatever the display, a later select or the ladder.
+    client_max: struct { width: u32 = 0, height: u32 = 0 } = .{},
     displays: [display_mod.DisplayList.max_displays]DisplayInfo = undefined,
     n_displays: usize = 0,
     display_gen: u32 = 0,
@@ -508,6 +512,23 @@ pub const HostSession = struct {
 
     /// A display select from the client, once, for the app to apply (then `onReconfigured`
     /// with its `request`, or `onSelectFailed`).
+    /// A select's size caps (0: none) tightened to what the client's hello allows.
+    pub fn clientMax(s: *const HostSession, max_width: u32, max_height: u32) struct { width: u32, height: u32 } {
+        return .{ .width = tighter(max_width, s.client_max.width), .height = tighter(max_height, s.client_max.height) };
+    }
+
+    fn tighter(a: u32, b: u32) u32 {
+        if (a == 0) return b;
+        if (b == 0) return a;
+        return @min(a, b);
+    }
+
+    /// Whether the stream is bigger than the client's hello allows.
+    fn overClientMax(s: *const HostSession) bool {
+        const m = s.client_max;
+        return (m.width != 0 and s.cfg.width > m.width) or (m.height != 0 and s.cfg.height > m.height);
+    }
+
     pub fn takeSelect(s: *HostSession) ?display_mod.SelectDisplay {
         if (!s.canReconfigure()) return null;
         defer s.pending_select = null;
@@ -884,6 +905,7 @@ pub const HostSession = struct {
     fn onHello(s: *HostSession, h: wire.Hello, now: Micros) void {
         s.stats.hellos += 1;
         s.tiles_on = s.cfg.tiles and h.tiles & refine.wire.caps_qoi != 0;
+        s.client_max = .{ .width = h.max_width, .height = h.max_height };
         const decodable = h.decodable();
         if (s.cfg.shared) {
             // One encode for every member: the multi host picks the format.
@@ -908,6 +930,11 @@ pub const HostSession = struct {
             s.pending_format = true;
             s.stats.format_changes += 1;
         }
+        // Bigger than the client takes: rescale before the first frame if the app gets to
+        // it in time (a select of the current display, which the app caps with
+        // `clientMax`; it rebases the ladder there).
+        if (s.pending_select == null and s.overClientMax())
+            s.pending_select = .{ .request = s.request_applied, .display = display_mod.keep_display };
         s.startStream(h, changed, now);
     }
 
@@ -1356,4 +1383,42 @@ test "each hello negotiates the codec and format; a change waits for the app and
     s.step(5000);
     try testing.expect(s.ended());
     try testing.expectEqual(End.failed, s.end);
+}
+
+test "a hello's size caps rescale a bigger stream and bound every select" {
+    var tp: TestPipe = .{};
+    var s = try HostSession.init(testing.allocator, .{ .codec = .h264, .width = 3024, .height = 1964 }, .{ .ptr = &tp, .vtable = &TestPipe.vt });
+    defer s.deinit();
+
+    // An Apple TV HD: 1920x1080 at most. The app gets a select of the current display.
+    tp.hello(.{ .nonce = 1, .codecs = .{ .h264 = true }, .max_width = 1920, .max_height = 1080 });
+    s.step(1000);
+    try testing.expect(s.streaming());
+    const q = s.takeSelect().?;
+    try testing.expectEqual(display_mod.keep_display, q.display);
+    try testing.expectEqual(@as(u32, 0), q.request);
+    const m = s.clientMax(q.max_width, q.max_height);
+    try testing.expectEqual(@as(u32, 1920), m.width);
+    try testing.expectEqual(@as(u32, 1080), m.height);
+    const f = display_mod.fit(3024, 1964, m.width, m.height);
+    try testing.expect(f.width <= 1920 and f.height <= 1080);
+    // A client's own cap tighter than the hello's wins; a looser one doesn't.
+    try testing.expectEqual(@as(u32, 720), s.clientMax(0, 720).height);
+    try testing.expectEqual(@as(u32, 1080), s.clientMax(3840, 2160).height);
+
+    // Once rescaled, the same hello asks for nothing more.
+    s.onReconfigured(.{ .width = f.width, .height = f.height, .fps = 60, .display = 0, .request = q.request }, 2000);
+    tp.hello(.{ .nonce = 1, .codecs = .{ .h264 = true }, .max_width = 1920, .max_height = 1080 });
+    s.step(3000);
+    try testing.expectEqual(@as(?display_mod.SelectDisplay, null), s.pending_select);
+}
+
+test "a hello without caps leaves the size alone" {
+    var tp: TestPipe = .{};
+    var s = try HostSession.init(testing.allocator, .{ .codec = .h264, .width = 3024, .height = 1964 }, .{ .ptr = &tp, .vtable = &TestPipe.vt });
+    defer s.deinit();
+    tp.hello(.{ .nonce = 1, .codecs = .{ .h264 = true } });
+    s.step(1000);
+    try testing.expect(s.streaming());
+    try testing.expectEqual(@as(?display_mod.SelectDisplay, null), s.pending_select);
 }
