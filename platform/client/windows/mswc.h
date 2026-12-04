@@ -187,6 +187,26 @@ msw_hr mswc_presenter_tiles_reset(mswc_presenter *p, uint32_t w, uint32_t h);
 msw_hr mswc_presenter_tiles_put(mswc_presenter *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                 const uint8_t *pixels, uint32_t stride);
 void mswc_presenter_tiles_show(mswc_presenter *p, int on);
+/* Keep-sharp (core/sharp/client.zig): the plan for the next mswc_presenter_draw calls,
+ * or NULL for none; `ops` (0 video, 1 copy, 2 hold; row-major cols x rows cells of
+ * `cell` pixels over width x height, the sharp size) is read at the next draw. With a
+ * plan the picture is drawn at the sharp size, COPY cells go into the presenter's sharp
+ * copy, HOLD cells show it, and that is what is letterboxed; `badge` adds a small star
+ * near its top right corner. Compiles its shader (d3dcompiler_47) on first use. */
+typedef struct mswc_sharp_plan {
+    uint32_t space;
+    uint32_t width;
+    uint32_t height;
+    uint32_t cell;
+    uint32_t cols;
+    uint32_t rows;
+    uint32_t held;
+    uint32_t copies;
+    uint32_t reset;
+    uint32_t badge;
+    const uint8_t *ops;
+} mswc_sharp_plan;
+void mswc_presenter_set_sharp(mswc_presenter *p, const mswc_sharp_plan *plan);
 /* Test hook: the back buffer's pixel at (x, y) as 0xAARRGGBB. */
 msw_hr mswc_presenter_read_pixel(mswc_presenter *p, uint32_t x, uint32_t y, uint32_t *out);
 void mswc_presenter_size(const mswc_presenter *p, uint32_t *w, uint32_t *h);
