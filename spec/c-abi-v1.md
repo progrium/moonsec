@@ -145,7 +145,8 @@ sessions). Releasing a session drops its queued events.
   | macOS | ScreenCaptureKit, VideoToolbox, CGEvent | VideoToolbox, a Metal window (made on the main thread, which must run its run loop, or poll events there: `telecons_client_poll_event` on the main thread handles AppKit's events while it waits), CoreAudio, GameController |
 
   A client can also take `TELECONS_BACKEND_APP` (`TELECONS_FEATURE_APP_BACKEND`): the
-  app decodes and shows the video itself. See "App backend" below.
+  app decodes and shows the video itself, and a host (`TELECONS_FEATURE_APP_HOST`): the
+  app captures and encodes it. See "App backend" and "App host backend" below.
   A Linux host with a state directory keeps the portal's restore token there
   (`screencast.token`), so the user approves screen sharing once. Audio is left out when
   the OS has no audio service rather than failing the session.
@@ -428,7 +429,7 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
 - `on_frame` still runs after each shown frame, with no pixels or GPU image. The
   telemetry's decode stage covers the callback, and `presented_us` is when it returned.
 - The library reads no OS input (send it with `telecons_session_send_input`) and plays no
-  audio itself. Hosts refuse the backend (`INVALID`).
+  audio itself. Hosts take the backend with `on_encode` (next section).
 - Audio (`TELECONS_FEATURE_APP_AUDIO`): with `TELECONS_CLIENT_APP_AUDIO` the client asks
   the host for audio and decodes it into a ring of about 340 ms, which the app drains with
   `telecons_session_read_audio(session, out, frames)` from its audio output callback:
@@ -453,3 +454,49 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   encoder dropped instead of sending, as the low-latency rate control does with frames it
   cannot fit. `telecons share -v --stats` prints it next to the frames sent.
 - It runs over iroh and the loopback alike.
+
+## App host backend
+
+`TELECONS_BACKEND_APP` on a host (`TELECONS_FEATURE_APP_HOST`) is for devices whose
+screen only the app can capture, and whose encoder only the app can reach: iPhone and
+iPad, where a ReplayKit broadcast extension gets the screen
+([ios/README.md](../ios/README.md), "Sharing this screen"). It came after 1.0:
+`telecons_host_config` grew `on_encode`, `encode_ctx`, `release_image`, `encode_codecs`
+and `reserved1` at its end; a config that ends before them is taken with them zero (and
+then this backend is `INVALID`, as it is without `on_encode`).
+
+- **Pictures.** `telecons_host_submit_frame(host, image)` hands in the newest picture,
+  from any thread, streaming or not: `telecons_app_image` names its size (upright, as it
+  should show) and an opaque handle (a retained `CVPixelBufferRef`, say). On
+  `TELECONS_OK` the library owns the handle and ends with
+  `release_image(encode_ctx, handle)`; on an error the app keeps it. The library encodes
+  the newest picture it has when the encoder is free, so pictures that come faster are
+  released unencoded. It keeps the last picture to repeat while the screen is still
+  (its idle repeats) and to start the next session with, since a capture that only
+  sends changes would leave a new client blank. A picture of another size (a rotation)
+  changes the stream's size, as a display mode change does. Before the first picture the
+  stream starts at the config's `width` x `height`, or 1280x720.
+- **Encoding.** `on_encode(encode_ctx, request, out)` runs on the library's encode thread,
+  synchronously. `telecons_encode_request` has the codec (H.264 or HEVC, from
+  `encode_codecs`, 0 meaning both, and the client's decoder), the stream's size (scale
+  the picture to it when it differs: the rate controller's ladder lowers it), frame rate
+  and bitrate target, `keyframe` (an IDR now: loss recovery, a new client), `reconfigure`
+  (the codec, size or frame rate changed, or a new stream started: start a fresh encoder
+  session), the picture's handle and submitted size, and its capture time. The app fills
+  `telecons_encoded` with an Annex B access unit (parameter sets in band on keyframes)
+  that stays valid until the next call, and returns `TELECONS_ENCODE_OK`,
+  `TELECONS_ENCODE_DROPPED` (nothing this time, as a rate-controlled encoder does), or a
+  negative value; after a failure the next request asks for a keyframe. There are no
+  long-term references, so recovery is by IDR.
+- **Audio.** Unless `NO_AUDIO`, `telecons_host_submit_audio(host, pcm, frames)` hands in
+  48 kHz stereo interleaved float; about 340 ms is held while a stream runs, and nothing
+  when none does.
+- **Input.** The library injects nothing. With `APP_INPUT` client input arrives as
+  `TELECONS_EVENT_INPUT`; otherwise it is dropped.
+- **Sessions.** One-client and multi-user hosts alike (`max_clients`: one capture and
+  encode for every member), over iroh and the loopback. The host's session events now
+  also carry the client's `peer_id`, and its `peer_name` when it is paired, for any
+  backend.
+- Tests: `abi/test_loopback.c` (`test_app_host`: pictures before a client, a still
+  screen, a rotation, a failed encode, every picture released once) and
+  `abi/test_multi.c` (two app-backend clients on one app host over iroh).

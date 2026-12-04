@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Info.plist for TeleconsBroadcast.appex, the screen broadcast extension inside
+  Telecons.app/PlugIns (ios/Makefile, TeleconsBroadcast.swift). The Makefile fills in
+  __BUNDLE_ID__ (the app's, plus ".broadcast"), __APP_GROUP__, __PLATFORM__,
+  __PLATFORM_LOWER__ and __MIN_OS__.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Telecons</string>
+	<key>CFBundleExecutable</key>
+	<string>TeleconsBroadcast</string>
+	<key>CFBundleIdentifier</key>
+	<string>__BUNDLE_ID__</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>TeleconsBroadcast</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>__PLATFORM__</string>
+	</array>
+	<key>DTPlatformName</key>
+	<string>__PLATFORM_LOWER__</string>
+	<key>MinimumOSVersion</key>
+	<string>__MIN_OS__</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
+	</array>
+	<!-- Shared with the app: the host's key and the state between them (TeleconsShareCommon.swift). -->
+	<key>TeleconsAppGroup</key>
+	<string>__APP_GROUP__</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Telecons shares this screen directly with devices on your local network that you paired.</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.broadcast-services-upload</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>SampleHandler</string>
+		<key>RPBroadcastProcessMode</key>
+		<string>RPBroadcastProcessModeSampleBuffer</string>
+	</dict>
+</dict>
+</plist>

@@ -2,7 +2,8 @@
 //
 // TeleconsShared.swift has the library wrapper, video, audio and gamepads; this file is
 // the iOS screens and input: touch, the iPad pointer, the keyboard (hardware and on
-// screen) and the locked pointer, turned into telecons_input events.
+// screen) and the locked pointer, turned into telecons_input events. Sharing this
+// device's own screen is TeleconsShare.swift (the connect screen's last section).
 //
 // Build: `make sim` in ios/ (ios/README.md). No Xcode project: swiftc with telecons.h
 // as the bridging header, linked against libtelecons.a and libiroh_shim.a for iOS.
@@ -88,10 +89,13 @@ final class ConnectViewController: UIViewController {
         gamepadLabel.text = "Gamepad controls mouse"
         let gamepadRow = UIStackView(arrangedSubviews: [gamepadLabel, gamepadMouse])
         gamepadRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadRow, buttons, status])
+        // Sharing this device's screen with paired devices (TeleconsShare.swift).
+        let share = SharePanel(owner: self)
+        let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadRow, buttons, status, share])
         stack.axis = .vertical
         stack.spacing = 12
         stack.setCustomSpacing(28, after: hosts)
+        stack.setCustomSpacing(36, after: status)
         stack.translatesAutoresizingMaskIntoConstraints = false
         // In a scroll view: a long host list, or the keyboard, can need more than the screen.
         let scroll = UIScrollView()

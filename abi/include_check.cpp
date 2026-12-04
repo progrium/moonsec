@@ -26,6 +26,8 @@ SIG(telecons_host_listen_loopback, telecons_status, (telecons_host*, telecons_lo
 SIG(telecons_host_give_input, telecons_status, (telecons_host*, telecons_session*));
 SIG(telecons_host_displays, telecons_status, (telecons_host*, telecons_display_info*, size_t, size_t*));
 SIG(telecons_host_windows, telecons_status, (telecons_host*, telecons_window_info*, size_t, size_t*));
+SIG(telecons_host_submit_frame, telecons_status, (telecons_host*, const telecons_app_image*));
+SIG(telecons_host_submit_audio, telecons_status, (telecons_host*, const float*, size_t));
 SIG(telecons_client_create, telecons_status, (const telecons_client_config*, telecons_client**));
 SIG(telecons_client_destroy, void, (telecons_client*));
 SIG(telecons_client_id, telecons_status, (telecons_client*, char*, size_t, size_t*));

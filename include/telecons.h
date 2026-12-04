@@ -64,6 +64,7 @@ TELECONS_API const char *telecons_version_string(void);
 #define TELECONS_FEATURE_WINDOWS 0x0020u        /* sharing one window (telecons_host_config.window) */
 #define TELECONS_FEATURE_APP_BACKEND 0x0040u    /* TELECONS_BACKEND_APP clients: the app decodes and shows the video */
 #define TELECONS_FEATURE_APP_AUDIO 0x0080u      /* TELECONS_CLIENT_APP_AUDIO and telecons_session_read_audio */
+#define TELECONS_FEATURE_APP_HOST 0x0100u       /* TELECONS_BACKEND_APP hosts: the app captures and encodes (telecons_host_submit_frame) */
 TELECONS_API uint32_t telecons_features(void);
 
 /* ------------------------------------------------------------------------- */
@@ -102,7 +103,8 @@ typedef struct telecons_loopback telecons_loopback; /* an in-process simulated n
 
 #define TELECONS_BACKEND_SYNTHETIC 0 /* test pattern, passthrough codec, scripted input */
 #define TELECONS_BACKEND_SYSTEM 1    /* the OS backend (TELECONS_FEATURE_SYSTEM_BACKEND) */
-#define TELECONS_BACKEND_APP 2       /* client only: the app decodes and shows the video (telecons_client_config.on_video) */
+#define TELECONS_BACKEND_APP 2       /* client: the app decodes and shows the video (telecons_client_config.on_video);
+                                      * host: the app captures and encodes it (telecons_host_config.on_encode) */
 
 #define TELECONS_CODEC_H264 1
 #define TELECONS_CODEC_HEVC 2
@@ -179,6 +181,9 @@ typedef struct telecons_input {
 #define TELECONS_HOST_TILES 0x0400u         /* send lossless tiles of still screen areas (sharp text) to clients that ask, in spare bandwidth */
 #define TELECONS_HOST_GAME 0x0800u          /* latency first: with RATE_CONTROL the encoder sends 70% of the rate target, for ~40% less frame delay */
 
+struct telecons_encode_request; /* TELECONS_BACKEND_APP hosts, below */
+struct telecons_encoded;
+
 typedef struct telecons_host_config {
     uint32_t struct_size; /* sizeof(telecons_host_config) */
     uint32_t backend;     /* TELECONS_BACKEND_* */
@@ -208,7 +213,71 @@ typedef struct telecons_host_config {
      * telecons_host_windows, or TELECONS_WINDOW_PICK to let the OS's own picker choose.
      * 0: share `display`. Added after 1.0: a 1.0-sized struct leaves it 0. */
     uint64_t window;
+    /* TELECONS_BACKEND_APP (TELECONS_FEATURE_APP_HOST; required there, ignored
+     * otherwise): the app captures its own pictures and hands each one in with
+     * telecons_host_submit_frame, and the library calls on_encode on its encode thread
+     * with the picture it picked, to encode it. Synchronous: return once the frame is
+     * encoded (or dropped). release_image(encode_ctx, image) is called (on any thread
+     * that calls into the library) when the library lets go of a submitted picture; it
+     * may be NULL. encode_codecs:
+     * TELECONS_CODECS_* the app can encode (0: H.264 and HEVC). The library injects no
+     * input for this backend: client input arrives as TELECONS_EVENT_INPUT with
+     * TELECONS_HOST_APP_INPUT and is dropped otherwise. Audio, unless
+     * TELECONS_HOST_NO_AUDIO, is what the app hands in with telecons_host_submit_audio.
+     * Added after 1.0. */
+    int32_t (*on_encode)(void *ctx, const struct telecons_encode_request *request, struct telecons_encoded *out);
+    void *encode_ctx;
+    void (*release_image)(void *ctx, void *image);
+    uint32_t encode_codecs;
+    uint32_t reserved1;
 } telecons_host_config;
+
+/* TELECONS_BACKEND_APP hosts: one picture to encode, for telecons_host_config.on_encode.
+ * Valid during the callback only. */
+typedef struct telecons_encode_request {
+    uint32_t struct_size;
+    uint32_t codec;     /* TELECONS_CODEC_H264 or _HEVC: what to encode in */
+    uint32_t width;     /* the stream's size: scale the picture to it when it differs */
+    uint32_t height;
+    uint32_t fps;       /* the stream's frame rate */
+    uint32_t keyframe;  /* 1: make this an IDR, with the parameter sets in band */
+    uint64_t bitrate_bps; /* the rate controller's target; follow it from this frame on */
+    /* 1 on the first call and whenever the codec, size or frame rate changed since the
+     * previous call: start a new encoder session (its first frame is an IDR). */
+    uint32_t reconfigure;
+    uint32_t reserved;
+    void *image;           /* the app's picture, as given to telecons_host_submit_frame */
+    uint32_t image_width;  /* its size, as submitted */
+    uint32_t image_height;
+    int64_t capture_us;    /* when it was submitted, on the library's clock */
+} telecons_encode_request;
+
+/* What on_encode fills in. */
+typedef struct telecons_encoded {
+    /* The access unit: Annex B (parameter sets in band on keyframes). The app owns the
+     * bytes; they must stay valid until on_encode is called again or the host is
+     * destroyed. */
+    const uint8_t *data;
+    size_t len;
+    uint32_t keyframe; /* 1: an IDR */
+    uint32_t reserved;
+} telecons_encoded;
+
+/* What telecons_host_config.on_encode returns. */
+#define TELECONS_ENCODE_OK 0      /* `out` holds the frame */
+#define TELECONS_ENCODE_DROPPED 1 /* no frame this time, and not an error (the library recovers) */
+#define TELECONS_ENCODE_FAILED (-1) /* any negative: the encoder failed; the next request asks for an IDR */
+
+/* A picture for a TELECONS_BACKEND_APP host. */
+typedef struct telecons_app_image {
+    uint32_t struct_size;
+    uint32_t width;  /* in pixels, as it should be shown (rotated upright) */
+    uint32_t height;
+    uint32_t reserved;
+    /* The app's handle for the picture (a retained CVPixelBufferRef, say). The library
+     * passes it back in on_encode, and to release_image once it is done with it. */
+    void *image;
+} telecons_app_image;
 
 /* telecons_host_config.window: ask the user in the OS's picker (Linux: the ScreenCast
  * portal's dialog, offering windows instead of monitors). */
@@ -307,6 +376,22 @@ typedef struct telecons_window_info {
  * Linux picks the window in the portal's dialog (TELECONS_WINDOW_PICK), and Windows and
  * the synthetic backend share displays only. */
 TELECONS_API telecons_status telecons_host_windows(telecons_host *host, telecons_window_info *out, size_t cap, size_t *count);
+
+/* TELECONS_BACKEND_APP hosts (TELECONS_FEATURE_APP_HOST). Callable from any thread, at
+ * any time after telecons_host_create, streaming or not.
+ *
+ * submit_frame hands in the newest picture. The library encodes the newest one it has
+ * when the encoder is ready, so pictures that arrive faster are released unencoded, and it
+ * keeps the last one to repeat while the screen is still and to start the next client
+ * with. Once this call returns TELECONS_OK the library owns the picture and ends with
+ * release_image(encode_ctx, image); when it fails, the app still owns it. The first picture's
+ * size is the stream's; a picture of another size (a rotation) changes it. Before the
+ * first picture the stream starts at telecons_host_config.width x height, or 1280x720. */
+TELECONS_API telecons_status telecons_host_submit_frame(telecons_host *host, const telecons_app_image *image);
+/* submit_audio: 48 kHz stereo float, interleaved, `frames` frames. Ignored (TELECONS_OK)
+ * when no client listens or with TELECONS_HOST_NO_AUDIO; about 340 ms is held, and the
+ * oldest goes when the app writes faster than the stream takes it. */
+TELECONS_API telecons_status telecons_host_submit_audio(telecons_host *host, const float *pcm, size_t frames);
 
 /* ------------------------------------------------------------------------- */
 /* Client                                                                    */
@@ -593,8 +678,8 @@ typedef struct telecons_event {
     uint32_t reserved;
     telecons_video_format format;
     telecons_input input;
-    char peer_id[72]; /* 64 hex digits */
-    char peer_name[64];
+    char peer_id[72]; /* 64 hex digits; also on an iroh host's session events: the client */
+    char peer_name[64]; /* the name it paired with (host: also on session events) */
     /* Added after 1.0: a 1.0-sized struct ends before these. */
     int32_t end_detail; /* TELECONS_EVENT_SESSION_ENDED: TELECONS_BYE_*, the peer's bye with
                            TELECONS_END_PEER_CLOSED or this side's with TELECONS_END_CLOSED; 0 otherwise */

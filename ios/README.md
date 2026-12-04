@@ -1,7 +1,8 @@
 # iOS / iPadOS and tvOS clients (sketch)
 
 A minimal telecons client for iPhone and iPad, and one for Apple TV, on the public C ABI
-([include/telecons.h](../include/telecons.h)). Three Swift files:
+([include/telecons.h](../include/telecons.h)). The iPhone and iPad app can also share its
+own screen with paired devices. The Swift files:
 
 - [TeleconsShared.swift](TeleconsShared.swift): what both apps use. The library wrapper,
   audio, video decode, the video view with the host's pointer drawn over it, and gamepads.
@@ -9,6 +10,9 @@ A minimal telecons client for iPhone and iPad, and one for Apple TV, on the publ
   (touch, the iPad pointer, keyboards, pointer lock).
 - [TeleconsTV.swift](TeleconsTV.swift): the Apple TV screens and input (the Siri Remote,
   gamepads, keyboards). See [Apple TV](#apple-tv) below.
+- [TeleconsShare.swift](TeleconsShare.swift), [TeleconsShareCommon.swift](TeleconsShareCommon.swift)
+  and [TeleconsBroadcast.swift](TeleconsBroadcast.swift): an iPhone or iPad sharing its own
+  screen with paired devices, view only. See [Sharing this screen](#sharing-this-screen).
 
 Status: **draft**. The ABI addition it needs is implemented and tested over the loopback.
 The tvOS app has not been compiled yet.
@@ -133,6 +137,101 @@ custom renderer). An iOS system backend can still come later for lower present l
   from the saved hosts or with a ticket. A background trip suspends the sockets. The session redials for
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
   `SESSION_ENDED` returns to the connect screen.
+
+## Sharing this screen
+
+An iPhone or iPad can also be the host: paired devices watch its screen (and hear its
+apps), view only, since iOS has no way to take another device's mouse and keys. The
+connect screen's last section, "Share this iPad's screen" (or iPhone's), has:
+
+- **Start sharing**: the system's broadcast button (`RPSystemBroadcastPickerView`), preset
+  to the app's extension. Tapping it (or its label) starts the system's 3-second
+  countdown, then the screen is shared until it is tapped again or stopped from the
+  status bar or Control Center (where the same broadcast can also be started, under
+  Screen Recording). Below it: who is watching now.
+- **Pair a device…**: a pairing window like `telecons pair` on a computer, open for 120 s:
+  a QR code and its ticket (with Copy), and the address ticket with a PIN. On a computer,
+  `telecons pair TELECONS1:...` with the ticket (or the address ticket, then the PIN). It
+  works whether or not the screen is being shared.
+
+Then, while the screen is shared, `telecons connect <name>` on the computer (the name is
+the device's, e.g. "iPad"), or the saved host in another Telecons app, watches it. Up to
+4 devices watch at once, sharing one encode.
+
+How it works:
+
+- iOS lets an app capture the whole screen only from a **broadcast upload extension**,
+  a separate process that runs while the user broadcasts. So `TeleconsBroadcast.appex`
+  (in the app's `PlugIns`) is the host: ReplayKit hands it each screen picture (only when
+  the screen changes, up to about 30 a second) and the apps' audio (`.audioApp`; the
+  microphone is not shared). It turns the picture upright (ReplayKit's are in the
+  screen's native portrait orientation, with an orientation attachment) with
+  `VTPixelRotationSession`, and hands it to the library.
+- The library runs the host on **`TELECONS_BACKEND_APP`** (new, `TELECONS_FEATURE_APP_HOST`,
+  [spec/c-abi-v1.md](../spec/c-abi-v1.md), "App host backend"): pictures go in with
+  `telecons_host_submit_frame`, and the library calls `on_encode` with the one to encode
+  next, the codec the client decodes (HEVC or H.264), the size (the rate controller
+  lowers it on a weak link), the bitrate, and whether to make a keyframe. `AppEncoder`
+  encodes it synchronously with VideoToolbox (low-latency settings as the macOS host's:
+  real time, no B-frames, no periodic keyframes; H.264 with low-latency rate control) and
+  returns Annex B. The app's audio is converted to 48 kHz stereo float
+  (`AVAudioConverter`) and handed in with `telecons_host_submit_audio`. Everything else
+  (iroh, pairing, admission, rate control, loss recovery, several viewers on one encode)
+  is the library's, as on a computer.
+- The **App Group** joins the app and the extension. The host's state directory (its own
+  device key and paired clients, separate from the client's) is in the group's
+  container, so both are the same host to every client. Darwin notifications and the
+  group's `UserDefaults` carry the rest: the extension says it is sharing (a heartbeat
+  every 2 s), who is watching, and the pairing window's ticket and PIN; the app asks it to
+  open or close a pairing window. When nothing is shared, the app opens a host of its own
+  for the pairing window, and closes it when sharing starts (one endpoint per key).
+
+### Building with the extension
+
+`make sim` builds the extension into the app, with the App Group
+(`group.<bundle ID>`) in ad hoc signatures. The simulator shows the UI, but broadcasting
+there may not deliver pictures; try it on a device.
+
+A device build needs a second App ID and profile for the extension, and an App Group in
+both (developer.apple.com, Certificates, Identifiers & Profiles):
+
+1. Identifiers > + > App Groups: `group.xyz.progrium.telecons` (any ID; the Makefile reads
+   it from the profiles).
+2. Identifiers: the app's App ID (`xyz.progrium.telecons`), edit, tick **App Groups**,
+   Configure, pick the group. Save (the existing profile goes invalid).
+3. Identifiers > + > App IDs > App: `xyz.progrium.telecons.broadcast` (the app's ID plus a
+   suffix: iOS refuses an extension whose ID doesn't start with the app's), with **App
+   Groups** ticked and the same group.
+4. Profiles: regenerate the app's iOS App Development profile (Edit, Save, Download), and
+   make one for the extension's App ID the same way.
+5. Build:
+
+   ```sh
+   make device PROFILE=~/Downloads/Telecons.mobileprovision \
+               EXT_PROFILE=~/Downloads/TeleconsBroadcast.mobileprovision
+   ```
+
+   It prints the extension's bundle ID and the group. It stops if the extension's ID
+   doesn't start with the app's, or the two profiles don't name the same group.
+
+Without `EXT_PROFILE` the app builds as before, and the share section says what it needs.
+
+What to check on the first device run (none of this has been compiled or run yet):
+
+- The Swift files compile (`TeleconsShare.swift`, `TeleconsShareCommon.swift`,
+  `TeleconsBroadcast.swift`), and the extension links with `-e _NSExtensionMain`.
+- The picker starts our extension (its `preferredExtension` is the app's bundle ID plus
+  `.broadcast`), and the extension stays under the system's memory limit for broadcast
+  extensions (about 50 MB): the library, iroh and the encoder are all in it. If it is
+  killed, the status bar's recording indicator stops; Console.app shows the jetsam
+  reason. Lower `ShareHost.maxViewers` or the bitrate if so.
+- The rotation: a landscape iPad should show landscape on the computer. If it is
+  upside down or sideways, swap `kVTRotation_CW90` and `kVTRotation_CCW90` in
+  `Rotator.upright`.
+- Audio from a video app reaches the computer (ReplayKit's app audio is 16-bit, sometimes
+  big-endian; `AVAudioConverter` should take either).
+- Local network: the extension has its own `NSLocalNetworkUsageDescription`; the prompt
+  may come from the app or the extension the first time.
 
 ## Apple TV
 
@@ -278,6 +377,12 @@ scene manifest. If iroh's mDNS local discovery is turned on later, the app also 
 multicast entitlement (`com.apple.developer.networking.multicast`).
 
 ## Known gaps and risks
+
+- **Screen sharing not compiled yet**, nor run. See "What to check on the first device
+  run" under [Sharing this screen](#sharing-this-screen). Known limits: view only;
+  recovery is by IDR only (no long-term references through `on_encode` yet); the stream
+  is 30 fps at most; while the app's own pairing host hands over to a starting broadcast,
+  both run with the one key for a moment.
 
 - **tvOS not compiled yet.** The libraries build for both tvOS targets (above); the Swift
   side and the final link need a Mac. The Siri Remote's pointer speed (a full swipe moves

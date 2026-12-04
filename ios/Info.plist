@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Info.plist for Telecons.app (ios/Makefile). The Makefile fills in __BUNDLE_ID__,
-  __PLATFORM__ (iPhoneOS or iPhoneSimulator), __PLATFORM_LOWER__ and __MIN_OS__.
+  __PLATFORM__ (iPhoneOS or iPhoneSimulator), __PLATFORM_LOWER__, __MIN_OS__ and
+  __APP_GROUP__ ("" when built without the screen broadcast extension).
   No scene manifest: TeleconsClient.swift makes its window in the app delegate.
 -->
 <plist version="1.0">
@@ -67,6 +68,9 @@
 	</array>
 	<!-- iroh's direct paths to hosts on the same network trigger the local network prompt. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Telecons connects directly to computers on your local network that you stream from.</string>
+	<string>Telecons connects directly to computers on your local network that you stream from, and shares this screen with devices you paired.</string>
+	<!-- Shared with the screen broadcast extension (TeleconsShareCommon.swift). -->
+	<key>TeleconsAppGroup</key>
+	<string>__APP_GROUP__</string>
 </dict>
 </plist>
