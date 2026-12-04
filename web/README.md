@@ -106,6 +106,12 @@ Everything runs in one Worker (`src/media/worker.ts`) except audio output:
   after a gap until the recovery frame, as on native clients, so the decoder never sees an
   undecodable frame. A decoder error fails the frames in flight to the core (which asks for
   recovery), rebuilds the decoder and waits for a keyframe.
+- **Keep-sharp:** the core asks the host for keep-sharp metadata (spec/sharp-v0.md) and
+  hands the worker a plan per frame (`CoreSession.sharpPlan`). `src/media/sharp.ts` draws
+  the frame at the stream's top size, copies COPY cells into its sharp copy (another
+  OffscreenCanvas) and draws HOLD cells from it, so a quality or size drop leaves
+  unchanged cells sharp; a small star near the top right shows while cells hold and 1.5 s
+  after. `e2e/sharp.spec.ts` checks it in Chromium.
 - **Audio:** the AudioWorklet (`src/media/audio-worklet.ts`) keeps about 18 ms of PCM and
   asks the worker for a frame whenever it runs low; the worker renders one from the core's
   jitter buffer. The context runs at 48 kHz (resampled linearly if the browser refuses).

@@ -49,13 +49,21 @@ export class TileLayer {
   }
 
   /**
-   * Over the frame just drawn into `ctx` at 1:1 (frame pixels are stream pixels), with
-   * no smoothing, so tiles land pixel exact. A layer of another size than the frame is
-   * not drawn: the video alone is always right.
+   * Over the frame just drawn into `ctx`: at 1:1 (frame pixels are stream pixels) with
+   * no smoothing, so tiles land pixel exact; scaled with the frame when keep-sharp drew it
+   * at the stream's top size. A layer of another aspect than the picture is not drawn:
+   * the video alone is always right.
    */
   drawOver(ctx: OffscreenCanvasRenderingContext2D, width: number, height: number) {
-    if (!this.visible || !this.canvas || this.canvas.width !== width || this.canvas.height !== height) return;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.canvas, 0, 0);
+    if (!this.visible || !this.canvas) return;
+    const { width: lw, height: lh } = this.canvas;
+    if (lw === width && lh === height) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.canvas, 0, 0);
+      return;
+    }
+    if (Math.abs(lw * height - lh * width) > Math.max(width, height)) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.canvas, 0, 0, width, height);
   }
 }

@@ -112,8 +112,10 @@ video scaled to the sharp space with the held cells taken from the copy; otherwi
 video as it is. The reference iOS/tvOS client copies the decoded NV12 planes as they are
 (no colour conversion, so held and live cells match) with Metal, and shows a small sparkle
 badge while cells are held and 1.5 s after.
-The macOS desktop client does the same in its decoder (platform/client/macos/macc_sharp.m)
-and draws a small star at the top right of the picture for the same span.
+The desktop and web clients do the same and draw a small star near the top right of the
+picture for the same span: macOS in its decoder, on the NV12 planes in Metal
+(platform/client/macos/macc_sharp.m); Linux (GLES) and Windows (D3D11) in the presenter, on
+the RGB picture drawn at the sharp size; the browser on a 2D canvas (web/src/media/sharp.ts).
 
 ## Changes
 

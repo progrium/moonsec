@@ -86,6 +86,9 @@ export interface VideoReport {
   tilePuts: number;
   tileClears: number;
   tileFrames: number;
+  /** Keep-sharp: frames drawn through a plan, and those that held cells from the sharp copy. */
+  sharpFrames: number;
+  sharpHeldFrames: number;
 }
 
 export interface AudioReport {
