@@ -898,7 +898,19 @@ final class Gamepads {
         bit(g.buttonHome?.isPressed ?? false, 0x0400)
         bit(g.buttonA.isPressed, 0x1000); bit(g.buttonB.isPressed, 0x2000)
         bit(g.buttonX.isPressed, 0x4000); bit(g.buttonY.isPressed, 0x8000)
+        sendPad(index: index, buttons: b,
+                lx: g.leftThumbstick.xAxis.value, ly: g.leftThumbstick.yAxis.value,
+                rx: g.rightThumbstick.xAxis.value, ry: g.rightThumbstick.yAxis.value,
+                lt: g.leftTrigger.value, rt: g.rightTrigger.value)
+    }
+
+    /// One pad's state to the host: the XInput button bits `b`, sticks -1...1 with up
+    /// positive (GameController's sense), triggers 0...1. Physical pads (above) and the
+    /// iPhone's on-screen gamepad both come through here, so the app's chords and the
+    /// library's gamepad mouse mode treat them alike.
+    static func sendPad(index: UInt32, buttons b: UInt32, lx: Float, ly: Float, rx: Float, ry: Float, lt: Float, rt: Float) {
         func axis(_ v: Float) -> Int16 { Int16(max(-1, min(1, v)) * 32767) }
+        func trigger(_ v: Float) -> UInt16 { UInt16(max(0, min(1, v)) * 65535) }
         var i = telecons_input()
         i.kind = UInt32(TELECONS_INPUT_GAMEPAD)
         i.code = index
@@ -910,11 +922,22 @@ final class Gamepads {
         for c in appChords where b & c == c { hidden |= c }
         shared.hiddenButtons[index] = hidden
         i.pad_buttons = b & ~hidden
-        i.pad_lx = axis(g.leftThumbstick.xAxis.value); i.pad_ly = axis(g.leftThumbstick.yAxis.value)
-        i.pad_rx = axis(g.rightThumbstick.xAxis.value); i.pad_ry = axis(g.rightThumbstick.yAxis.value)
-        i.pad_lt = UInt16(g.leftTrigger.value * 65535); i.pad_rt = UInt16(g.rightTrigger.value * 65535)
+        i.pad_lx = axis(lx); i.pad_ly = axis(ly)
+        i.pad_rx = axis(rx); i.pad_ry = axis(ry)
+        i.pad_lt = trigger(lt); i.pad_rt = trigger(rt)
         Telecons.shared.send(i)
         shared.onButtons?(b)
+    }
+
+    /// The pad at `index` is gone (down = 0): the host lets go of everything it held.
+    static func sendDisconnected(index: UInt32) {
+        var i = telecons_input()
+        i.kind = UInt32(TELECONS_INPUT_GAMEPAD)
+        i.code = index
+        i.down = 0
+        shared.hiddenButtons[index] = nil
+        Telecons.shared.send(i)
+        shared.onButtons?(0)
     }
 
     /// A pad's buttons (the XInput bits above) after each change, on the main queue:

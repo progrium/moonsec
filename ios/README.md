@@ -103,6 +103,21 @@ custom renderer). An iOS system backend can still come later for lower present l
   characters back to US-layout key presses with Shift, and has a bar above it with the
   keys it lacks: Esc, Tab, the arrows, and Ctrl, Alt, Cmd and Shift, which latch for the
   next key from the bar or the keyboard (Ctrl, then c, is Ctrl-C).
+- **Control menu**: the first button on that bar (the "…" circle) opens a menu with
+  **Full keyboard**, **Gamepad controls mouse**, **On-screen gamepad** and **Disconnect**.
+  The full keyboard (`FullKeyboardView`, TeleconsControls.swift) replaces the system one
+  with a US PC layout: Esc, F1-F12 and Delete, the number and letter rows, Caps Lock,
+  Return, both Shifts, Ctrl, Alt, Cmd, Space and the arrows. Its keys go down when touched
+  and up when let go, so the host's key repeat works and keys can be held; the modifiers
+  latch as on the bar, and its bottom-left key is the same menu. Gamepad controls mouse is
+  the same switch as D-pad Up + LB + RB and Cmd-G (the icon shows). The on-screen gamepad
+  (`VirtualGamepadView`) puts the keyboard away and draws a pad over the stream: left
+  stick with the D-pad above it, A/B/X/Y with the right stick above it, LT/LB and RB/RT in
+  the top corners, Back and Start at the top in the middle. It is sent as the next pad
+  after any physical ones, through the same `Gamepads.sendPad`, so mouse mode and the app's
+  chords work on it without a controller. Touches between its controls still reach the
+  stream, and touches on them never start the stream's gestures (two thumbs on two sticks
+  are not a scroll). Three-finger tap, then the menu, takes it away again.
 - **Gamepads**: `GCExtendedGamepad` to the XInput button bits and axes of
   `telecons_input`, for up to 4 pads. They reach the host as gamepads, or, in the library's
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left

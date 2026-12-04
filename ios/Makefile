@@ -50,7 +50,7 @@ ifeq ($(OS),tvos)
   endif
 else ifeq ($(OS),ios)
   MIN_OS    ?= 16.0
-  SOURCES   := TeleconsShared.swift TeleconsClient.swift
+  SOURCES   := TeleconsShared.swift TeleconsClient.swift TeleconsControls.swift
   PLIST     := Info.plist
   OS_NAME   := iOS
   ifeq ($(PLATFORM),device)
