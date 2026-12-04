@@ -1,6 +1,7 @@
 /* telecons macOS client backend: the C ABI that Zig sees (platform/client/macos).
  *
  * Window and NSEvent input (macc_window.m), VideoToolbox decode (macc_decode.m),
+ * keep-sharp copy and compose in Metal (macc_sharp.m),
  * CAMetalLayer or offscreen Metal present with the overlay copy (macc_present.m),
  * CoreAudio output (macc_audio.m).
  *
@@ -163,6 +164,40 @@ void macc_decoder_release_frame(macc_decoder *dec, macc_frame *frame);
 void macc_decoder_flush(macc_decoder *dec);
 /* Test hook: reads the Y and UV sample at (x, y) of a frame (x, y even). */
 macc_status macc_frame_read_nv12(const macc_frame *frame, uint32_t x, uint32_t y, uint8_t yuv[3]);
+
+/* ---- Keep-sharp (macc_sharp.m) -------------------------------------------------- */
+
+/* A sharp copy of the picture, kept on the GPU, and the plan that says per cell what to
+ * show (core/sharp/client.zig: ops are 0 video, 1 copy, 2 hold, row-major cols x rows
+ * cells of `cell` pixels over width x height, the sharp size). */
+typedef struct macc_sharp macc_sharp;
+
+typedef struct macc_sharp_plan {
+    uint32_t space;
+    uint32_t width;
+    uint32_t height;
+    uint32_t cell;
+    uint32_t cols;
+    uint32_t rows;
+    uint32_t held;
+    uint32_t copies;
+    uint32_t reset; /* drop the copy: a new space */
+    uint32_t badge; /* compose, with the keep-sharp star at the top right, even with nothing held */
+    const uint8_t *ops;
+} macc_sharp_plan;
+
+/* 1 when there is a Metal device. */
+int macc_sharp_available(void);
+macc_status macc_sharp_create(macc_sharp **out);
+void macc_sharp_destroy(macc_sharp *s);
+/* Follows `plan` for the decoded picture `video` ('420v', '420f' or 10-bit 'x420'):
+ * copies its COPY cells into the copy, and when cells HOLD (or `badge`) sets
+ * *out_pixel_buffer to a new buffer at the sharp size (same pixel format and attachments) to show instead;
+ * NULL otherwise. Release it with macc_sharp_release. MACC_E_METAL when the
+ * GPU work failed (the copy may then be stale). */
+macc_status macc_sharp_apply(macc_sharp *s, const macc_sharp_plan *plan, const macc_frame *video,
+                             void **out_pixel_buffer);
+void macc_sharp_release(void *pixel_buffer);
 
 /* ---- Present ------------------------------------------------------------------- */
 

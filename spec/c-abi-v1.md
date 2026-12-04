@@ -445,6 +445,8 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   later than `on_video`, at the end of `telecons_access_unit`: read it only when
   `struct_size` covers it.
   A frame the app fails or skips counts as not copied.
+  With a native backend the flag asks for the same metadata only where the backend's
+  decoder keeps the copy itself (macOS, in Metal); elsewhere it is ignored.
 - Telemetry (after 1.0, at the struct's end): `audio` (1 when this side has an audio
   stage), `audio_frames` (host: Opus frames sent; client: decoded), `audio_packets`
   (host: sent; client: received), `audio_errors`, and `audio_played` (frames

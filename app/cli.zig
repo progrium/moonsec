@@ -1380,7 +1380,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     if (!o.audio) flags |= c.TELECONS_CLIENT_NO_AUDIO;
     if (o.view_only or o.backend == .synthetic) flags |= c.TELECONS_CLIENT_NO_OS_INPUT;
     if (o.fullscreen) flags |= c.TELECONS_CLIENT_FULLSCREEN;
-    if (o.sharp_text) flags |= c.TELECONS_CLIENT_TILES;
+    if (o.sharp_text) flags |= c.TELECONS_CLIENT_TILES | c.TELECONS_CLIENT_KEEP_SHARP;
     if (!o.gamepad_chord) flags |= c.TELECONS_CLIENT_NO_GAMEPAD_CHORD;
     const client = try newClient(ctx, flags) orelse return false;
     defer abi.telecons_client_destroy(client);

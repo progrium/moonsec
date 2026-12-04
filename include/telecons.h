@@ -320,7 +320,7 @@ TELECONS_API telecons_status telecons_host_windows(telecons_host *host, telecons
 #define TELECONS_CLIENT_TILES 0x0020u       /* ask for lossless tiles and draw them over the video (backends whose presenter has a tile layer); on_frame pictures never include them */
 #define TELECONS_CLIENT_NO_GAMEPAD_CHORD 0x0040u /* holding Start + Back does not switch the gamepad mode; only telecons_session_set_gamepad_mode does */
 #define TELECONS_CLIENT_APP_AUDIO 0x0080u   /* TELECONS_BACKEND_APP: ask for the host's audio and hold it for telecons_session_read_audio (TELECONS_FEATURE_APP_AUDIO) */
-#define TELECONS_CLIENT_KEEP_SHARP 0x0100u  /* TELECONS_BACKEND_APP: ask the host for keep-sharp metadata; each access unit then carries a telecons_sharp_plan the app follows (TELECONS_FEATURE_KEEP_SHARP) */
+#define TELECONS_CLIENT_KEEP_SHARP 0x0100u  /* ask the host for keep-sharp metadata; each access unit then carries a telecons_sharp_plan the app follows (TELECONS_FEATURE_KEEP_SHARP); native backends whose decoder keeps the copy (macOS) follow it themselves, others ignore the flag */
 
 /* A presented picture, for telecons_client_config.on_frame. Valid during the
  * callback only. */

@@ -112,6 +112,8 @@ video scaled to the sharp space with the held cells taken from the copy; otherwi
 video as it is. The reference iOS/tvOS client copies the decoded NV12 planes as they are
 (no colour conversion, so held and live cells match) with Metal, and shows a small sparkle
 badge while cells are held and 1.5 s after.
+The macOS desktop client does the same in its decoder (platform/client/macos/macc_sharp.m)
+and draws a small star at the top right of the picture for the same span.
 
 ## Changes
 

@@ -4,6 +4,10 @@
 //!   Decoder     VideoToolbox H.264/HEVC, real-time, synchronous (one access unit
 //!               in, its picture out); hardware when the machine has it.
 //!               Output: NV12 IOSurface-backed CVPixelBufferRef in `Image.gpu`.
+//!               Keep-sharp (core/sharp) in Metal compute (macc_sharp.m): COPY
+//!               cells into a sharp copy; while cells HOLD, the output is a
+//!               composed buffer at the sharp size, with a small star at the top
+//!               right while cells hold and 1.5 s after.
 //!   Presenter   CAMetalLayer with two drawables, display sync off in lowest-latency
 //!               mode; NV12 -> RGB in a fragment shader through CVMetalTextureCache
 //!               (no copy); the latency overlay drawn on the CPU
@@ -23,6 +27,7 @@
 
 const std = @import("std");
 const api = @import("platform");
+const core = @import("core");
 const overlay = @import("client_overlay");
 const nsinput = @import("nsinput.zig");
 
@@ -80,18 +85,34 @@ fn ok(what: []const u8, st: i32) api.Error!void {
 // ---------------------------------------------------------------------------
 // Decoder
 
+var sharp_probe: enum(u8) { unknown, yes, no } = .unknown;
+
+fn sharpAvailable() bool {
+    if (sharp_probe == .unknown) sharp_probe = if (c.macc_sharp_available() != 0) .yes else .no;
+    return sharp_probe == .yes;
+}
+
 pub const Decoder = struct {
     hardware: bool,
     dec: ?*c.macc_decoder = null,
     codec: api.Codec = .h264,
     format: api.VideoFormat = .{},
     held: ?c.macc_frame = null,
+    /// Keep-sharp (macc_sharp.m): the copy on the GPU, made on the first plan.
+    sharp: ?*c.macc_sharp = null,
+    /// The composed picture shown instead of `held` while cells hold.
+    composed: ?*anyopaque = null,
+    /// Cells held in the last picture.
+    last_held: u32 = 0,
+    /// Until when the keep-sharp star shows: while cells hold and 1.5 s after.
+    badge_until: api.Micros = 0,
 
     pub fn caps(_: *Decoder) api.DecoderCaps {
         // VideoToolbox has software H.264 and HEVC decoders on every macOS we run on, HEVC
         // Main10 included (10-bit output as x420, which the presenter draws, as PQ on an
         // HDR screen). No 4:4:4: the presenter draws biplanar 4:2:0 only.
-        return .{ .codecs = .{ .h264 = true, .hevc = true }, .gpu_output = true, .coded = .{
+        // Keep-sharp wherever there is Metal (macc_sharp.m).
+        return .{ .codecs = .{ .h264 = true, .hevc = true }, .gpu_output = true, .sharp = sharpAvailable(), .coded = .{
             .h264 = .{ .yuv420_8 = true },
             .hevc = .{ .yuv420_8 = true, .yuv420_10 = true, .hdr10 = true },
         } };
@@ -139,14 +160,67 @@ pub const Decoder = struct {
         }
         if (got == 0) return null;
         d.held = f;
+        var image: api.Image = .{ .width = f.width, .height = f.height, .format = if (d.format.bit_depth == 10) .p010 else .nv12, .color = d.format.color, .gpu = f.pixel_buffer };
+        if (au.sharp) |p| {
+            d.keepSharp(p, &d.held.?) catch |e| {
+                d.dropHeld();
+                return e;
+            };
+            if (d.composed) |pb| {
+                image.gpu = pb;
+                image.width = p.width;
+                image.height = p.height;
+            }
+        }
         return .{
             .frame_id = @truncate(@as(u64, @bitCast(f.pts))),
-            .image = .{ .width = f.width, .height = f.height, .format = if (d.format.bit_depth == 10) .p010 else .nv12, .color = d.format.color, .gpu = f.pixel_buffer },
+            .image = image,
             .decoded_us = nowUs(),
         };
     }
 
+    /// Follows the keep-sharp plan for the picture just decoded: its COPY cells into the
+    /// copy, and when cells HOLD, `composed` is the picture to show instead. A GPU failure
+    /// fails the frame (the app then forgets what this frame was to copy).
+    fn keepSharp(d: *Decoder, p: *const api.SharpPlan, f: *const c.macc_frame) api.Error!void {
+        d.last_held = 0;
+        if (d.sharp == null) {
+            var h: ?*c.macc_sharp = null;
+            ok("keep-sharp", c.macc_sharp_create(&h)) catch return error.CodecFailed;
+            d.sharp = h;
+        }
+        const now = nowUs();
+        if (p.held > 0) d.badge_until = now + 1_500_000;
+        const plan: c.macc_sharp_plan = .{
+            .space = p.space,
+            .width = p.width,
+            .height = p.height,
+            .cell = core.sharp.wire.cell_size,
+            .cols = p.cols,
+            .rows = p.rows,
+            .held = p.held,
+            .copies = p.copies,
+            .reset = @intFromBool(p.reset),
+            .badge = @intFromBool(now < d.badge_until),
+            .ops = p.ops.ptr,
+        };
+        var out: ?*anyopaque = null;
+        const st = c.macc_sharp_apply(d.sharp.?, &plan, f, &out);
+        if (st != c.MACC_OK) {
+            log.warn("keep-sharp: status {d}", .{st});
+            return error.CodecFailed;
+        }
+        d.composed = out;
+        if (out != null) d.last_held = p.held;
+    }
+
     pub fn release(d: *Decoder, _: *const api.DecodedFrame) void {
+        d.dropHeld();
+    }
+
+    fn dropHeld(d: *Decoder) void {
+        if (d.composed) |pb| c.macc_sharp_release(pb);
+        d.composed = null;
         if (d.held) |*f| {
             c.macc_decoder_release_frame(d.dec, f);
             d.held = null;
@@ -154,14 +228,15 @@ pub const Decoder = struct {
     }
 
     fn close(d: *Decoder) void {
-        if (d.held) |*f| c.macc_decoder_release_frame(d.dec, f);
-        d.held = null;
+        d.dropHeld();
         if (d.dec) |h| c.macc_decoder_destroy(h);
         d.dec = null;
     }
 
     pub fn deinit(d: *Decoder) void {
         d.close();
+        if (d.sharp) |h| c.macc_sharp_destroy(h);
+        d.sharp = null;
     }
 };
 
