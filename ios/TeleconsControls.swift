@@ -70,7 +70,9 @@ final class FullKeyboardView: UIInputView {
 
     override var intrinsicContentSize: CGSize {
         let n = CGFloat(Self.layout.count)
-        return CGSize(width: UIView.noIntrinsicMetric, height: n * keyHeight + (n + 1) * gap + safeAreaInsets.bottom)
+        let keys: CGFloat = n * keyHeight
+        let gaps: CGFloat = (n + 1) * gap
+        return CGSize(width: UIView.noIntrinsicMetric, height: keys + gaps + safeAreaInsets.bottom)
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -106,21 +108,51 @@ final class FullKeyboardView: UIInputView {
     }
 
     // A US PC layout, 14.5 units a row. Single characters map through StreamView.usUsage.
-    private static let layout: [[Key]] = {
-        func k(_ t: String, _ u: UInt32, _ w: CGFloat = 1) -> Key { Key(title: t, action: .key(u), width: w) }
-        func chars(_ s: String) -> [Key] {
-            s.map { ch in k(ch.uppercased(), StreamView.usUsage(ch)!.0) }
+    // Built row by row with explicit types: as one literal of concatenations it was too
+    // much for the type checker.
+    private static func key(_ title: String, _ usage: UInt32, _ width: CGFloat = 1) -> Key {
+        Key(title: title, action: .key(usage), width: width)
+    }
+
+    private static func chars(_ s: String) -> [Key] {
+        var keys: [Key] = []
+        for ch in s {
+            guard let (usage, _) = StreamView.usUsage(ch) else { continue }
+            keys.append(key(ch.uppercased(), usage))
         }
-        let fkeys = (1 ... 12).map { k("F\($0)", 0x3A + UInt32($0 - 1)) }
-        return [
-            [k("esc", 0x29, 1.25)] + fkeys + [k("del", 0x4C, 1.25)],
-            [k("`", 0x35)] + chars("1234567890") + [k("-", 0x2D), k("=", 0x2E), k("⌫", 0x2A, 1.5)],
-            [k("tab", 0x2B, 1.5)] + chars("qwertyuiop") + [k("[", 0x2F), k("]", 0x30), k("\\", 0x31)],
-            [k("caps", 0x39, 1.75)] + chars("asdfghjkl") + [k(";", 0x33), k("'", 0x34), k("return", 0x28, 1.75)],
-            [k("⇧", 0xE1, 2.25)] + chars("zxcvbnm") + [k(",", 0x36), k(".", 0x37), k("/", 0x38), k("⇧", 0xE1, 2.25)],
-            [Key(title: "", action: .menu, width: 1.25), k("ctrl", 0xE0, 1.25), k("alt", 0xE2, 1.25), k("⌘", 0xE3, 1.25),
-             k("space", 0x2C, 5.5), k("←", 0x50), k("↑", 0x52), k("↓", 0x51), k("→", 0x4F)],
-        ]
+        return keys
+    }
+
+    private static let layout: [[Key]] = {
+        var fn: [Key] = [key("esc", 0x29, 1.25)]
+        for i in 0 ..< 12 {
+            let usage: UInt32 = 0x3A + UInt32(i) // F1...F12
+            fn.append(key("F\(i + 1)", usage))
+        }
+        fn.append(key("del", 0x4C, 1.25))
+
+        var numbers: [Key] = [key("`", 0x35)]
+        numbers += chars("1234567890")
+        numbers += [key("-", 0x2D), key("=", 0x2E), key("⌫", 0x2A, 1.5)]
+
+        var top: [Key] = [key("tab", 0x2B, 1.5)]
+        top += chars("qwertyuiop")
+        top += [key("[", 0x2F), key("]", 0x30), key("\\", 0x31)]
+
+        var home: [Key] = [key("caps", 0x39, 1.75)]
+        home += chars("asdfghjkl")
+        home += [key(";", 0x33), key("'", 0x34), key("return", 0x28, 1.75)]
+
+        var bottom: [Key] = [key("⇧", 0xE1, 2.25)]
+        bottom += chars("zxcvbnm")
+        bottom += [key(",", 0x36), key(".", 0x37), key("/", 0x38), key("⇧", 0xE1, 2.25)]
+
+        var space: [Key] = [Key(title: "", action: .menu, width: 1.25)]
+        space += [key("ctrl", 0xE0, 1.25), key("alt", 0xE2, 1.25), key("⌘", 0xE3, 1.25), key("space", 0x2C, 5.5)]
+        space += [key("←", 0x50), key("↑", 0x52), key("↓", 0x51), key("→", 0x4F)]
+
+        let rows: [[Key]] = [fn, numbers, top, home, bottom, space]
+        return rows
     }()
 }
 
@@ -211,7 +243,7 @@ final class VirtualGamepadView: UIView {
         // Right: A/B/X/Y in the corner (a diamond), right stick above it.
         let cluster = CGRect(x: area.maxX - d, y: area.maxY - d, width: d, height: d)
         let b = d * 0.34
-        let centers = [CGPoint(x: cluster.midX, y: cluster.maxY - b / 2), // A, bottom
+        let centers: [CGPoint] = [CGPoint(x: cluster.midX, y: cluster.maxY - b / 2), // A, bottom
                        CGPoint(x: cluster.maxX - b / 2, y: cluster.midY), // B, right
                        CGPoint(x: cluster.minX + b / 2, y: cluster.midY), // X, left
                        CGPoint(x: cluster.midX, y: cluster.minY + b / 2)] // Y, top
@@ -366,7 +398,9 @@ final class DPadControl: TouchControl {
             let dx = p.x - bounds.midX, dy = bounds.midY - p.y
             if hypot(dx, dy) > bounds.width * 0.12 { // a dead zone in the middle
                 // Sector 0 is right, counter-clockwise in 45° steps.
-                let sector = (Int((atan2(dy, dx) / (.pi / 4)).rounded()) + 8) % 8
+                let angle: CGFloat = atan2(dy, dx)
+                let step: CGFloat = CGFloat.pi / 4
+                let sector: Int = (Int((angle / step).rounded()) + 8) % 8
                 let bySector: [UInt32] = [0x8, 0x8 | 0x1, 0x1, 0x1 | 0x4, 0x4, 0x4 | 0x2, 0x2, 0x2 | 0x8]
                 b = bySector[sector]
             }
