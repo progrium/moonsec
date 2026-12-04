@@ -229,7 +229,9 @@ static void test_app_host(void) {
             started = wait_client(&cl[i], TELECONS_EVENT_SESSION_STARTED, 50, &ev);
         }
         CHECK(started);
-        CHECK(ev.format.codec == TELECONS_CODEC_H264 && ev.width == 640 && ev.height == 360);
+        if (i == 0) printf("app host, multi-user: codec %u, %ux%u\n", ev.format.codec, ev.width, ev.height);
+        CHECK(ev.format.codec == TELECONS_CODEC_HEVC); /* preferred when encode_codecs is 0 (both) */
+        CHECK(ev.width == 640 && ev.height == 360);
         CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 2000, &ev));
         CHECK(strlen(ev.peer_id) == 64); /* the client's ID on the host's session events */
     }
