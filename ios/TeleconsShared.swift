@@ -433,6 +433,9 @@ final class StatsOverlay: UILabel {
     /// Bottom left of `view`'s safe area.
     func attach(to view: UIView) {
         view.addSubview(self)
+        // Over the video's own sublayer, which the display layer adds after this (see
+        // StreamViewController.toggleGamepad).
+        layer.zPosition = 0.5
         NSLayoutConstraint.activate([
             bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
@@ -1017,6 +1020,9 @@ class VideoView: UIView {
         layer.addSublayer(cursor)
         displayLayer.videoGravity = .resizeAspect
         addSubview(sharpBadge)
+        // The display layer draws the picture in a sublayer it adds once video starts, above
+        // anything added before at zPosition 0: lift what must show over the picture.
+        sharpBadge.layer.zPosition = 1
     }
 
     override func layoutSubviews() {
