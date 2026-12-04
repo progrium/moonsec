@@ -174,6 +174,8 @@ final class StreamViewController: UIViewController {
     /// The gamepad mode the stream last showed: its icon appears only when this changes.
     private var mouseMode = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
     private let modeIcon = ModeIcon(size: 72)
+    /// The on-screen gamepad, while the keyboard's menu has it on.
+    private var gamepad: VirtualGamepadView?
 
     override func loadView() { view = StreamView() }
     override var prefersStatusBarHidden: Bool { true }
@@ -186,13 +188,17 @@ final class StreamViewController: UIViewController {
         Telecons.shared.video.layer = streamView.displayLayer
         Telecons.shared.onEvent = { [weak self] ev in self?.handle(ev) }
 
-        // Three-finger tap: the on-screen keyboard. Three-finger long press: leave.
+        // Three-finger tap: the on-screen keyboard, with the control menu on its bar.
+        // Three-finger long press: leave.
         let kb = UITapGestureRecognizer(target: streamView, action: #selector(StreamView.toggleKeyboard))
         kb.numberOfTouchesRequired = 3
+        kb.delegate = streamView // not touches on the on-screen gamepad
         view.addGestureRecognizer(kb)
         let quit = UILongPressGestureRecognizer(target: self, action: #selector(leave))
         quit.numberOfTouchesRequired = 3
+        quit.delegate = streamView
         view.addGestureRecognizer(quit)
+        streamView.menuItems = { [weak self] in self?.menuItems() ?? [] }
         // Cmd-Esc: pointer lock on or off (relative mouse for games).
         addKeyCommand(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: .command, action: #selector(togglePointerLock)))
         // Cmd-G (StreamView.key), or D-pad Up + LB + RB held on the pad for a second: the
@@ -211,7 +217,57 @@ final class StreamViewController: UIViewController {
         addKeyCommand(UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(toggleStats)))
         let stats = UITapGestureRecognizer(target: self, action: #selector(toggleStats))
         stats.numberOfTouchesRequired = 4
+        stats.delegate = streamView
         view.addGestureRecognizer(stats)
+    }
+
+    // MARK: Control menu
+
+    /// The menu on the on-screen keyboard (the bar's first button, or the full keyboard's
+    /// bottom-left key), built each time it opens so the checkmarks are current.
+    private func menuItems() -> [UIMenuElement] {
+        let full = streamView.fullKeyboard
+        let mouse = Telecons.shared.gamepadMouse
+        let items: [UIMenuElement] = [
+            UIAction(title: "Full keyboard", subtitle: "Function keys, modifiers and arrows",
+                     image: UIImage(systemName: "keyboard"), state: full ? .on : .off) { [weak self] _ in
+                self?.streamView.setFullKeyboard(!full)
+            },
+            // The same switch as D-pad Up + LB + RB and Cmd-G: GAMEPAD_MODE follows, and the
+            // mode icon with it.
+            UIAction(title: "Gamepad controls mouse", image: UIImage(systemName: "computermouse"),
+                     state: mouse ? .on : .off) { _ in
+                Telecons.shared.gamepadMouse = !mouse
+            },
+            UIAction(title: "On-screen gamepad", image: UIImage(systemName: "gamecontroller"),
+                     state: gamepad != nil ? .on : .off) { [weak self] _ in
+                self?.toggleGamepad()
+            },
+        ]
+        let disconnect = UIAction(title: "Disconnect", image: UIImage(systemName: "xmark.circle"),
+                                  attributes: .destructive) { [weak self] _ in self?.leave() }
+        return items + [UIMenu(options: .displayInline, children: [disconnect])]
+    }
+
+    /// Shows the on-screen gamepad over the stream (and puts the keyboard away, which would
+    /// cover it), or takes it away. It is the next pad after the physical ones, so it adds
+    /// to them rather than fighting one over the same index.
+    private func toggleGamepad() {
+        if let g = gamepad {
+            g.detach()
+            g.removeFromSuperview()
+            gamepad = nil
+            streamView.overlay = nil
+            return
+        }
+        let physical = GCController.controllers().compactMap(\.extendedGamepad).count
+        let g = VirtualGamepadView(index: UInt32(min(physical, 3)))
+        g.frame = view.bounds
+        g.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(g, at: 0) // under the stats overlay and the notices
+        gamepad = g
+        streamView.overlay = g
+        streamView.hideKeyboard()
     }
 
     private var cursorLink: CADisplayLink?
@@ -278,6 +334,10 @@ final class StreamViewController: UIViewController {
         switchChord.cancel()
         mouseChord.cancel()
         Gamepads.shared.onButtons = nil
+        gamepad?.detach()
+        gamepad?.removeFromSuperview()
+        gamepad = nil
+        streamView.overlay = nil
         stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
@@ -289,8 +349,15 @@ final class StreamViewController: UIViewController {
 }
 
 /// The video (VideoView), and every input that lands on it.
-final class StreamView: VideoView, UIKeyInput {
+final class StreamView: VideoView, UIKeyInput, UIGestureRecognizerDelegate {
     private var softKeyboard = false
+    /// The full keyboard (FullKeyboardView) in place of the system one.
+    private(set) var fullKeyboard = false
+    /// The control menu's items (StreamViewController), asked for each time it opens.
+    var menuItems: (() -> [UIMenuElement])?
+    /// The on-screen gamepad, when shown: touches on it are its own, not the stream's
+    /// gestures (two thumbs on two sticks are not a two-finger scroll).
+    weak var overlay: UIView?
     private lazy var fling = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
     private var held: UInt32 = 0 // the button a touch is holding down (0: none)
 
@@ -299,7 +366,8 @@ final class StreamView: VideoView, UIKeyInput {
         isMultipleTouchEnabled = true
 
         // Pointer (trackpad or mouse) hover: absolute moves.
-        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
+        let pointer = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
+        addGestureRecognizer(pointer)
         // Two-finger drag or trackpad: scroll, with momentum after the fingers lift.
         fling.minimumNumberOfTouches = 2
         fling.allowedScrollTypesMask = .continuous
@@ -313,6 +381,17 @@ final class StreamView: VideoView, UIKeyInput {
         let right = UITapGestureRecognizer(target: self, action: #selector(rightClick(_:)))
         right.numberOfTouchesRequired = 2
         addGestureRecognizer(right)
+        for g in [pointer, fling, wheel, right] { g.delegate = self }
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let o = overlay, let v = touch.view else { return true }
+        return !v.isDescendant(of: o)
+    }
+
+    /// Touches on the stream itself, not on the on-screen gamepad.
+    private func streamTouches(_ event: UIEvent?) -> Int {
+        event?.allTouches?.filter { $0.view === self }.count ?? 0
     }
 
     required init?(coder _: NSCoder) { fatalError() }
@@ -334,7 +413,7 @@ final class StreamView: VideoView, UIKeyInput {
     // is the right button.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         stopMomentum() // a touch stops a fling, as it does in a scroll view
-        guard let t = touches.first, event?.allTouches?.count == 1, held == 0 else { return releaseHeld() }
+        guard let t = touches.first, streamTouches(event) == 1, held == 0 else { return releaseHeld() }
         Telecons.shared.send(absolute(t.location(in: self)))
         let secondary = t.type == .indirectPointer && event?.buttonMask.contains(.secondary) == true
         held = secondary ? 2 : 1
@@ -342,7 +421,7 @@ final class StreamView: VideoView, UIKeyInput {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first, event?.allTouches?.count == 1 else { return releaseHeld() }
+        guard let t = touches.first, streamTouches(event) == 1 else { return releaseHeld() }
         Telecons.shared.send(absolute(t.location(in: self)))
     }
 
@@ -499,36 +578,87 @@ final class StreamView: VideoView, UIKeyInput {
         reloadInputViews()
     }
 
-    override var inputView: UIView? { softKeyboard ? nil : UIView() } // empty view: no keyboard
-    // Above the on-screen keyboard: the keys it lacks (Esc, Tab, arrows) and modifiers.
-    override var inputAccessoryView: UIView? { softKeyboard ? keyBar : nil }
+    func hideKeyboard() {
+        guard softKeyboard else { return }
+        softKeyboard = false
+        reloadInputViews()
+    }
+
+    /// The menu's "Full keyboard": the full keyboard, or the system one again.
+    func setFullKeyboard(_ on: Bool) {
+        fullKeyboard = on
+        softKeyboard = true
+        reloadInputViews()
+    }
+
+    override var inputView: UIView? {
+        guard softKeyboard else { return UIView() } // empty view: no keyboard
+        return fullKeyboard ? fullKeys : nil // nil: the system keyboard
+    }
+
+    // Above the system keyboard: the menu, then the keys it lacks (Esc, Tab, arrows) and
+    // modifiers. The full keyboard has all of those, the menu on its bottom-left key.
+    override var inputAccessoryView: UIView? { softKeyboard && !fullKeyboard ? keyBar : nil }
+
+    private var fullKeysView: FullKeyboardView?
+    private var fullKeys: FullKeyboardView {
+        if let v = fullKeysView { return v }
+        let v = FullKeyboardView(owner: self, menuButton: makeMenuButton())
+        fullKeysView = v
+        updateModifierButtons()
+        return v
+    }
+
+    /// The control menu's button: disconnect, full keyboard, gamepad mouse, on-screen
+    /// gamepad (StreamViewController.menuItems).
+    private func makeMenuButton() -> UIButton {
+        var cfg = UIButton.Configuration.gray()
+        cfg.image = UIImage(systemName: "ellipsis.circle")
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
+        let b = UIButton(configuration: cfg)
+        b.accessibilityLabel = "Controls"
+        b.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.menuItems?() ?? []) }])
+        b.showsMenuAsPrimaryAction = true
+        b.preferredMenuElementOrder = .fixed
+        return b
+    }
 
     // MARK: Extra keys
 
-    /// Modifiers (HID usages) latched on the key bar: held down for the next key, from the
-    /// bar or the keyboard, then let go.
+    /// Modifiers (HID usages) latched on the key bar or the full keyboard: held down for the
+    /// next key, from either or the system keyboard, then let go.
     private var latched: Set<UInt32> = []
-    private var modifierButtons: [UInt32: UIButton] = [:]
+    private var barModifierButtons: [(UInt32, UIButton)] = []
+
+    static func isModifier(_ usage: UInt32) -> Bool { (0xE0 ... 0xE7).contains(usage) }
+
+    /// A key's look: gray, or filled while its modifier is latched.
+    static func keyStyle(_ title: String?, latched: Bool) -> UIButton.Configuration {
+        var cfg = latched ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+        cfg.title = title
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
+        cfg.titleLineBreakMode = .byClipping
+        return cfg
+    }
 
     private lazy var keyBar: UIView = {
         let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 0, height: 48), inputViewStyle: .keyboard)
-        // (title, HID usage, modifier)
-        let keys: [(String, UInt32, Bool)] = [
-            ("esc", 0x29, false), ("tab", 0x2B, false),
-            ("ctrl", 0xE0, true), ("alt", 0xE2, true), ("⌘", 0xE3, true), ("⇧", 0xE1, true),
-            ("←", 0x50, false), ("↑", 0x52, false), ("↓", 0x51, false), ("→", 0x4F, false),
+        // (title, HID usage)
+        let keys: [(String, UInt32)] = [
+            ("esc", 0x29), ("tab", 0x2B),
+            ("ctrl", 0xE0), ("alt", 0xE2), ("⌘", 0xE3), ("⇧", 0xE1),
+            ("←", 0x50), ("↑", 0x52), ("↓", 0x51), ("→", 0x4F),
         ]
         let row = UIStackView()
         row.distribution = .fillEqually
         row.spacing = 6
-        for (title, usage, modifier) in keys {
-            var cfg = UIButton.Configuration.gray()
-            cfg.title = title
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
-            let b = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+        row.addArrangedSubview(makeMenuButton())
+        for (title, usage) in keys {
+            let modifier = Self.isModifier(usage)
+            let b = UIButton(configuration: Self.keyStyle(title, latched: false), primaryAction: UIAction { [weak self] _ in
                 if modifier { self?.toggleModifier(usage) } else { self?.tapKey(usage) }
             })
-            if modifier { self.modifierButtons[usage] = b }
+            if modifier { self.barModifierButtons.append((usage, b)) }
             row.addArrangedSubview(b)
         }
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -542,18 +672,40 @@ final class StreamView: VideoView, UIKeyInput {
         return bar
     }()
 
-    private func toggleModifier(_ usage: UInt32) {
+    func toggleModifier(_ usage: UInt32) {
         if latched.contains(usage) { latched.remove(usage) } else { latched.insert(usage) }
         updateModifierButtons()
     }
 
     private func updateModifierButtons() {
-        for (usage, b) in modifierButtons {
-            var cfg = latched.contains(usage) ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
-            cfg.title = b.configuration?.title
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
-            b.configuration = cfg
+        for (usage, b) in barModifierButtons + (fullKeysView?.modifierButtons ?? []) {
+            b.configuration = Self.keyStyle(b.configuration?.title, latched: latched.contains(usage))
         }
+    }
+
+    /// The full keyboard's keys go down and up with the touch: the latched modifiers go down
+    /// with the key and up with it, and the latch is cleared.
+    private var heldWith: [UInt32: Set<UInt32>] = [:]
+
+    func keyDown(_ usage: UInt32) {
+        if let mods = heldWith[usage] { // a second touch on a held key: let it go first
+            sendKey(usage, false)
+            for m in mods { sendKey(m, false) }
+        }
+        let mods = latched
+        heldWith[usage] = mods
+        for m in mods { sendKey(m, true) }
+        sendKey(usage, true)
+        if !latched.isEmpty {
+            latched.removeAll()
+            updateModifierButtons()
+        }
+    }
+
+    func keyUp(_ usage: UInt32) {
+        guard let mods = heldWith.removeValue(forKey: usage) else { return }
+        sendKey(usage, false)
+        for m in mods { sendKey(m, false) }
     }
 
     /// One key press and release, with the latched modifiers (and Shift when `shift`)
