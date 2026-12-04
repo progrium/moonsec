@@ -116,6 +116,11 @@ custom renderer). An iOS system backend can still come later for lower present l
   turns off iOS's own gestures on Menu, Options and Home (`preferredSystemGestureState`),
   which otherwise hold back those presses (screenshots, recording) so the chord never
   arrives.
+  Holding **D-pad Down + LB + RB** for a second switches to the next saved host: the
+  stream ends and the app connects to the host after this one in pairing order (oldest
+  first, wrapping around; hosts with no saved address are skipped). The host never sees
+  those three buttons while they are held together. With no other saved host, a notice
+  says so and the stream carries on. The same chord works on Apple TV.
 - **Saved hosts**: the connect screen lists the hosts this device paired with (the
   library's `paired-hosts` list, through `telecons_client_paired_hosts`), by the name each
   host gave when pairing (its computer name unless set), with when this app last connected
@@ -139,7 +144,8 @@ mouse" is on by default there.
   stick moves the pointer, A / B / X click, the right stick scrolls, and holding Start +
   Back switches to passthrough and back. Holding **LB + RB + Start** for a second leaves
   the stream (Start + Back is the mode chord, so this one leaves Back out). **LB + RB +
-  Back** shows or hides the stats overlay (as on iOS).
+  Back** shows or hides the stats overlay (as on iOS). **D-pad Down + LB + RB** held for a
+  second switches to the next saved host (as on iOS).
 - **Siri Remote** (a `GCMicroGamepad` with absolute d-pad values): the touch surface is a
   trackpad. A swipe moves the host's pointer, and a quick flick moves it further. Clicking
   the touch surface is the left button, held for as long as the click, so click-and-swipe

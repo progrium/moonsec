@@ -8,7 +8,8 @@
 //   default here, since a TV is usually streaming a desktop: the left stick moves the
 //   host's pointer, A / B / X click, the right stick scrolls (the library's mouse mode).
 //   Holding Start + Back switches modes as on iOS. Holding LB + RB + Start for a second
-//   leaves the stream.
+//   leaves the stream, and holding D-pad Down + LB + RB for a second switches to the next
+//   saved host, as on iOS.
 // - The Siri Remote is a trackpad: swipe on the touch surface to move the pointer, click
 //   it to click (hold the click to drag), Play/Pause is a right click, and swiping while
 //   Play/Pause is held scrolls. Holding Play/Pause for a second without swiping shows or
@@ -109,7 +110,8 @@ final class ConnectViewController: UIViewController {
         help.font = .preferredFont(forTextStyle: .footnote)
         help.text = "Siri Remote: swipe to move the pointer, click to click, Play/Pause to right click "
             + "(hold it and swipe to scroll, hold it still for stats), Back for Escape. "
-            + "Hold Back, or LB + RB + Start on a gamepad, to leave."
+            + "Hold Back, or LB + RB + Start on a gamepad, to leave. "
+            + "Hold D-pad Down + LB + RB on a gamepad to switch to the next saved host."
         let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadMouseButton, buttons, status, help])
         stack.axis = .vertical
         stack.spacing = 30
@@ -165,10 +167,13 @@ final class ConnectViewController: UIViewController {
         }
     }
 
-    private func connect(ticket t: String) {
+    /// `switching`: the host's name, when the gamepad's chord switched to it from a stream.
+    private func connect(ticket t: String, switching: String? = nil) {
         let stream = StreamViewController()
         stream.loadViewIfNeeded() // the layer must exist before the first frame
-        run("Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
+        stream.ticket = t
+        stream.onSwitchHost = { [weak self] h in self?.connect(ticket: h.ticket, switching: h.title) }
+        run(switching.map { "Switching to \($0)…" } ?? "Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
             Telecons.shared.noteConnected(ticket: t)
             self?.status.text = nil
             self?.present(stream, animated: true)
@@ -195,6 +200,11 @@ final class StreamViewController: GCEventViewController {
     private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
     private var leaveTimer: Timer?
+    /// The ticket this stream connected with, and what to do with the next saved host after
+    /// D-pad Down + LB + RB (connect to it, from the connect screen).
+    var ticket = ""
+    var onSwitchHost: ((SavedHost) -> Void)?
+    private lazy var switchChord = PadChord(Gamepads.switchHostChord) { [weak self] in self?.switchHost() }
     // Stats overlay: LB + RB + Back on a pad shows or hides it.
     private let stats = StatsOverlay(fontSize: 24)
     private var statsChordHeld = false
@@ -288,12 +298,25 @@ final class StreamViewController: GCEventViewController {
             leaveTimer?.invalidate()
             leaveTimer = nil
         }
+        switchChord.update(b)
     }
 
-    private func leave() {
+    /// D-pad Down + LB + RB held for a second: leave, and the connect screen connects to the
+    /// next saved host.
+    private func switchHost() {
+        guard let next = Telecons.shared.nextHost(after: ticket) else {
+            return Notice.show("No other saved host to switch to", in: view, fontSize: 28)
+        }
+        let go = onSwitchHost
+        leave { go?(next) }
+    }
+
+    /// `then` runs once the stream screen is gone.
+    private func leave(then: (() -> Void)? = nil) {
         guard presentingViewController != nil, !isBeingDismissed else { return }
         leaveTimer?.invalidate()
         leaveTimer = nil
+        switchChord.cancel()
         stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
@@ -303,7 +326,7 @@ final class StreamViewController: GCEventViewController {
         Gamepads.shared.stop()
         Telecons.shared.disconnect()
         Telecons.shared.video.layer = nil
-        dismiss(animated: true)
+        dismiss(animated: true, completion: then)
     }
 }
 

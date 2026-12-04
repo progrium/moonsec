@@ -145,6 +145,15 @@ final class Telecons {
         telecons_session_send_input(s, &i)
     }
 
+    /// False for a SESSION_ENDED about a session this app already closed: the one left
+    /// behind when switching hosts, which would otherwise end the new session's stream
+    /// screen. (The session's pointer alone can't tell: the new one may reuse its address.)
+    private func isCurrent(_ e: telecons_event) -> Bool {
+        guard Int32(e.type) == TELECONS_EVENT_SESSION_ENDED else { return true }
+        guard let s = session, e.session == s else { return false }
+        return telecons_session_state(s) == TELECONS_STATE_ENDED
+    }
+
     private func startPolling() {
         guard !polling else { return }
         polling = true
@@ -154,7 +163,10 @@ final class Telecons {
             while let self, let c = self.client {
                 if telecons_client_poll_event(c, &ev, 250) == 1 {
                     let e = ev
-                    DispatchQueue.main.async { self.onEvent?(e) }
+                    DispatchQueue.main.async {
+                        guard self.isCurrent(e) else { return }
+                        self.onEvent?(e)
+                    }
                 }
             }
         }
@@ -256,6 +268,18 @@ extension Telecons {
         }
         hosts.sort { ($0.lastConnected ?? $0.pairedAt) > ($1.lastConnected ?? $1.pairedAt) }
         return hosts
+    }
+
+    /// The saved host to switch to from the one `ticket` names (the gamepad's D-pad Down +
+    /// LB + RB): the next in pairing order, oldest first, wrapping around. Not the
+    /// most-recent-first order of the list, which would only ever swap the last two.
+    /// Hosts with no saved address are skipped. nil when there is no other host.
+    func nextHost(after ticket: String) -> SavedHost? {
+        let hosts = pairedHosts().filter { !$0.ticket.isEmpty }.sorted { ($0.pairedAt, $0.id) < ($1.pairedAt, $1.id) }
+        let current = Telecons.hostID(ticket: ticket)
+        guard let i = hosts.firstIndex(where: { $0.id == current }) else { return hosts.first }
+        let next = hosts[(i + 1) % hosts.count]
+        return next.id == current ? nil : next
     }
 
     /// Removes a host from the saved list: connecting to it needs pairing again.
@@ -877,7 +901,9 @@ final class Gamepads {
         i.kind = UInt32(TELECONS_INPUT_GAMEPAD)
         i.code = index
         i.down = 1
-        i.pad_buttons = b
+        // The app's own host-switch chord stays here: while it is held the host sees those
+        // buttons let go, so a game doesn't get D-pad Down and both shoulders.
+        i.pad_buttons = b & switchHostChord == switchHostChord ? b & ~switchHostChord : b
         i.pad_lx = axis(g.leftThumbstick.xAxis.value); i.pad_ly = axis(g.leftThumbstick.yAxis.value)
         i.pad_rx = axis(g.rightThumbstick.xAxis.value); i.pad_ry = axis(g.rightThumbstick.yAxis.value)
         i.pad_lt = UInt16(g.leftTrigger.value * 65535); i.pad_rt = UInt16(g.rightTrigger.value * 65535)
@@ -886,7 +912,63 @@ final class Gamepads {
     }
 
     /// A pad's buttons (the XInput bits above) after each change, on the main queue:
-    /// for a chord of the app's own (tvOS: leave the stream).
+    /// for the app's own chords (switch hosts; on tvOS also leave the stream, stats).
     var onButtons: ((UInt32) -> Void)?
     static let startButton: UInt32 = 0x0010, backButton: UInt32 = 0x0020, lbButton: UInt32 = 0x0100, rbButton: UInt32 = 0x0200
+    static let downButton: UInt32 = 0x0002
+    /// D-pad Down + LB + RB, held for a second: switch to the next saved host
+    /// (Telecons.nextHost). Not sent to the host (send above).
+    static let switchHostChord = downButton | lbButton | rbButton
+}
+
+/// A chord of pad buttons (Gamepads.onButtons) held for `seconds`: `action` runs once per
+/// hold, and letting go of any of them before then cancels it.
+final class PadChord {
+    private let buttons: UInt32
+    private let seconds: TimeInterval
+    private let action: () -> Void
+    private var timer: Timer?
+
+    init(_ buttons: UInt32, seconds: TimeInterval = 1, action: @escaping () -> Void) {
+        self.buttons = buttons
+        self.seconds = seconds
+        self.action = action
+    }
+
+    func update(_ b: UInt32) {
+        if b & buttons == buttons {
+            if timer == nil {
+                timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.action() }
+            }
+        } else {
+            cancel()
+        }
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// A line of text over the stream that fades out after two seconds (e.g. "No other saved
+/// host").
+enum Notice {
+    static func show(_ text: String, in view: UIView, fontSize: CGFloat) {
+        let l = UILabel()
+        l.text = "  \(text)  "
+        l.font = .systemFont(ofSize: fontSize)
+        l.textColor = .white
+        l.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        l.layer.cornerRadius = fontSize / 2
+        l.clipsToBounds = true
+        l.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            l.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            l.heightAnchor.constraint(equalToConstant: fontSize * 2.2),
+        ])
+        UIView.animate(withDuration: 0.5, delay: 2, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
+    }
 }
