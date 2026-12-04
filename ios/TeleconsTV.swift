@@ -224,6 +224,7 @@ final class StreamViewController: GCEventViewController {
         controllerUserInteractionEnabled = false
         videoView.cursorScale = 2 // seen from across the room
         Telecons.shared.video.layer = videoView.displayLayer
+        Telecons.shared.video.badgeView = videoView
         Telecons.shared.onEvent = { [weak self] ev in self?.handle(ev) }
 
         remote.streamSize = { [weak self] in self?.videoView.streamSize ?? CGSize(width: 16, height: 9) }
@@ -318,6 +319,7 @@ final class StreamViewController: GCEventViewController {
         Gamepads.shared.stop()
         Telecons.shared.disconnect()
         Telecons.shared.video.layer = nil
+        Telecons.shared.video.badgeView = nil
         dismiss(animated: true, completion: then)
     }
 }

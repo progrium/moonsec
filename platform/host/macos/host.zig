@@ -395,6 +395,10 @@ pub const Encoder = struct {
     /// whether they keep long-term references on this path.
     main10: bool = false,
     main10_ltr: bool = false,
+    /// How a refine frame's QP is set (`c.MH_REFINE_*`, probed on the session this
+    /// encoder starts with): BaseFrameQP per frame, or a MaxAllowedFrameQP cap for the
+    /// frame. Without either, the host sends no idle-refinement frames.
+    refine: u32 = c.MH_REFINE_NONE,
     cfg: ?api.EncoderConfig = null,
     slice: [1][]const u8 = undefined,
 
@@ -429,20 +433,24 @@ pub const Encoder = struct {
                     continue;
                 }
                 const ltr = m == .low_latency and c.mh_enc_probe(&co, if (h264) c.MH_CODEC_H264 else c.MH_CODEC_HEVC, 1, &probe) == c.MH_OK;
+                // The per-frame QP of the session the host starts with (H.264 when there).
+                var rp: c.mh_enc_info = undefined;
+                const refine: u32 = if (c.mh_enc_probe(&co, if (h264) c.MH_CODEC_H264 else c.MH_CODEC_HEVC, @intFromBool(ltr), &rp) == c.MH_OK) rp.refine else c.MH_REFINE_NONE;
                 var e: ?*c.mh_enc = null;
                 try check("mh_enc_create", c.mh_enc_create(&co, &e));
-                log.info("encoder: {s} ({s}, {s}), h264 {} hevc {} ltr {}", .{
+                log.info("encoder: {s} ({s}, {s}), h264 {} hevc {} ltr {} refine {s}", .{
                     @tagName(m),
                     std.mem.sliceTo(&probe.encoder_id, 0),
                     if (probe.hardware != 0) "hardware" else "software",
                     h264,
                     hevc,
                     ltr,
+                    refineName(refine),
                 });
                 const main10 = hevc and c.mh_enc_probe_main10(&co, 0, &probe) == c.MH_OK;
                 const main10_ltr = main10 and ltr and c.mh_enc_probe_main10(&co, 1, &probe) == c.MH_OK;
                 if (hevc) log.info("encoder: HEVC Main10 {} (ltr {})", .{ main10, main10_ltr });
-                return .{ .enc = e.?, .mode = m, .hardware = probe.hardware != 0, .codecs = .{ .h264 = h264, .hevc = hevc }, .ltr = ltr, .main10 = main10, .main10_ltr = main10_ltr };
+                return .{ .enc = e.?, .mode = m, .hardware = probe.hardware != 0, .codecs = .{ .h264 = h264, .hevc = hevc }, .ltr = ltr, .main10 = main10, .main10_ltr = main10_ltr, .refine = refine };
             }
         }
         return error.Unsupported;
@@ -458,6 +466,15 @@ pub const Encoder = struct {
             .max_slices = 1,
             .gpu_input = true,
             .formats = &.{ .nv12, .bgra8, .p010 },
+            .refine = self.refine != c.MH_REFINE_NONE,
+        };
+    }
+
+    pub fn refineName(r: u32) []const u8 {
+        return switch (r) {
+            c.MH_REFINE_BASE_QP => "base-frame-qp",
+            c.MH_REFINE_QP_CAP => "max-frame-qp",
+            else => "none",
         };
     }
 
@@ -497,6 +514,7 @@ pub const Encoder = struct {
             .bitrate_bps = params.bitrate_bps,
             .acked_ltr_tokens = if (params.acked_ltr_tokens.len > 0) params.acked_ltr_tokens.ptr else null,
             .acked_ltr_count = @intCast(params.acked_ltr_tokens.len),
+            .refine_qp = if (params.force == .none) params.refine_qp else 0,
         };
         var out: c.mh_enc_output = undefined;
         try check("encode", c.mh_enc_encode(self.enc, pb, frame.captured_us, &p, &out));
@@ -508,6 +526,7 @@ pub const Encoder = struct {
             .keyframe = out.keyframe != 0,
             .ltr_token = if (out.has_ltr_token != 0) out.ltr_token else null,
             .ltr_refresh = out.ltr_refresh != 0,
+            .refine = out.refine != 0,
             .encode_start_us = start_us,
             .encoded_us = nowUs(),
         };

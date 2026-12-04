@@ -40,7 +40,7 @@ our single encode with LTRs: one encoder and one QP map per frame, no encoder pe
 | NVENC (Windows, Linux) | Yes, 16 px H.264, 32 px HEVC | `qpMapMode = NV_ENC_QP_MAP_DELTA` and `NV_ENC_PIC_PARAMS.qpDeltaMap` per frame. Checked against the fake NVENC in `test-nvenc-core`; no NVIDIA hardware here. |
 | VAAPI (Linux) | When the driver has ROI with delta QP | `VAEncMiscParameterBufferROI` with `roi_value_is_qp_delta`, one rectangle per run, at most the driver's `num_roi_regions` (`caps.qp_map.max_regions`, which the ledger plans within). Drivers without `roi_rc_qp_delta_support` report no maps. Compile-only: no VAAPI encoder in CI. |
 | Media Foundation (Windows software) | No | The Microsoft H.264 MFT takes no per-block QP. Hardware MFTs with `CODECAPI_AVEncVideoROIEnabled` could, but we don't use them. |
-| VideoToolbox (macOS) | No | No per-block QP that we know of; macOS hosts get idle refinement and lossless tiles only. |
+| VideoToolbox (macOS) | No | No per-block QP. It does have a per-frame QP, which idle refinement now uses (`BaseFrameQP` where the session reports `SupportsBaseFrameQP`, else a `MaxAllowedFrameQP` cap for the refine frame; platform/host/macos/README.md), so macOS hosts get idle refinement, lossless tiles and keep-sharp ([spec/sharp-v0.md](../spec/sharp-v0.md)). |
 | Browser host (WebCodecs) | No | `VideoEncoder` has a per-frame quantizer at most, no map. |
 | AV1 (any) | No | Not wired up: the NVENC core does H.264 and HEVC only. NVENC's map would be per 64 px superblock. |
 | Synthetic | Yes, 16 px | Counts maps and refuses badly sized ones, for the sim. |

@@ -68,6 +68,17 @@ LTR: each output frame's `RequireLTRAcknowledgementToken` is `EncodedFrame.ltr_t
 `EncodeParams.acked_ltr_tokens` go in as `AcknowledgedLTRTokens`; `Force.ltr_refresh` is
 `ForceLTRRefresh` (an IDR when LTR is off).
 
+Idle refinement (`EncodeParams.refine_qp`, core/still): each session is probed for a
+per-frame QP (`mh_enc_info.refine`, logged as `refine` when the encoder is picked). Where
+the session reports `SupportsBaseFrameQP` (low-latency sessions on recent macOS) the
+refine frame carries `BaseFrameQP`; else, where the session takes `MaxAllowedFrameQP`
+(macOS 12+), that is set to the refine QP for the frame and lifted after it. The keys are
+looked up at run time, so an SDK or macOS without them builds and reports `caps.refine`
+off, as before. VideoToolbox picks its own long-term references, so `force_ltr` (make the
+last refine step an LTR) has no equivalent; a loss after refinement refreshes against the
+last acked LTR as usual. `zig build test-mac` checks that a refined repeat of a still
+frame is coded much larger than a plain one, without a keyframe.
+
 ### Rate ladder hooks
 
 `EncodeParams.bitrate_bps` sets `AverageBitRate` before the frame: no keyframe (S8).

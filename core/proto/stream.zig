@@ -45,6 +45,8 @@ pub const ControlFastKind = enum(u8) {
 pub const RefineKind = enum(u8) {
     tile_piece = 1,
     damage = 2,
+    /// Keep-sharp metadata (spec/sharp-v0.md): per-frame quality and changed cells.
+    sharp = 3,
     _,
 };
 

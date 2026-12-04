@@ -186,6 +186,7 @@ final class StreamViewController: UIViewController {
         super.viewDidLoad()
         modalPresentationStyle = .fullScreen
         Telecons.shared.video.layer = streamView.displayLayer
+        Telecons.shared.video.badgeView = streamView
         Telecons.shared.onEvent = { [weak self] ev in self?.handle(ev) }
 
         // Three-finger tap: the on-screen keyboard, with the control menu on its bar.
@@ -344,6 +345,7 @@ final class StreamViewController: UIViewController {
         Gamepads.shared.stop()
         Telecons.shared.disconnect()
         Telecons.shared.video.layer = nil
+        Telecons.shared.video.badgeView = nil
         dismiss(animated: true, completion: then)
     }
 }

@@ -69,7 +69,7 @@ pub const help_text =
     \\  --codec auto|h264|hevc|av1  preferred codec (default: auto)
     \\  --fps N  --size WxH  --bitrate BPS   start values (default: 60, the display's size, 10 Mbit/s)
     \\  --yuv444  --ten-bit  --no-hdr        format preferences when the client decodes them
-    \\  --no-sharp-text           no lossless tiles for still text
+    \\  --no-sharp-text           no lossless tiles or keep-sharp metadata for still text
     \\  --no-adapt                fixed bitrate and loss handling instead of adapting to the link
     \\  --game                    latency first: ~30% less bitrate for ~40% less frame delay
     \\  --no-audio  --no-clipboard

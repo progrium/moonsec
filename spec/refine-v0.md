@@ -191,3 +191,5 @@ These are the reference implementation's choices; a client does not depend on th
 ## Changes
 
 - v0 (Nov 2026): first draft.
+- Dec 2026: kind 3 on the same stream is keep-sharp ([sharp-v0.md](sharp-v0.md)), asked
+  for with bit 1 of the hello's `tiles`; a tile layer ignores it.

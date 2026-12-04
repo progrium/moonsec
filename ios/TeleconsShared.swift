@@ -14,6 +14,7 @@
 
 import AVFoundation
 import GameController
+import Metal
 import UIKit
 import VideoToolbox
 
@@ -44,6 +45,9 @@ final class Telecons {
         // AudioPlayer pulls the audio. The library's own Start + Back mode chord is off: the
         // app's D-pad Up + LB + RB (Gamepads.mouseModeChord) switches the gamepad mode.
         cfg.flags = UInt32(TELECONS_CLIENT_APP_AUDIO | TELECONS_CLIENT_NO_GAMEPAD_CHORD)
+        // Keep-sharp: VideoDecoder keeps a sharp copy (Metal) and holds unchanged cells
+        // through quality and resolution drops.
+        if SharpKeeper.available { cfg.flags |= UInt32(TELECONS_CLIENT_KEEP_SHARP) }
         cfg.codecs = VideoDecoder.codecs
         cfg.relay_mode = UInt32(TELECONS_RELAY_DEFAULT) // n0 relays when no direct path
         // Pixels, not points: the host scales its capture to fit.
@@ -577,6 +581,13 @@ final class VideoDecoder {
 
     /// Set from the main thread before the session starts; enqueue is thread-safe.
     var layer: AVSampleBufferDisplayLayer?
+    /// Where the keep-sharp badge shows (the view of `layer`); set with it.
+    weak var badgeView: VideoView?
+    /// Keep-sharp (spec/sharp-v0.md): the sharp copy, on the decode thread only.
+    private lazy var sharp = SharpKeeper()
+    private var holding = false
+    /// The access unit's plan for the frame being decoded (nil: show the video).
+    private var plan: UnsafePointer<telecons_sharp_plan>?
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var paramSets: [Data] = []
@@ -611,6 +622,9 @@ final class VideoDecoder {
     }
 
     private func decodeFrame(_ au: telecons_access_unit) -> Int32 {
+        // The plan field came after on_video: only where the library's struct has it.
+        plan = au.struct_size >= UInt32(MemoryLayout<telecons_access_unit>.size) ? au.sharp : nil
+        defer { plan = nil }
         guard let data = au.data, au.len > 0 else { return Int32(TELECONS_VIDEO_SKIPPED) }
         let hevc = au.codec == UInt32(TELECONS_CODEC_HEVC)
         guard hevc || au.codec == UInt32(TELECONS_CODEC_H264) else { return -1 }
@@ -683,9 +697,23 @@ final class VideoDecoder {
         return true
     }
 
-    /// Wraps the decoded picture and puts it on screen now (no timebase, no pacing).
-    private func show(_ image: CVImageBuffer) -> Bool {
+    /// Wraps the decoded picture and puts it on screen now (no timebase, no pacing). With
+    /// a keep-sharp plan, the sharp copy takes the cells the plan says to copy, and when
+    /// any cell holds, what goes on screen is the picture at the sharp size with those
+    /// cells from the copy.
+    private func show(_ decoded: CVImageBuffer) -> Bool {
         guard let layer else { return false }
+        var image = decoded
+        var held = 0
+        if let p = plan?.pointee, let sharp {
+            if let out = sharp.apply(p, video: decoded) { image = out }
+            held = sharp.lastHeld
+        }
+        let nowHolding = held > 0
+        if nowHolding != holding {
+            holding = nowHolding
+            DispatchQueue.main.async { [weak self] in self?.badgeView?.showSharpBadge(nowHolding) }
+        }
         var fmt: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &fmt)
         guard let fmt else { return false }
@@ -756,6 +784,183 @@ final class VideoDecoder {
     }
 }
 
+// MARK: - Keep-sharp: the sharp copy
+
+/// The sharp copy of keep-sharp (spec/sharp-v0.md, include/telecons.h
+/// `telecons_sharp_plan`): NV12 planes at the stream's top size, kept on the GPU. Per
+/// frame, cells the plan marks COPY take the decoded picture (scaled up when the stream is
+/// on a lower rung); when any cell is HOLD, the picture that goes on screen is the video
+/// scaled to the top size with the held cells taken from the copy. Both planes are copied
+/// as they are (Y and CbCr, video range), so held and live cells convert to RGB alike in
+/// the display layer. Decode thread only.
+final class SharpKeeper {
+    static let available: Bool = MTLCreateSystemDefaultDevice() != nil
+
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let copyPipe: MTLComputePipelineState
+    private let composePipe: MTLComputePipelineState
+    private var cache: CVMetalTextureCache?
+    private var copyY: MTLTexture?
+    private var copyC: MTLTexture?
+    private var space: UInt32 = 0
+    private var pool: CVPixelBufferPool?
+    private var poolSize = (w: 0, h: 0)
+    /// Held cells in the last plan applied (0 when the copy could not be used).
+    private(set) var lastHeld = 0
+
+    private static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Grid { uint cols; uint rows; uint cell; uint scale; };
+    static uint cellOf(uint2 gid, constant Grid &g) {
+        uint2 sp = gid * g.scale; // the plane's pixel in the sharp space
+        return min(sp.y / g.cell, g.rows - 1) * g.cols + min(sp.x / g.cell, g.cols - 1);
+    }
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    // COPY cells: the video, scaled to the copy's size, into the copy.
+    kernel void copyCells(texture2d<float, access::sample> video [[texture(0)]],
+                          texture2d<float, access::write> copy [[texture(1)]],
+                          constant uchar *ops [[buffer(0)]], constant Grid &g [[buffer(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= copy.get_width() || gid.y >= copy.get_height()) return;
+        if (ops[cellOf(gid, g)] != 1) return;
+        float2 uv = (float2(gid) + 0.5) / float2(copy.get_width(), copy.get_height());
+        copy.write(video.sample(lin, uv), gid);
+    }
+    // What goes on screen: HOLD cells from the copy, the rest the scaled video.
+    kernel void compose(texture2d<float, access::sample> video [[texture(0)]],
+                        texture2d<float, access::read> copy [[texture(1)]],
+                        texture2d<float, access::write> out [[texture(2)]],
+                        constant uchar *ops [[buffer(0)]], constant Grid &g [[buffer(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
+        if (ops[cellOf(gid, g)] == 2) { out.write(copy.read(gid), gid); return; }
+        float2 uv = (float2(gid) + 0.5) / float2(out.get_width(), out.get_height());
+        out.write(video.sample(lin, uv), gid);
+    }
+    """
+
+    init?() {
+        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(),
+              let lib = try? d.makeLibrary(source: Self.source, options: nil),
+              let fc = lib.makeFunction(name: "copyCells"), let fo = lib.makeFunction(name: "compose"),
+              let pc = try? d.makeComputePipelineState(function: fc),
+              let po = try? d.makeComputePipelineState(function: fo) else { return nil }
+        device = d
+        queue = q
+        copyPipe = pc
+        composePipe = po
+        CVMetalTextureCacheCreate(nil, nil, d, nil, &cache)
+        if cache == nil { return nil }
+    }
+
+    private struct Grid { var cols: UInt32; var rows: UInt32; var cell: UInt32; var scale: UInt32 }
+
+    /// Follows `p` for the decoded picture `video` (NV12). Returns the picture to show
+    /// instead of `video` when cells hold, else nil (show `video`).
+    func apply(_ p: telecons_sharp_plan, video: CVImageBuffer) -> CVPixelBuffer? {
+        lastHeld = 0
+        let w = Int(p.width), h = Int(p.height)
+        guard w > 0, h > 0, let ops = p.ops, p.cols > 0, p.rows > 0,
+              CVPixelBufferGetPixelFormatType(video) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange else { return nil }
+        if p.reset != 0 || p.space != space || copyY?.width != w || copyY?.height != h {
+            space = p.space
+            copyY = makeTexture(.r8Unorm, w, h)
+            copyC = makeTexture(.rg8Unorm, (w + 1) / 2, (h + 1) / 2)
+        }
+        guard let copyY, let copyC,
+              let vY = texture(video, plane: 0, .r8Unorm), let vC = texture(video, plane: 1, .rg8Unorm),
+              let opsBuf = device.makeBuffer(bytes: ops, length: Int(p.cols * p.rows)),
+              let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { return nil }
+        // The CVMetalTextures must outlive the GPU's use of them (until the wait below).
+        var keep: [CVMetalTexture] = [vY.cv, vC.cv]
+        let gY = Grid(cols: p.cols, rows: p.rows, cell: p.cell, scale: 1)
+        let gC = Grid(cols: p.cols, rows: p.rows, cell: p.cell, scale: 2)
+        if p.copies > 0 {
+            enc.setComputePipelineState(copyPipe)
+            enc.setBuffer(opsBuf, offset: 0, index: 0)
+            for (src, dst, g) in [(vY.tex, copyY, gY), (vC.tex, copyC, gC)] {
+                var grid = g
+                enc.setTexture(src, index: 0)
+                enc.setTexture(dst, index: 1)
+                enc.setBytes(&grid, length: MemoryLayout<Grid>.size, index: 1)
+                dispatch(enc, copyPipe, dst.width, dst.height)
+            }
+        }
+        var out: CVPixelBuffer?
+        if p.held > 0, let o = outputBuffer(w, h, like: video),
+           let oY = texture(o, plane: 0, .r8Unorm), let oC = texture(o, plane: 1, .rg8Unorm) {
+            enc.setComputePipelineState(composePipe)
+            enc.setBuffer(opsBuf, offset: 0, index: 0)
+            for (src, cp, dst, g) in [(vY.tex, copyY, oY.tex, gY), (vC.tex, copyC, oC.tex, gC)] {
+                var grid = g
+                enc.setTexture(src, index: 0)
+                enc.setTexture(cp, index: 1)
+                enc.setTexture(dst, index: 2)
+                enc.setBytes(&grid, length: MemoryLayout<Grid>.size, index: 1)
+                dispatch(enc, composePipe, dst.width, dst.height)
+            }
+            out = o
+            keep += [oY.cv, oC.cv]
+        }
+        enc.endEncoding()
+        cb.commit()
+        // The copy must be current before the next frame's plan, and the output written
+        // before it is enqueued; at about a millisecond, waiting is simpler than fencing.
+        cb.waitUntilCompleted()
+        withExtendedLifetime(keep) {}
+        if out != nil { lastHeld = Int(p.held) }
+        return out
+    }
+
+    private func dispatch(_ enc: MTLComputeCommandEncoder, _ pipe: MTLComputePipelineState, _ w: Int, _ h: Int) {
+        let tw = pipe.threadExecutionWidth
+        let th = max(1, pipe.maxTotalThreadsPerThreadgroup / tw)
+        enc.dispatchThreadgroups(MTLSize(width: (w + tw - 1) / tw, height: (h + th - 1) / th, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+    }
+
+    private func makeTexture(_ f: MTLPixelFormat, _ w: Int, _ h: Int) -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        return device.makeTexture(descriptor: d)
+    }
+
+    /// A plane of a pixel buffer as a Metal texture; the CVMetalTexture keeps it alive.
+    private func texture(_ pb: CVPixelBuffer, plane: Int, _ f: MTLPixelFormat) -> (cv: CVMetalTexture, tex: MTLTexture)? {
+        guard let cache else { return nil }
+        var t: CVMetalTexture?
+        let w = CVPixelBufferGetWidthOfPlane(pb, plane), h = CVPixelBufferGetHeightOfPlane(pb, plane)
+        guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, pb, nil, f, w, h, plane, &t) == kCVReturnSuccess,
+              let t, let tex = CVMetalTextureGetTexture(t) else { return nil }
+        return (t, tex)
+    }
+
+    /// An NV12 buffer at the sharp size for the composed picture, with the decoded
+    /// picture's colour attachments.
+    private func outputBuffer(_ w: Int, _ h: Int, like src: CVPixelBuffer) -> CVPixelBuffer? {
+        if pool == nil || poolSize.w != w || poolSize.h != h {
+            let attrs: [CFString: Any] = [
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferWidthKey: w,
+                kCVPixelBufferHeightKey: h,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+                kCVPixelBufferMetalCompatibilityKey: true,
+            ]
+            pool = nil
+            CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
+            poolSize = (w, h)
+        }
+        guard let pool else { return nil }
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else { return nil }
+        CVBufferPropagateAttachments(src, pb)
+        return pb
+    }
+}
+
 // MARK: - The video view and the host's pointer
 
 /// The video layer, with the host's pointer drawn over it. The per-platform stream views
@@ -788,12 +993,56 @@ class VideoView: UIView {
         return l
     }()
 
+    /// Keep-sharp badge: a small sparkle in the top right corner while the sharp copy is
+    /// covering a quality or resolution drop, and for a moment after.
+    private let sharpBadge: UIImageView = {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let v = UIImageView(image: UIImage(systemName: "sparkles", withConfiguration: cfg))
+        v.tintColor = .white
+        v.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        v.contentMode = .center
+        v.layer.cornerRadius = 11
+        v.clipsToBounds = true
+        v.alpha = 0
+        v.isUserInteractionEnabled = false
+        v.accessibilityLabel = "Keeping the picture sharp"
+        return v
+    }()
+    private var badgeHide: DispatchWorkItem?
+
     init() {
         super.init(frame: .zero)
         backgroundColor = .black
         cursor.zPosition = 1
         layer.addSublayer(cursor)
         displayLayer.videoGravity = .resizeAspect
+        addSubview(sharpBadge)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let r = AVMakeRect(aspectRatio: streamSize, insideRect: bounds)
+        let s: CGFloat = 22 * max(1, cursorScale * 0.75)
+        sharpBadge.frame = CGRect(x: r.maxX - s - 8, y: r.minY + 8, width: s, height: s)
+        sharpBadge.layer.cornerRadius = s / 2
+        bringSubviewToFront(sharpBadge)
+    }
+
+    /// Main thread. On: show the badge now. Off: hide it after 1.5 s (a drop that comes
+    /// and goes still shows long enough to see).
+    func showSharpBadge(_ on: Bool) {
+        badgeHide?.cancel()
+        badgeHide = nil
+        if on {
+            setNeedsLayout()
+            UIView.animate(withDuration: 0.15) { self.sharpBadge.alpha = 1 }
+            return
+        }
+        let w = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.4) { self?.sharpBadge.alpha = 0 }
+        }
+        badgeHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
     }
 
     required init?(coder _: NSCoder) { fatalError() }

@@ -145,7 +145,7 @@ pub export fn telecons_features() u32 {
     f |= c.TELECONS_FEATURE_DISPLAYS;
     if (system.windows_supported) f |= c.TELECONS_FEATURE_WINDOWS;
     if (system.available) f |= c.TELECONS_FEATURE_SYSTEM_BACKEND;
-    f |= c.TELECONS_FEATURE_APP_BACKEND | c.TELECONS_FEATURE_APP_AUDIO;
+    f |= c.TELECONS_FEATURE_APP_BACKEND | c.TELECONS_FEATURE_APP_AUDIO | c.TELECONS_FEATURE_KEEP_SHARP;
     return f;
 }
 
@@ -837,14 +837,17 @@ const AppVideo = struct {
     width: u32 = 0,
     height: u32 = 0,
     format: c.telecons_video_format = std.mem.zeroes(c.telecons_video_format),
+    /// TELECONS_CLIENT_KEEP_SHARP: the app follows `telecons_access_unit.sharp`.
+    sharp: bool = false,
+    plan: c.telecons_sharp_plan = std.mem.zeroes(c.telecons_sharp_plan),
 
     const Dec = opaque {
         fn of(d: *Dec) *AppVideo {
             return @ptrCast(@alignCast(d));
         }
-        pub fn caps(_: *Dec) api.DecoderCaps {
+        pub fn caps(d: *Dec) api.DecoderCaps {
             // What the app can decode is its business: it narrows this with `codecs`.
-            return .{ .codecs = .{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, .gpu_output = true, .cpu_output = true };
+            return .{ .codecs = .{ .h264 = true, .hevc = true, .av1 = true, .passthrough = true }, .gpu_output = true, .cpu_output = true, .sharp = of(d).sharp };
         }
         pub fn configure(d: *Dec, cfg: api.DecoderConfig) api.Error!void {
             const v = of(d);
@@ -872,6 +875,22 @@ const AppVideo = struct {
             a.format.codec = a.codec;
             a.capture_us = au.capture_us;
             a.received_us = au.received_us;
+            if (au.sharp) |p| {
+                v.plan = .{
+                    .space = p.space,
+                    .width = p.width,
+                    .height = p.height,
+                    .cell = core.sharp.wire.cell_size,
+                    .cols = p.cols,
+                    .rows = p.rows,
+                    .held = p.held,
+                    .copies = p.copies,
+                    .reset = @intFromBool(p.reset),
+                    .reserved = 0,
+                    .ops = p.ops.ptr,
+                };
+                a.sharp = &v.plan;
+            }
             const r = v.cb(v.ctx, &a);
             if (r < 0) return error.CodecFailed;
             if (r == c.TELECONS_VIDEO_SKIPPED) return null;
@@ -1358,6 +1377,8 @@ fn hostOptions(cfg: c.telecons_host_config, codec: api.Codec, ctl: ?pipe_mod.Byt
         .height = cfg.height,
         .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0,
         .tiles = cfg.flags & c.TELECONS_HOST_TILES != 0,
+        // Keep-sharp goes with sharp text: --no-sharp-text turns both off.
+        .sharp = cfg.flags & c.TELECONS_HOST_TILES != 0,
         .content = if (cfg.flags & c.TELECONS_HOST_GAME != 0) .game else .desktop,
         .session = .{
             .rate_control = cfg.flags & c.TELECONS_HOST_RATE_CONTROL != 0,
@@ -1404,7 +1425,7 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
         s.syn_client = sc;
         if (cfg.backend == c.TELECONS_BACKEND_APP) {
             // The synthetic bundle's clock and lifetime, the app's decoder and screen.
-            s.app_video = .{ .cb = cfg.on_video.?, .ctx = cfg.video_ctx, .clock = s.clock };
+            s.app_video = .{ .cb = cfg.on_video.?, .ctx = cfg.video_ctx, .clock = s.clock, .sharp = cfg.flags & c.TELECONS_CLIENT_KEEP_SHARP != 0 };
             be.decoder = api.bind(api.Decoder, AppVideo.Dec, @ptrCast(&s.app_video));
             be.presenter = api.bind(api.Presenter, AppVideo.Pres, @ptrCast(&s.app_video));
             if (audio) {
@@ -1437,6 +1458,7 @@ fn newClientSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStr
                 .max_height = cfg.max_height,
                 .nonce = std.mem.readInt(u32, &nonce, .little) | 1,
                 .tiles = cfg.flags & c.TELECONS_CLIENT_TILES != 0,
+                .sharp = cfg.flags & c.TELECONS_CLIENT_KEEP_SHARP != 0,
                 .pad_mouse = if (cfg.flags & c.TELECONS_CLIENT_NO_GAMEPAD_CHORD != 0) .{ .chord = 0 } else .{},
                 // Rosters from a multi-user host (spec/multi-user-v0.md).
                 .control = .{ .features = core.multi.feature_bit, .known = &core.multi.known },

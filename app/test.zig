@@ -621,3 +621,58 @@ test "tiles: path flaps and a reconnect never leave a stale tile on screen" {
         try std.testing.expectEqual(@as(u64, 0), r.client.tile_wrong_pixels);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Keep-sharp (core/sharp). The synthetic decoder keeps the copy an app would and checks
+// every held cell against the picture: a copy shown over content that changed is a
+// failure (`sharp.wrong_pixels`).
+
+fn printSharp(r: simrun.Result) void {
+    var buf: [8192]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buf);
+    r.print(&w) catch {};
+    const x = r.client.sharp;
+    std.debug.print("{s}  keep-sharp: {d} plans, {d} cell copies, {d} cells held ({d} checked exactly), {d} wrong pixels, {d} empty holds\n", .{ w.buffered(), x.plans, x.copies, x.held, x.checked, x.wrong_pixels, x.empty_holds });
+}
+
+test "keep-sharp: through rate-ladder steps down and back up, unchanged cells hold and never cover a change" {
+    for ([_]bool{ false, true }) |report_damage| {
+        const r = try simrun.run(std.testing.allocator, .{
+            .seed = 4,
+            .profile = .clean,
+            .seconds = 14,
+            .width = 960,
+            .height = 540,
+            .bitrate_bps = 2_500_000,
+            .rate_control = true,
+            .audio = false,
+            .sharp = true,
+            .text = .{ .period = 90 },
+            .report_damage = report_damage,
+            .downlink_queue_bytes = 60_000,
+            .downlink_steps = &.{ .{ .t_us = 0, .bps = 4e6 }, .{ .t_us = 3_000_000, .bps = 1.2e6 }, .{ .t_us = 8_000_000, .bps = 4e6 } },
+        }, null);
+        errdefer printSharp(r);
+        try std.testing.expect(r.host.reconfigures >= 2);
+        try std.testing.expectEqual(@as(u64, 0), r.client.corrupt);
+        try std.testing.expect(r.client.sharp.plans > 0);
+        try std.testing.expect(r.client.sharp.held > 0);
+        // Held cells copied at the top size were compared exactly once back at the top.
+        try std.testing.expect(r.client.sharp.checked > 0);
+        try std.testing.expectEqual(@as(u64, 0), r.client.sharp.wrong_pixels);
+        try std.testing.expectEqual(@as(u64, 0), r.client.sharp.empty_holds);
+    }
+}
+
+test "keep-sharp: under loss, outages and recovery keyframes, never a wrong held pixel" {
+    for ([_]simrun.Profile{ .lan, .wan, .longhaul }, 1..) |profile, seed| {
+        const o: simrun.Options = .{ .seed = seed, .width = 640, .height = 360, .profile = profile, .seconds = 5, .rate_control = true, .loss_policy = profile == .longhaul, .text = .{ .period = 45 }, .report_damage = seed % 2 == 0, .sharp = true, .tiles = true, .still = &.{.{ .from_us = 1_500_000, .until_us = 3_000_000 }}, .outage_at_us = 3_500_000, .outage_us = 200_000 };
+        const r = try simrun.run(std.testing.allocator, o, null);
+        errdefer printSharp(r);
+        try std.testing.expectEqual(@as(u64, 0), r.client.sharp.wrong_pixels);
+        try std.testing.expectEqual(@as(u64, 0), r.client.sharp.empty_holds);
+        try std.testing.expectEqual(@as(u64, 0), r.client.tile_wrong_pixels);
+        try std.testing.expectEqual(@as(u64, 0), r.client.corrupt);
+        try std.testing.expect(r.client.sharp.plans > 0);
+    }
+}

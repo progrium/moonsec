@@ -509,6 +509,9 @@ typedef struct {
     int fail_at; /* return TELECONS_VIDEO_FAILED on this call (0: never) */
     uint32_t last_id;
     uint32_t width, height, codec;
+    /* Keep-sharp plans (TELECONS_CLIENT_KEEP_SHARP). */
+    int plans, resets, bad_plans, copies, holds;
+    uint32_t sharp_w, sharp_h;
 } video_counter;
 
 static int32_t on_video(void *ctx, const telecons_access_unit *au) {
@@ -520,6 +523,23 @@ static int32_t on_video(void *ctx, const telecons_access_unit *au) {
     vc->width = au->width;
     vc->height = au->height;
     vc->codec = au->codec;
+    if (au->sharp) {
+        const telecons_sharp_plan *p = au->sharp;
+        vc->plans++;
+        if (p->reset) vc->resets++;
+        vc->sharp_w = p->width;
+        vc->sharp_h = p->height;
+        if (p->cell != 64 || p->cols != (p->width + 63) / 64 || p->rows != (p->height + 63) / 64 || !p->ops) vc->bad_plans++;
+        uint32_t h = 0, k = 0;
+        for (uint32_t i = 0; p->ops && i < p->cols * p->rows; i++) {
+            if (p->ops[i] > TELECONS_SHARP_HOLD) vc->bad_plans++;
+            h += p->ops[i] == TELECONS_SHARP_HOLD;
+            k += p->ops[i] == TELECONS_SHARP_COPY;
+        }
+        if (h != p->held || k != p->copies) vc->bad_plans++;
+        vc->copies += (int)k;
+        vc->holds += (int)h;
+    }
     if (au->keyframe) vc->keyframes++;
     if (vc->calls == vc->fail_at) return TELECONS_VIDEO_FAILED;
     vc->shown++;
@@ -593,6 +613,63 @@ static void test_app_backend(void) {
     CHECK(t.frames == (uint64_t)vc.shown);
     CHECK(t.freezes == 0);
     /* The failed frame was recovered: frames kept being shown well after it. */
+    CHECK(vc.shown > vc.fail_at + 60);
+    OK(telecons_session_close(cs));
+    OK(telecons_loopback_advance(lb, 200000));
+    telecons_client_destroy(c);
+    telecons_host_destroy(h);
+    telecons_loopback_destroy(lb);
+}
+
+/* TELECONS_CLIENT_KEEP_SHARP: with a host that sends keep-sharp metadata, every frame
+ * the app gets carries a plan for the host's top size; the failed frame's copies are
+ * taken back, and the stream goes on. */
+static void test_app_keep_sharp(void) {
+    CHECK(telecons_features() & TELECONS_FEATURE_KEEP_SHARP);
+    telecons_loopback_config lc;
+    memset(&lc, 0, sizeof lc);
+    lc.struct_size = sizeof lc;
+    lc.profile = TELECONS_PROFILE_LAN;
+    lc.seed = 12;
+    telecons_loopback *lb = NULL;
+    OK(telecons_loopback_create(&lc, &lb));
+    telecons_host_config hc;
+    memset(&hc, 0, sizeof hc);
+    hc.struct_size = sizeof hc;
+    hc.state_dir = "";
+    hc.backend = TELECONS_BACKEND_SYNTHETIC;
+    hc.flags = TELECONS_HOST_TILES;
+    hc.width = 320;
+    hc.height = 180;
+    telecons_host *h = NULL;
+    OK(telecons_host_create(&hc, &h));
+    video_counter vc;
+    memset(&vc, 0, sizeof vc);
+    vc.fail_at = 30;
+    telecons_client_config cc;
+    memset(&cc, 0, sizeof cc);
+    cc.struct_size = sizeof cc;
+    cc.state_dir = "";
+    cc.backend = TELECONS_BACKEND_APP;
+    cc.flags = TELECONS_CLIENT_KEEP_SHARP;
+    cc.on_video = on_video;
+    cc.video_ctx = &vc;
+    telecons_client *c = NULL;
+    OK(telecons_client_create(&cc, &c));
+    telecons_session *hs = NULL, *cs = NULL;
+    OK(telecons_host_listen_loopback(h, lb, &hs));
+    OK(telecons_client_connect_loopback(c, lb, &cs));
+    OK(telecons_loopback_advance(lb, 3000000));
+    CHECK(telecons_session_state(cs) == TELECONS_STATE_STREAMING);
+    CHECK(vc.calls > 120);
+    CHECK(vc.bad == 0 && vc.out_of_order == 0);
+    /* Every frame but possibly the very first (its metadata may trail it) has a plan. */
+    CHECK(vc.plans >= vc.calls - 1);
+    CHECK(vc.bad_plans == 0);
+    CHECK(vc.resets == 1);
+    CHECK(vc.sharp_w == 320 && vc.sharp_h == 180);
+    CHECK(vc.copies > 0);
+    printf("keep-sharp: %d plans for %d frames, %d cell copies, %d cells held\n", vc.plans, vc.calls, vc.copies, vc.holds);
     CHECK(vc.shown > vc.fail_at + 60);
     OK(telecons_session_close(cs));
     OK(telecons_loopback_advance(lb, 200000));
@@ -704,6 +781,7 @@ int main(void) {
     test_stream(TELECONS_PROFILE_WAN);
     test_no_common_codec();
     test_app_backend();
+    test_app_keep_sharp();
     test_app_audio();
     if (failures) {
         fprintf(stderr, "abi loopback test: %d failures\n", failures);

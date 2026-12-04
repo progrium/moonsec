@@ -241,6 +241,9 @@ typedef struct {
     uint64_t bitrate_bps; /* 0 = unchanged */
     const uint64_t *acked_ltr_tokens;
     uint32_t acked_ltr_count;
+    /* Idle refinement: code this (unforced) frame at about this QP (H.264/HEVC scale), by
+     * the session's `mh_enc_info.refine` method; 0 = normal rate control. */
+    uint32_t refine_qp;
 } mh_enc_params;
 
 typedef struct {
@@ -252,6 +255,7 @@ typedef struct {
     uint32_t has_ltr_token;
     uint32_t ltr_refresh;
     uint64_t ltr_token;
+    uint32_t refine; /* refine_qp was applied */
 } mh_enc_output;
 
 typedef struct {
@@ -260,7 +264,19 @@ typedef struct {
     uint32_t low_latency; /* session created with EnableLowLatencyRateControl */
     uint32_t ltr;         /* EnableLTR accepted */
     uint32_t sessions;    /* sessions created so far (reconfigures that needed a new one) */
+    uint32_t refine;      /* MH_REFINE_*: how a refine frame's QP is set (0: it can't be) */
 } mh_enc_info;
+
+/* How the session takes a per-frame QP for idle refinement (probed per session). */
+enum {
+    MH_REFINE_NONE = 0,
+    /* kVTEncodeFrameOptionKey_BaseFrameQP per frame, where the session reports
+     * kVTCompressionPropertyKey_SupportsBaseFrameQP (low-latency sessions, recent macOS). */
+    MH_REFINE_BASE_QP = 1,
+    /* kVTCompressionPropertyKey_MaxAllowedFrameQP set to the QP for the frame and back to
+     * no cap after it (macOS 12+, where the session takes the property). */
+    MH_REFINE_QP_CAP = 2,
+};
 
 int mh_enc_create(const mh_enc_options *opts, mh_enc **out);
 /* Whether a session for `codec` (and with LTR, when asked) can be made with these options,

@@ -105,7 +105,7 @@ struct telecons_client_config size 120 align 8
   telecons_client_config.frame_ctx offset 96 size 8
   telecons_client_config.on_video offset 104 size 8
   telecons_client_config.video_ctx offset 112 size 8
-struct telecons_access_unit size 72 align 8
+struct telecons_access_unit size 80 align 8
   telecons_access_unit.struct_size offset 0 size 4
   telecons_access_unit.frame_id offset 4 size 4
   telecons_access_unit.codec offset 8 size 4
@@ -117,6 +117,19 @@ struct telecons_access_unit size 72 align 8
   telecons_access_unit.format offset 40 size 16
   telecons_access_unit.capture_us offset 56 size 8
   telecons_access_unit.received_us offset 64 size 8
+  telecons_access_unit.sharp offset 72 size 8
+struct telecons_sharp_plan size 48 align 8
+  telecons_sharp_plan.space offset 0 size 4
+  telecons_sharp_plan.width offset 4 size 4
+  telecons_sharp_plan.height offset 8 size 4
+  telecons_sharp_plan.cell offset 12 size 4
+  telecons_sharp_plan.cols offset 16 size 4
+  telecons_sharp_plan.rows offset 20 size 4
+  telecons_sharp_plan.held offset 24 size 4
+  telecons_sharp_plan.copies offset 28 size 4
+  telecons_sharp_plan.reset offset 32 size 4
+  telecons_sharp_plan.reserved offset 36 size 4
+  telecons_sharp_plan.ops offset 40 size 8
 struct telecons_stage_stats size 56 align 8
   telecons_stage_stats.count offset 0 size 4
   telecons_stage_stats.reserved offset 4 size 4
@@ -193,6 +206,7 @@ const TELECONS_FEATURE_DISPLAYS 16
 const TELECONS_FEATURE_WINDOWS 32
 const TELECONS_FEATURE_APP_BACKEND 64
 const TELECONS_FEATURE_APP_AUDIO 128
+const TELECONS_FEATURE_KEEP_SHARP 256
 const TELECONS_WINDOW_PICK -1
 const TELECONS_OK 0
 const TELECONS_ERR_INVALID -1
@@ -262,6 +276,10 @@ const TELECONS_CLIENT_INSECURE_NO_PAIRING 16
 const TELECONS_CLIENT_TILES 32
 const TELECONS_CLIENT_NO_GAMEPAD_CHORD 64
 const TELECONS_CLIENT_APP_AUDIO 128
+const TELECONS_CLIENT_KEEP_SHARP 256
+const TELECONS_SHARP_VIDEO 0
+const TELECONS_SHARP_COPY 1
+const TELECONS_SHARP_HOLD 2
 const TELECONS_GAMEPAD_PASSTHROUGH 0
 const TELECONS_GAMEPAD_MOUSE 1
 const TELECONS_STATE_CONNECTING 0

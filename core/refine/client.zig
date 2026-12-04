@@ -241,7 +241,8 @@ pub const Layer = struct {
                 l.heard = true;
                 l.onDamage(m);
             },
-            _ => {},
+            // Keep-sharp (core/sharp) is not the tile layer's.
+            .sharp, _ => {},
         }
     }
 

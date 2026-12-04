@@ -253,6 +253,41 @@ test "VideoToolbox: bitrate changes without a keyframe; IDR on request" {
     if (!host.inVm()) try testing.expect(lo * 2 < hi);
 }
 
+test "VideoToolbox: idle refinement re-codes a still frame finer, without a keyframe" {
+    var e = try openEncoder();
+    defer e.deinit();
+    std.debug.print("refine method: {s} ({s})\n", .{ host.Encoder.refineName(e.refine), std.mem.sliceTo(&e.info().encoder_id, 0) });
+    if (!e.caps().refine) return skip("refine", "this VideoToolbox session takes no per-frame QP");
+    try e.configure(.{ .codec = .h264, .width = 640, .height = 360, .fps = 60, .bitrate_bps = 600_000 });
+    var src = try Source.init(640, 360, c.MH_FMT_NV12, true);
+    defer src.deinit();
+    // Noise at a low rate: coarse. Then the last picture again, plain and refined.
+    var last: api.CapturedFrame = undefined;
+    for (0..30) |_| {
+        last = try src.next();
+        _ = try e.encode(&last, .{});
+    }
+    var plain: usize = 0;
+    var refined: usize = 0;
+    var t = last.captured_us;
+    for (0..6) |i| {
+        t += 16_667;
+        while (host.nowUs() < t) std.atomic.spinLoopHint();
+        var f = last;
+        f.captured_us = t;
+        f.repeat = true;
+        const p: api.EncodeParams = if (i >= 3) .{ .refine_qp = 18 } else .{};
+        const out = (try e.encode(&f, p)) orelse continue;
+        try testing.expect(!out.keyframe);
+        if (i >= 3) {
+            try testing.expect(out.refine);
+            refined += out.slices[0].len;
+        } else plain += out.slices[0].len;
+    }
+    std.debug.print("still repeats: {d} B plain, {d} B refined at QP 18\n", .{ plain, refined });
+    if (!host.inVm()) try testing.expect(refined > plain * 2);
+}
+
 test "VideoToolbox: long-term reference refresh recovers a loss without an IDR" {
     // The low-latency encoder explicitly: it is the only one with LTR (S8), and in a VM
     // `auto` picks the regular one.
