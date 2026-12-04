@@ -122,6 +122,26 @@ void mlc_window_size(const mlc_window *w, uint32_t *width, uint32_t *height);
 /* Draws a frame letterboxed into the window (NULL: clear to black), then the tile layer
  * over it while that is shown (mlc_window_tiles_*). */
 int mlc_window_draw(mlc_window *w, const mlc_frame *f);
+/* Keep-sharp (core/sharp/client.zig): the plan for the next mlc_window_draw calls, or
+ * NULL for none. `ops` (0 video, 1 copy, 2 hold; row-major cols x rows cells of `cell`
+ * pixels over width x height, the sharp size) is read at the next draw. With a plan, the
+ * picture is drawn at the sharp size, its COPY cells go into the window's sharp copy,
+ * HOLD cells show the copy, and that picture is what is letterboxed into the window;
+ * `badge` adds a small star near its top right corner. */
+typedef struct mlc_sharp_plan {
+    uint32_t space;
+    uint32_t width;
+    uint32_t height;
+    uint32_t cell;
+    uint32_t cols;
+    uint32_t rows;
+    uint32_t held;
+    uint32_t copies;
+    uint32_t reset;
+    uint32_t badge;
+    const uint8_t *ops;
+} mlc_sharp_plan;
+void mlc_window_set_sharp(mlc_window *w, const mlc_sharp_plan *plan);
 /* Draws the overlay (if one is set) over what mlc_window_draw drew. */
 int mlc_window_draw_overlay(mlc_window *w);
 /* The overlay image (straight-alpha 0xAARRGGBB words, `stride` words per row), drawn at

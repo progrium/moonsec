@@ -144,6 +144,7 @@ const Args = struct {
     /// Host format preferences (platform/format.zig): 4:4:4 and 10-bit when the client has them.
     yuv444: bool = false,
     tiles: bool = false,
+    sharp: bool = false,
     ten_bit: bool = false,
     p: pair_cmd.Args = .{},
     /// peer iroh: no pairing, anyone who reaches the endpoint gets a session (`run iroh`
@@ -191,6 +192,7 @@ fn usage() error{Usage} {
         \\       --yuv444 --ten-bit (host: prefer 4:4:4 / 10-bit when the client decodes it)
         \\       --loss-policy (sim, soak: NACK/FEC/relay chosen per path)
         \\       --tiles (lossless tiles of still screen areas over the video; sim: with a text panel)
+        \\       --sharp (keep-sharp: the client holds a sharp copy through quality and size drops)
         \\sim:   --flaps T:D,.. --drops T:D,.. --idle-ms N --repunch-ms N --relay-delay-ms N --no-stall-pause
         \\client: --client synthetic|linux (telecons-linux: Wayland/EGL, libavcodec, PipeWire, evdev)
         \\       --uinput-script (type the host's key script on a uinput keyboard) --no-audio
@@ -248,6 +250,10 @@ fn parseArgs(args: []const [:0]const u8) !Args {
         }
         if (std.mem.eql(u8, s, "--tiles")) {
             a.tiles = true;
+            continue;
+        }
+        if (std.mem.eql(u8, s, "--sharp")) {
+            a.sharp = true;
             continue;
         }
         if (std.mem.eql(u8, s, "--yuv444")) {
@@ -432,7 +438,8 @@ fn simOptions(a: *const Args, seconds: u32, progress: u32) simrun.Options {
         .yuv444 = a.yuv444,
         .ten_bit = a.ten_bit,
         .tiles = a.tiles,
-        .text = if (a.tiles) .{ .period = 120 } else null,
+        .sharp = a.sharp,
+        .text = if (a.tiles or a.sharp) .{ .period = 120 } else null,
     };
 }
 
@@ -522,6 +529,10 @@ const PeerArgs = struct {
         }
         if (a.no_audio) {
             p.list[p.n] = "--no-audio";
+            p.n += 1;
+        }
+        if (a.sharp) {
+            p.list[p.n] = "--sharp";
             p.n += 1;
         }
         if (a.tiles) {
@@ -773,7 +784,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
             }
             ok = try peerLinuxHost(gpa, io, a, p, &w, perms);
         } else {
-            const sh = try synthetic.openHost(gpa, .{ .clock = clock, .sleeper = wallSleep, .width = a.width, .height = a.height, .displays = a.displays[0..a.n_displays] });
+            const sh = try synthetic.openHost(gpa, .{ .clock = clock, .sleeper = wallSleep, .width = a.width, .height = a.height, .displays = a.displays[0..a.n_displays], .report_damage = a.sharp });
             var hb = sh.backend();
             defer hb.deinit();
             // --fixture: a recorded H.264/HEVC stream stands in for the encoder.
@@ -791,7 +802,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
                 fx = .init(clock, codec, fixture_data, split);
                 hb.encoder = api.bind(api.Encoder, synthetic.fixture.Encoder, &fx);
             }
-            var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .codec = codec, .pause_on_stall = !a.no_stall_pause, .yuv444 = a.yuv444, .ten_bit = a.ten_bit, .tiles = a.tiles, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .control_stream = ctl_stream, .clipboard = clip_opt, .perms = perms }, p);
+            var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .codec = codec, .pause_on_stall = !a.no_stall_pause, .yuv444 = a.yuv444, .ten_bit = a.ten_bit, .tiles = a.tiles, .sharp = a.sharp, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .control_stream = ctl_stream, .clipboard = clip_opt, .perms = perms }, p);
             defer app.deinit();
             try app.runThreaded(io);
             try app.s.report(&w);
@@ -831,7 +842,7 @@ fn peer(gpa: std.mem.Allocator, io: Io, a: Args, role: Role, p: pipe_mod.PacketP
             defer cb.deinit();
             var switches: [16]apps.Switch = undefined;
             for (a.switches[0..a.n_switches], switches[0..a.n_switches]) |e, *sw| sw.* = .{ .after_us = e.at_us, .display = e.what.select.display };
-            var app = try apps.ClientApp.init(gpa, cb, .{ .session = .{ .tiles = a.tiles }, .content_ctx = sc, .contentFn = patternContent, .control_stream = ctl_stream, .clipboard = clip_opt, .switches = switches[0..a.n_switches] }, p);
+            var app = try apps.ClientApp.init(gpa, cb, .{ .session = .{ .tiles = a.tiles, .sharp = a.sharp }, .content_ctx = sc, .contentFn = patternContent, .control_stream = ctl_stream, .clipboard = clip_opt, .switches = switches[0..a.n_switches] }, p);
             defer app.deinit();
             // Stop after `seconds` of streaming: the input source asks to quit.
             var timer = try io.concurrent(quitAfter, .{ &app, io, seconds });
@@ -895,7 +906,7 @@ fn peerLinuxHost(gpa: std.mem.Allocator, io: Io, a: Args, p: pipe_mod.PacketPipe
         };
     }
     defer if (check.reader) |r| r.close();
-    var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .pause_on_stall = !a.no_stall_pause, .tiles = a.tiles, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .perms = perms }, p);
+    var app = try apps.HostApp.init(gpa, hb, .{ .fps = a.fps, .bitrate_bps = a.bitrate, .slices = a.slices, .pause_on_stall = !a.no_stall_pause, .tiles = a.tiles, .sharp = a.sharp, .content = if (a.game) .game else .desktop, .encoder_share = a.encoder_share, .session = .{ .rate_control = a.rate_control }, .perms = perms }, p);
     defer app.deinit();
     var reading: ?Io.Future(Io.Cancelable!void) = if (check.reader != null) try io.concurrent(KeyCheck.run, .{ &check, io }) else null;
     defer if (reading) |*f| f.cancel(io) catch {};
@@ -970,7 +981,7 @@ fn peerLinuxClient(gpa: std.mem.Allocator, io: Io, a: Args, p: pipe_mod.PacketPi
         }
     }
     if (!audio) be.audio = null;
-    var app = try apps.ClientApp.init(gpa, be, .{ .session = .{ .tiles = a.tiles }, .content_ctx = cl, .contentFn = linuxPatternContent }, p);
+    var app = try apps.ClientApp.init(gpa, be, .{ .session = .{ .tiles = a.tiles, .sharp = a.sharp }, .content_ctx = cl, .contentFn = linuxPatternContent }, p);
     defer app.deinit();
     var timer = try io.concurrent(quitAfter, .{ &app, io, seconds });
     defer timer.cancel(io) catch {};

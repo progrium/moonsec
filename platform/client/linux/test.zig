@@ -322,6 +322,77 @@ test "tile layer: put tiles blend over the scaled video, clears and hiding show 
     try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
 }
 
+test "keep-sharp: held cells show the copy through a resolution drop, with the star" {
+    const win = try window(256, 192);
+    defer c.mlc_window_destroy(win);
+    _ = c.mlc_window_dispatch(win);
+    var ww: u32 = 0;
+    var wh: u32 = 0;
+    c.mlc_window_size(win, &ww, &wh);
+    if (ww != 256 or wh != 192) return skip("wayland", "the compositor chose another window size");
+
+    const red: [256 * 192][4]u8 = @splat(.{ 0, 0, 0xFF, 0xFF });
+    const blue: [128 * 96][4]u8 = @splat(.{ 0xFF, 0, 0, 0xFF });
+    var fr: c.mlc_frame = std.mem.zeroes(c.mlc_frame);
+    fr.kind = c.MLC_FRAME_BGRA;
+    fr.planes[0] = @ptrCast(&red);
+    fr.strides[0] = 256 * 4;
+    fr.width = 256;
+    fr.height = 192;
+    var fb: c.mlc_frame = fr;
+    fb.planes[0] = @ptrCast(&blue);
+    fb.strides[0] = 128 * 4;
+    fb.width = 128;
+    fb.height = 96;
+
+    // 256x192 in 64-pixel cells: 4 x 3.
+    var ops: [12]u8 = @splat(1);
+    var plan: c.mlc_sharp_plan = .{ .space = 7, .width = 256, .height = 192, .cell = 64, .cols = 4, .rows = 3, .held = 0, .copies = 12, .reset = 1, .badge = 0, .ops = &ops };
+    const draw = struct {
+        fn f(w: *c.mlc_window, pl: ?*const c.mlc_sharp_plan, frame: *const c.mlc_frame) !void {
+            c.mlc_window_set_sharp(w, pl);
+            try testing.expectEqual(@as(c_int, 0), c.mlc_window_draw(w, frame));
+        }
+    }.f;
+    // Sharp red everywhere, copied.
+    try draw(win, &plan, &fr);
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0, 0 }, &(try readPixel(win, 238, 18)));
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
+    // Half the size and blue: the top left cell holds the red copy, the rest is video,
+    // scaled up to the sharp size; the star is white near the top right.
+    ops = @splat(0);
+    ops[0] = 2;
+    plan = .{ .space = 7, .width = 256, .height = 192, .cell = 64, .cols = 4, .rows = 3, .held = 1, .copies = 0, .reset = 0, .badge = 1, .ops = &ops };
+    try draw(win, &plan, &fb);
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0, 0 }, &(try readPixel(win, 20, 20)));
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0, 0 }, &(try readPixel(win, 63, 63)));
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0xFF }, &(try readPixel(win, 64, 20)));
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0xFF }, &(try readPixel(win, 200, 150)));
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0xFF, 0xFF }, &(try readPixel(win, 238, 18)));
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
+    // Copy the top left cell from the blue video; holding it then shows blue.
+    ops[0] = 1;
+    plan.held = 0;
+    plan.copies = 1;
+    plan.badge = 0;
+    try draw(win, &plan, &fb);
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0xFF }, &(try readPixel(win, 20, 20)));
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
+    ops[0] = 2;
+    ops[11] = 2;
+    plan.held = 2;
+    plan.copies = 0;
+    try draw(win, &plan, &fr);
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0xFF }, &(try readPixel(win, 20, 20)));
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0, 0 }, &(try readPixel(win, 230, 170)));
+    try testing.expectEqualSlices(u8, &.{ 0xFF, 0, 0 }, &(try readPixel(win, 100, 100)));
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
+    // No plan: the picture as it is.
+    try draw(win, null, &fb);
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0xFF }, &(try readPixel(win, 20, 20)));
+    try testing.expectEqual(@as(c_int, 0), c.mlc_window_present(win));
+}
+
 test "presenter: the test pattern survives the GL path bit for bit enough to read" {
     const be = client.openClient(testing.allocator, .{ .width = 320, .height = 180, .evdev = false, .verify_pattern = true }) catch |e| {
         if (e == error.DeviceLost) return skip("wayland", std.mem.span(c.mlc_last_error()));

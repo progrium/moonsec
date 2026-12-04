@@ -612,6 +612,9 @@ pub const DecodedFrame = struct {
     frame_id: u32,
     image: Image,
     decoded_us: Micros,
+    /// Keep-sharp: the access unit's plan, for a backend whose presenter follows it
+    /// (the decoder passes `AccessUnit.sharp` on). Valid until the frame is released.
+    sharp: ?*const SharpPlan = null,
 };
 
 /// Video decoder. Used from the decode thread (or the present thread when they are one).
