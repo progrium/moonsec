@@ -145,7 +145,7 @@ pub export fn telecons_features() u32 {
     f |= c.TELECONS_FEATURE_DISPLAYS;
     if (system.windows_supported) f |= c.TELECONS_FEATURE_WINDOWS;
     if (system.available) f |= c.TELECONS_FEATURE_SYSTEM_BACKEND;
-    f |= c.TELECONS_FEATURE_APP_BACKEND | c.TELECONS_FEATURE_APP_AUDIO;
+    f |= c.TELECONS_FEATURE_APP_BACKEND | c.TELECONS_FEATURE_APP_AUDIO | c.TELECONS_FEATURE_APP_HOST;
     return f;
 }
 
@@ -212,6 +212,8 @@ const Endpoint = struct {
     relay_mode: u32,
 
     net: Net = .{},
+    /// TELECONS_BACKEND_APP hosts: the app's pictures, encoder and audio.
+    app_src: ?*AppSource = null,
 
     fn lock(e: *Endpoint) void {
         e.mu.lockUncancelable(io());
@@ -389,9 +391,11 @@ pub export fn telecons_host_create(config: ?*const c.telecons_host_config, out: 
     const cfg = readInMin(c.telecons_host_config, config, @offsetOf(c.telecons_host_config, "window")) orelse return invalid("config is NULL or struct_size is too small");
     const st = checkCommon(cfg.backend, cfg.clipboard, cfg.relay_mode, cfg.relay_url);
     if (st != ok) return st;
-    if (cfg.backend == c.TELECONS_BACKEND_APP) return invalid("TELECONS_BACKEND_APP is for clients");
+    if (cfg.backend == c.TELECONS_BACKEND_APP and cfg.on_encode == null) return invalid("TELECONS_BACKEND_APP needs on_encode");
+    const app_codecs: u8 = if (cfg.encode_codecs != 0) @truncate(cfg.encode_codecs & 0x0f) else c.TELECONS_CODECS_H264 | c.TELECONS_CODECS_HEVC;
+    if (cfg.backend == c.TELECONS_BACKEND_APP and app_codecs == 0) return invalid("encode_codecs names no codec");
     if (cfg.window != 0) {
-        if (cfg.backend != c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "the synthetic backend has no windows", .{});
+        if (cfg.backend != c.TELECONS_BACKEND_SYSTEM) return fail(c.TELECONS_ERR_UNSUPPORTED, "only the system backend shares windows", .{});
         if (system.windowSupport(cfg.window)) |why| return fail(c.TELECONS_ERR_UNSUPPORTED, "{s}", .{why});
     }
     if (cfg.max_clients > core.multi.max_members) return invalid("max_clients is more than 32");
@@ -411,7 +415,40 @@ pub export fn telecons_host_create(config: ?*const c.telecons_host_config, out: 
     e.flags = cfg.flags;
     e.clip_mode = cfg.clipboard;
     e.relay_mode = cfg.relay_mode;
+    if (cfg.backend == c.TELECONS_BACKEND_APP) {
+        const a = gpa.create(AppSource) catch {
+            destroyEndpoint(e);
+            return fail(c.TELECONS_ERR_NO_MEMORY, "out of memory", .{});
+        };
+        a.* = .{
+            .encode_cb = cfg.on_encode.?,
+            .encode_ctx = cfg.encode_ctx,
+            .release_cb = cfg.release_image,
+            .codecs = @bitCast(app_codecs),
+            .default_size = if (cfg.width != 0 and cfg.height != 0) .{ cfg.width, cfg.height } else .{ 1280, 720 },
+        };
+        e.app_src = a;
+    }
     o.* = @ptrCast(e);
+    return ok;
+}
+
+pub export fn telecons_host_submit_frame(host: ?*c.telecons_host, image: ?*const c.telecons_app_image) Status {
+    const e = hostOf(host) orelse return invalid("not a host");
+    const a = e.app_src orelse return fail(c.TELECONS_ERR_STATE, "not a TELECONS_BACKEND_APP host", .{});
+    const v = readIn(c.telecons_app_image, image) orelse return invalid("image is NULL or struct_size is too small");
+    if (v.width == 0 or v.height == 0 or v.width > 16384 or v.height > 16384) return invalid("the image's size is 0 or over 16384");
+    a.submit(v.image, v.width, v.height);
+    return ok;
+}
+
+pub export fn telecons_host_submit_audio(host: ?*c.telecons_host, pcm: ?[*]const f32, frames: usize) Status {
+    const e = hostOf(host) orelse return invalid("not a host");
+    const a = e.app_src orelse return fail(c.TELECONS_ERR_STATE, "not a TELECONS_BACKEND_APP host", .{});
+    if (frames == 0) return ok;
+    const p = pcm orelse return invalid("pcm is NULL");
+    if (e.hc.flags & c.TELECONS_HOST_NO_AUDIO != 0) return ok;
+    a.submitAudio(p[0 .. frames * 2]);
     return ok;
 }
 
@@ -462,6 +499,7 @@ fn destroyEndpoint(e: *Endpoint) void {
     e.sessions.deinit(gpa);
     e.events.deinit(gpa);
     e.allow.deinit();
+    if (e.app_src) |a| a.deinit();
     if (e.state) |*st| st.close();
     gpa.free(e.name);
     if (e.state_path) |sp| gpa.free(sp);
@@ -904,6 +942,311 @@ const AppVideo = struct {
     }
 };
 
+/// TELECONS_BACKEND_APP on a host: the app hands its pictures in (telecons_host_submit_frame)
+/// and encodes the one the library picks in `on_encode`; it hands its audio in
+/// (telecons_host_submit_audio). One per host, kept across sessions, so a client that joins
+/// a still screen starts from the last picture. The capture, encoder and audio source of
+/// every session (or multi-user run) are views of it; one runs at a time.
+const AppSource = struct {
+    mu: Io.Mutex = .init,
+    cond: Io.Condition = .init,
+    encode_cb: *const fn (?*anyopaque, [*c]const c.telecons_encode_request, [*c]c.telecons_encoded) callconv(.c) i32,
+    encode_ctx: ?*anyopaque,
+    release_cb: ?*const fn (?*anyopaque, ?*anyopaque) callconv(.c) void,
+    codecs: api.CodecSet,
+    /// The clock pictures are stamped on: the running session's.
+    clock: api.Clock = api.clockFn(wallNow),
+    /// The newest picture, not taken yet.
+    pending: ?Pic = null,
+    /// The picture the capture took last: kept for repeats and for the next session.
+    last: ?Pic = null,
+    seq: u64 = 0,
+    /// The size the stream starts at before the first picture.
+    default_size: [2]u32,
+    /// `Capture.start`'s size hint (the rate ladder's rung), 0: the pictures' own.
+    want: [2]u32 = .{ 0, 0 },
+    capturing: bool = false,
+
+    // Encoder state (encode thread only).
+    enc: api.EncoderConfig = .{ .codec = .h264, .width = 0, .height = 0, .bitrate_bps = 0 },
+    enc_changed: bool = true,
+    enc_failed: bool = false,
+    slice: [1][]const u8 = undefined,
+
+    // Audio: a ring the app writes and the audio thread reads.
+    audio_on: std.atomic.Value(bool) = .init(false),
+    ring: [ring_cap * 2]f32 = undefined,
+    written: u64 = 0, // frames, under `mu`
+    read_at: u64 = 0,
+
+    const ring_cap = 16384; // frames, about 340 ms
+
+    const Pic = struct {
+        image: ?*anyopaque,
+        width: u32,
+        height: u32,
+        at: Micros,
+        seq: u64,
+    };
+
+    fn lock(a: *AppSource) void {
+        a.mu.lockUncancelable(io());
+    }
+    fn unlock(a: *AppSource) void {
+        a.mu.unlock(io());
+    }
+
+    fn drop(a: *AppSource, p: Pic) void {
+        if (a.release_cb) |r| r(a.encode_ctx, p.image);
+    }
+
+    fn deinit(a: *AppSource) void {
+        if (a.pending) |p| a.drop(p);
+        if (a.last) |p| a.drop(p);
+        gpa.destroy(a);
+    }
+
+    fn submit(a: *AppSource, image: ?*anyopaque, w: u32, h: u32) void {
+        a.lock();
+        const old = a.pending;
+        a.seq += 1;
+        a.pending = .{ .image = image, .width = w, .height = h, .at = a.clock.now(), .seq = a.seq };
+        a.cond.broadcast(io());
+        a.unlock();
+        if (old) |p| a.drop(p);
+    }
+
+    fn submitAudio(a: *AppSource, pcm: []const f32) void {
+        if (!a.audio_on.load(.acquire)) return;
+        const frames = pcm.len / 2;
+        a.lock();
+        defer a.unlock();
+        // Only the newest ring_cap frames fit; older ones the reader has not taken go.
+        const skip = frames -| ring_cap;
+        var i: usize = skip;
+        while (i < frames) : (i += 1) {
+            const at: usize = @intCast((a.written + i - skip) % ring_cap);
+            a.ring[at * 2] = pcm[i * 2];
+            a.ring[at * 2 + 1] = pcm[i * 2 + 1];
+        }
+        a.written += frames - skip;
+        if (a.written - a.read_at > ring_cap) a.read_at = a.written - ring_cap;
+        a.cond.broadcast(io());
+    }
+
+    /// What the picture is sent at: its own size, or the ladder's rung (turned to match a
+    /// rotated picture).
+    fn sizeOf(a: *const AppSource, p: Pic) [2]u32 {
+        if (a.want[0] == 0 or a.want[1] == 0) return .{ p.width, p.height };
+        if ((p.width > p.height) != (a.want[0] > a.want[1])) return .{ a.want[1], a.want[0] };
+        return a.want;
+    }
+
+    fn frameOf(a: *const AppSource, p: Pic, repeat: bool) api.CapturedFrame {
+        const sz = a.sizeOf(p);
+        return .{
+            .image = .{ .width = sz[0], .height = sz[1], .gpu = p.image },
+            .seq = p.seq,
+            .capture_start_us = p.at,
+            .captured_us = p.at,
+            .repeat = repeat,
+        };
+    }
+
+    // ---- Capture (the capture thread) ----
+
+    pub fn start(a: *AppSource, cfg: api.CaptureConfig) api.Error!api.Size {
+        if (cfg.window != 0) return error.Unsupported;
+        a.lock();
+        defer a.unlock();
+        a.want = .{ cfg.width, cfg.height };
+        a.capturing = true;
+        // A new session (or a restart) starts from the last picture.
+        if (a.pending == null) if (a.last) |p| {
+            a.pending = p;
+            a.last = null;
+        };
+        const p = a.pending orelse a.last;
+        const sz = if (p) |q| a.sizeOf(q) else if (a.want[0] != 0 and a.want[1] != 0) a.want else a.default_size;
+        return .{ .width = sz[0], .height = sz[1] };
+    }
+
+    pub fn acquire(a: *AppSource, timeout_us: Micros) api.Error!?api.CapturedFrame {
+        a.lock();
+        if (a.pending == null and timeout_us > 0) {
+            a.cond.waitTimeout(io(), &a.mu, .{ .duration = .{ .raw = .fromMicroseconds(timeout_us), .clock = .awake } }) catch {};
+        }
+        const p = a.pending orelse {
+            a.unlock();
+            return null;
+        };
+        a.pending = null;
+        const old = a.last;
+        a.last = p;
+        const f = a.frameOf(p, false);
+        a.unlock();
+        // Nothing is out (the rule: release before the next acquire), so the old one can go.
+        if (old) |o| a.drop(o);
+        return f;
+    }
+
+    pub fn repeatLast(a: *AppSource) api.Error!?api.CapturedFrame {
+        a.lock();
+        defer a.unlock();
+        const p = a.last orelse return null;
+        return a.frameOf(p, true);
+    }
+
+    pub fn release(_: *AppSource, _: *const api.CapturedFrame) void {}
+
+    pub fn stop(a: *AppSource) void {
+        a.lock();
+        a.capturing = false;
+        a.unlock();
+    }
+
+    // ---- Encoder (the encode thread) ----
+
+    pub fn caps(a: *AppSource) api.EncoderCaps {
+        return .{ .codecs = a.codecs, .gpu_input = true };
+    }
+
+    pub fn configure(a: *AppSource, cfg: api.EncoderConfig) api.Error!void {
+        if (!a.codecs.has(cfg.codec)) return error.Unsupported;
+        if (cfg.codec != a.enc.codec or cfg.width != a.enc.width or cfg.height != a.enc.height or cfg.fps != a.enc.fps) a.enc_changed = true;
+        a.enc = cfg;
+    }
+
+    pub fn encode(a: *AppSource, f: *const api.CapturedFrame, p: api.EncodeParams) api.Error!?api.EncodedFrame {
+        if (p.bitrate_bps != 0) a.enc.bitrate_bps = p.bitrate_bps;
+        const pic = a.pictureSize(f);
+        var rq = std.mem.zeroes(c.telecons_encode_request);
+        rq.struct_size = @sizeOf(c.telecons_encode_request);
+        rq.codec = AppVideo.codecId(a.enc.codec);
+        rq.width = a.enc.width;
+        rq.height = a.enc.height;
+        rq.fps = a.enc.fps;
+        rq.bitrate_bps = a.enc.bitrate_bps;
+        rq.keyframe = @intFromBool(p.force != .none or a.enc_changed or a.enc_failed);
+        rq.reconfigure = @intFromBool(a.enc_changed);
+        rq.image = f.image.gpu;
+        rq.image_width = pic[0];
+        rq.image_height = pic[1];
+        rq.capture_us = f.captured_us;
+        var out = std.mem.zeroes(c.telecons_encoded);
+        const start_us = a.clock.now();
+        const r = a.encode_cb(a.encode_ctx, &rq, &out);
+        a.enc_changed = false;
+        if (r < 0) {
+            a.enc_failed = true;
+            return error.CodecFailed;
+        }
+        if (r == c.TELECONS_ENCODE_DROPPED or out.data == null or out.len == 0) return null;
+        a.enc_failed = false;
+        a.slice[0] = out.data[0..out.len];
+        return .{
+            .slices = &a.slice,
+            .keyframe = out.keyframe != 0,
+            .encode_start_us = start_us,
+            .encoded_us = a.clock.now(),
+        };
+    }
+
+    /// The submitted size of the picture behind `f` (`f.image` holds the stream's).
+    fn pictureSize(a: *AppSource, f: *const api.CapturedFrame) [2]u32 {
+        a.lock();
+        defer a.unlock();
+        if (a.last) |p| if (p.seq == f.seq) return .{ p.width, p.height };
+        return .{ f.image.width, f.image.height };
+    }
+
+    // ---- Audio (the audio thread) ----
+
+    fn audioStart(a: *AppSource, _: api.AudioFormat) api.Error!api.AudioFormat {
+        a.lock();
+        a.read_at = a.written;
+        a.unlock();
+        a.audio_on.store(true, .release);
+        return .{ .rate = api.audio_rate, .channels = 2 };
+    }
+
+    fn audioRead(a: *AppSource, out: []f32, timeout_us: Micros) api.Error!api.AudioChunk {
+        a.lock();
+        defer a.unlock();
+        if (a.written == a.read_at and timeout_us > 0) {
+            a.cond.waitTimeout(io(), &a.mu, .{ .duration = .{ .raw = .fromMicroseconds(timeout_us), .clock = .awake } }) catch {};
+        }
+        const avail: usize = @intCast(a.written - a.read_at);
+        const n = @min(avail, out.len / 2);
+        const now = a.clock.now();
+        for (0..n) |i| {
+            const at: usize = @intCast((a.read_at + i) % ring_cap);
+            out[i * 2] = a.ring[at * 2];
+            out[i * 2 + 1] = a.ring[at * 2 + 1];
+        }
+        a.read_at += n;
+        // The newest frame is about now; the first is that much earlier.
+        const left: Micros = @intCast(a.written - a.read_at);
+        return .{ .frames = n, .time_us = now - @divTrunc((left + @as(Micros, @intCast(n))) * 1_000_000, api.audio_rate) };
+    }
+
+    fn audioStop(a: *AppSource) void {
+        a.audio_on.store(false, .release);
+    }
+
+    const Audio = opaque {
+        fn of(x: *Audio) *AppSource {
+            return @ptrCast(@alignCast(x));
+        }
+        pub fn start(x: *Audio, f: api.AudioFormat) api.Error!api.AudioFormat {
+            return of(x).audioStart(f);
+        }
+        pub fn read(x: *Audio, out: []f32, timeout_us: Micros) api.Error!api.AudioChunk {
+            return of(x).audioRead(out, timeout_us);
+        }
+        pub fn stop(x: *Audio) void {
+            of(x).audioStop();
+        }
+    };
+
+    const Enc = opaque {
+        fn of(x: *Enc) *AppSource {
+            return @ptrCast(@alignCast(x));
+        }
+        pub fn caps(x: *Enc) api.EncoderCaps {
+            return of(x).caps();
+        }
+        pub fn configure(x: *Enc, cfg: api.EncoderConfig) api.Error!void {
+            return of(x).configure(cfg);
+        }
+        pub fn encode(x: *Enc, f: *const api.CapturedFrame, p: api.EncodeParams) api.Error!?api.EncodedFrame {
+            return of(x).encode(f, p);
+        }
+        pub fn deinit(_: *Enc) void {}
+    };
+
+    /// A backend bundle over this source, on `clock`: the session's (or run's) own.
+    fn backend(a: *AppSource, clock: api.Clock, audio: bool) api.HostBackend {
+        a.lock();
+        a.clock = clock;
+        a.unlock();
+        return .{
+            .clock = clock,
+            .capture = api.bind(api.Capture, AppSource, a),
+            .encoder = api.bind(api.Encoder, Enc, @ptrCast(a)),
+            .audio = if (audio) api.bind(api.AudioSource, Audio, @ptrCast(a)) else null,
+            .deinit_ptr = a,
+            .deinitFn = endBundle,
+        };
+    }
+
+    /// The app's encoder outlives the bundle: the next one is asked to start over.
+    fn endBundle(p: ?*anyopaque) void {
+        const a: *AppSource = @ptrCast(@alignCast(p.?));
+        a.enc_changed = true;
+    }
+};
+
 /// TELECONS_CLIENT_APP_AUDIO: the client's audio sink is a ring that the app drains with
 /// telecons_session_read_audio from its own audio callback. One writer (the session's
 /// network thread, through ClientAudio.render) and one reader (the app's audio thread),
@@ -1198,6 +1541,11 @@ fn check(s: *Session) void {
     ev.format = fmt.f;
     ev.width = fmt.w;
     ev.height = fmt.h;
+    // A host's iroh session: which client, and its name from pairing.
+    if (e.role == .host) if (s.peer) |*id| {
+        fixedStr(&ev.peer_id, &pair.id.toHex(id));
+        if (e.allow.get(id)) |entry| fixedStr(&ev.peer_name, entry.name);
+    };
     if (!s.started and st == c.TELECONS_STATE_STREAMING) {
         s.started = true;
         s.last_format = fmt.f;
@@ -1314,6 +1662,8 @@ fn newHostSession(e: *Endpoint, p: pipe_mod.PacketPipe, ctl: ?pipe_mod.ByteStrea
             .state_dir = e.state_path,
         });
         s.clock = be.clock;
+    } else if (e.app_src) |a| {
+        be = a.backend(s.clock, cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0);
     } else {
         const sh = synthetic.openHost(gpa, .{
             .clock = s.clock,
@@ -2277,6 +2627,8 @@ fn newRun(e: *Endpoint) !*MultiRun {
     var be: api.HostBackend = undefined;
     if (cfg.backend == c.TELECONS_BACKEND_SYSTEM) {
         be = try system.openHost(gpa, .{ .audio = cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0, .state_dir = e.state_path });
+    } else if (e.app_src) |a| {
+        be = a.backend(api.clockFn(wallNow), cfg.flags & c.TELECONS_HOST_NO_AUDIO == 0);
     } else {
         const sh = synthetic.openHost(gpa, .{
             .clock = api.clockFn(wallNow),

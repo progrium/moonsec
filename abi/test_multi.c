@@ -2,13 +2,16 @@
  * host with max_clients 2 streams to two clients at once; a third is refused while both
  * are in. Input follows the owner policy: the first member holds it, the second's input
  * is dropped until the host gives it input; INPUT_OWNER says who holds it on both
- * sides. One member leaving keeps the other streaming and frees a slot. */
+ * sides. One member leaving keeps the other streaming and frees a slot. Then a
+ * TELECONS_BACKEND_APP host (the app hands in pictures and encodes them) streams its one
+ * encode to two app-backend clients, as the iOS screen share does. */
 #define _POSIX_C_SOURCE 200809L
 #include <telecons.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -127,6 +130,121 @@ static int inputs_from(telecons_session *s) {
     return n;
 }
 
+/* TELECONS_BACKEND_APP: a fake encoder (a start code and a counter) and pictures that are
+ * plain numbers; every picture handed in must come back once through release_image. */
+typedef struct {
+    int encodes, keyframes, bad, submitted, released, twice;
+    unsigned char live[8192];
+    unsigned char buf[32];
+} app_host;
+
+static int32_t app_encode(void *ctx, const telecons_encode_request *rq, telecons_encoded *out) {
+    app_host *ah = (app_host *)ctx;
+    uintptr_t id = (uintptr_t)rq->image;
+    if (id == 0 || id >= 8192 || !ah->live[id]) ah->bad++;
+    ah->encodes++;
+    if (rq->keyframe) ah->keyframes++;
+    memset(ah->buf, 0, sizeof ah->buf);
+    ah->buf[3] = 1;
+    ah->buf[4] = rq->keyframe ? 0x65 : 0x41;
+    memcpy(ah->buf + 8, &id, sizeof id);
+    out->data = ah->buf;
+    out->len = sizeof ah->buf;
+    out->keyframe = rq->keyframe;
+    return TELECONS_ENCODE_OK;
+}
+
+static void app_release(void *ctx, void *image) {
+    app_host *ah = (app_host *)ctx;
+    uintptr_t id = (uintptr_t)image;
+    if (id == 0 || id >= 8192) return;
+    if (!ah->live[id]) ah->twice++;
+    ah->live[id] = 0;
+    ah->released++;
+}
+
+static int app_frames[2];
+static int32_t app_video(void *ctx, const telecons_access_unit *au) {
+    (void)au;
+    (*(int *)ctx)++;
+    return TELECONS_VIDEO_SHOWN;
+}
+
+/* Hands in a picture every 20 ms for `ms`. */
+static void pump(telecons_host *h, app_host *ah, int ms) {
+    for (int t = 0; t < ms; t += 20) {
+        if (ah->submitted + 1 >= 8192) return;
+        uintptr_t id = (uintptr_t)++ah->submitted;
+        telecons_app_image im;
+        memset(&im, 0, sizeof im);
+        im.struct_size = sizeof im;
+        im.width = 640;
+        im.height = 360;
+        im.image = (void *)id;
+        ah->live[id] = 1;
+        OK(telecons_host_submit_frame(h, &im));
+        sleep_ms(20);
+    }
+}
+
+static void test_app_host(void) {
+    app_host ah;
+    memset(&ah, 0, sizeof ah);
+    telecons_host_config hc;
+    memset(&hc, 0, sizeof hc);
+    hc.struct_size = sizeof hc;
+    hc.state_dir = "";
+    hc.max_clients = 2;
+    hc.backend = TELECONS_BACKEND_APP;
+    hc.flags = TELECONS_HOST_INSECURE_NO_PAIRING | TELECONS_HOST_NO_AUDIO | TELECONS_HOST_RATE_CONTROL;
+    hc.relay_mode = TELECONS_RELAY_DISABLED;
+    hc.on_encode = app_encode;
+    hc.encode_ctx = &ah;
+    hc.release_image = app_release;
+    telecons_host *h = NULL;
+    OK(telecons_host_create(&hc, &h));
+    if (!h) return;
+    OK(telecons_host_listen(h));
+    char ticket[1024];
+    size_t len = 0;
+    OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
+    pump(h, &ah, 100); /* a picture before anyone joins */
+    client cl[2];
+    for (int i = 0; i < 2; i++) {
+        telecons_client_config cc;
+        memset(&cc, 0, sizeof cc);
+        cc.struct_size = sizeof cc;
+        cc.state_dir = "";
+        cc.backend = TELECONS_BACKEND_APP;
+        cc.flags = TELECONS_CLIENT_INSECURE_NO_PAIRING;
+        cc.on_video = app_video;
+        cc.video_ctx = &app_frames[i];
+        memset(&cl[i], 0, sizeof cl[i]);
+        OK(telecons_client_create(&cc, &cl[i].c));
+        OK(telecons_client_connect(cl[i].c, ticket, 10000, &cl[i].s));
+        telecons_event ev;
+        int started = 0;
+        for (int t = 0; t < 50 && !started; t++) {
+            pump(h, &ah, 100);
+            started = wait_client(&cl[i], TELECONS_EVENT_SESSION_STARTED, 50, &ev);
+        }
+        CHECK(started);
+        CHECK(ev.format.codec == TELECONS_CODEC_H264 && ev.width == 640 && ev.height == 360);
+        CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 2000, &ev));
+        CHECK(strlen(ev.peer_id) == 64); /* the client's ID on the host's session events */
+    }
+    int before0 = app_frames[0], before1 = app_frames[1];
+    pump(h, &ah, 1500);
+    printf("app host, multi-user: %d encodes (%d keyframes), clients got %d and %d frames in 1.5 s\n",
+           ah.encodes, ah.keyframes, app_frames[0] - before0, app_frames[1] - before1);
+    CHECK(app_frames[0] - before0 > 30 && app_frames[1] - before1 > 30);
+    CHECK(ah.bad == 0 && ah.twice == 0);
+    for (int i = 0; i < 2; i++) telecons_client_destroy(cl[i].c);
+    drain_host(h, 500);
+    telecons_host_destroy(h);
+    CHECK(ah.released == ah.submitted && ah.twice == 0);
+}
+
 int main(void) {
     if (!(telecons_features() & TELECONS_FEATURE_MULTI_USER)) {
         fprintf(stderr, "abi multi test: this library has no multi-user sessions\n");
@@ -242,6 +360,8 @@ int main(void) {
     telecons_client_destroy(c.c);
     CHECK(wait_host(h, TELECONS_EVENT_SESSION_ENDED, 5000, NULL));
     telecons_host_destroy(h);
+
+    test_app_host();
 
     if (failures) {
         fprintf(stderr, "abi multi test: %d failures\n", failures);

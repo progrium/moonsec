@@ -18,7 +18,7 @@ struct telecons_input size 48 align 8
   telecons_input.pad_rt offset 34 size 2
   telecons_input.reserved offset 36 size 4
   telecons_input.time_us offset 40 size 8
-struct telecons_host_config size 120 align 8
+struct telecons_host_config size 152 align 8
   telecons_host_config.struct_size offset 0 size 4
   telecons_host_config.backend offset 4 size 4
   telecons_host_config.state_dir offset 8 size 8
@@ -40,6 +40,36 @@ struct telecons_host_config size 120 align 8
   telecons_host_config.notify offset 96 size 8
   telecons_host_config.notify_ctx offset 104 size 8
   telecons_host_config.window offset 112 size 8
+  telecons_host_config.on_encode offset 120 size 8
+  telecons_host_config.encode_ctx offset 128 size 8
+  telecons_host_config.release_image offset 136 size 8
+  telecons_host_config.encode_codecs offset 144 size 4
+  telecons_host_config.reserved1 offset 148 size 4
+struct telecons_encode_request size 64 align 8
+  telecons_encode_request.struct_size offset 0 size 4
+  telecons_encode_request.codec offset 4 size 4
+  telecons_encode_request.width offset 8 size 4
+  telecons_encode_request.height offset 12 size 4
+  telecons_encode_request.fps offset 16 size 4
+  telecons_encode_request.keyframe offset 20 size 4
+  telecons_encode_request.bitrate_bps offset 24 size 8
+  telecons_encode_request.reconfigure offset 32 size 4
+  telecons_encode_request.reserved offset 36 size 4
+  telecons_encode_request.image offset 40 size 8
+  telecons_encode_request.image_width offset 48 size 4
+  telecons_encode_request.image_height offset 52 size 4
+  telecons_encode_request.capture_us offset 56 size 8
+struct telecons_encoded size 24 align 8
+  telecons_encoded.data offset 0 size 8
+  telecons_encoded.len offset 8 size 8
+  telecons_encoded.keyframe offset 16 size 4
+  telecons_encoded.reserved offset 20 size 4
+struct telecons_app_image size 24 align 8
+  telecons_app_image.struct_size offset 0 size 4
+  telecons_app_image.width offset 4 size 4
+  telecons_app_image.height offset 8 size 4
+  telecons_app_image.reserved offset 12 size 4
+  telecons_app_image.image offset 16 size 8
 struct telecons_pair_config size 16 align 4
   telecons_pair_config.struct_size offset 0 size 4
   telecons_pair_config.seconds offset 4 size 4
@@ -193,6 +223,7 @@ const TELECONS_FEATURE_DISPLAYS 16
 const TELECONS_FEATURE_WINDOWS 32
 const TELECONS_FEATURE_APP_BACKEND 64
 const TELECONS_FEATURE_APP_AUDIO 128
+const TELECONS_FEATURE_APP_HOST 256
 const TELECONS_WINDOW_PICK -1
 const TELECONS_OK 0
 const TELECONS_ERR_INVALID -1
@@ -216,6 +247,9 @@ const TELECONS_CODEC_PASSTHROUGH 250
 const TELECONS_VIDEO_SHOWN 0
 const TELECONS_VIDEO_SKIPPED 1
 const TELECONS_VIDEO_FAILED -1
+const TELECONS_ENCODE_OK 0
+const TELECONS_ENCODE_DROPPED 1
+const TELECONS_ENCODE_FAILED -1
 const TELECONS_CODECS_H264 1
 const TELECONS_CODECS_HEVC 2
 const TELECONS_CODECS_AV1 4
@@ -323,6 +357,8 @@ fn telecons_host_listen_loopback
 fn telecons_host_give_input
 fn telecons_host_displays
 fn telecons_host_windows
+fn telecons_host_submit_frame
+fn telecons_host_submit_audio
 fn telecons_client_create
 fn telecons_client_destroy
 fn telecons_client_id

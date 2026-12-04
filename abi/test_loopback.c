@@ -697,6 +697,172 @@ static void test_app_audio(void) {
     telecons_loopback_destroy(lb);
 }
 
+/* TELECONS_BACKEND_APP hosts: the app hands in pictures and encodes the one the library
+ * picks; the client's app sees the app's bitstream, in order. A rotated picture changes
+ * the stream's size; a failed encode is followed by a keyframe request; every picture
+ * handed in is released exactly once. */
+typedef struct {
+    int calls;
+    int keyframes_asked;
+    int reconfigures;
+    int bad;
+    int fail_at;
+    int asked_after_fail; /* the call after fail_at asked for a keyframe */
+    uint32_t width, height, codec;
+    uint64_t bitrate;
+    uint8_t buf[64];
+    int submitted;
+    int released;
+    int released_twice;
+    unsigned char live[4096]; /* 1 while the library holds picture i */
+} app_encoder;
+
+static int32_t on_encode(void *ctx, const telecons_encode_request *rq, telecons_encoded *out) {
+    app_encoder *ae = (app_encoder *)ctx;
+    ae->calls++;
+    uintptr_t id = (uintptr_t)rq->image;
+    if (rq->struct_size != sizeof(telecons_encode_request) || id == 0 || id >= 4096 || !ae->live[id]) ae->bad++;
+    if (rq->keyframe) ae->keyframes_asked++;
+    if (rq->reconfigure) ae->reconfigures++;
+    if (ae->fail_at && ae->calls == ae->fail_at + 1 && rq->keyframe) ae->asked_after_fail = 1;
+    ae->width = rq->width;
+    ae->height = rq->height;
+    ae->codec = rq->codec;
+    ae->bitrate = rq->bitrate_bps;
+    if (ae->calls == ae->fail_at) return TELECONS_ENCODE_FAILED;
+    /* A fake access unit: a start code, the picture's id and the keyframe flag. */
+    memset(ae->buf, 0, sizeof ae->buf);
+    ae->buf[3] = 1;
+    ae->buf[4] = rq->keyframe ? 0x65 : 0x41;
+    memcpy(ae->buf + 8, &id, sizeof id);
+    out->data = ae->buf;
+    out->len = 40;
+    out->keyframe = rq->keyframe;
+    return TELECONS_ENCODE_OK;
+}
+
+static void on_release(void *ctx, void *image) {
+    app_encoder *ae = (app_encoder *)ctx;
+    uintptr_t id = (uintptr_t)image;
+    if (id == 0 || id >= 4096) { ae->bad++; return; }
+    if (!ae->live[id]) ae->released_twice++;
+    ae->live[id] = 0;
+    ae->released++;
+}
+
+static void submit(telecons_host *h, app_encoder *ae, uint32_t w, uint32_t hgt) {
+    uintptr_t id = (uintptr_t)(ae->submitted + 1);
+    telecons_app_image im;
+    memset(&im, 0, sizeof im);
+    im.struct_size = sizeof im;
+    im.width = w;
+    im.height = hgt;
+    im.image = (void *)id;
+    ae->live[id] = 1;
+    ae->submitted++;
+    OK(telecons_host_submit_frame(h, &im));
+}
+
+static void test_app_host(void) {
+    CHECK(telecons_features() & TELECONS_FEATURE_APP_HOST);
+    telecons_host_config hc;
+    memset(&hc, 0, sizeof hc);
+    hc.struct_size = sizeof hc;
+    hc.state_dir = "";
+    hc.backend = TELECONS_BACKEND_APP;
+    hc.flags = TELECONS_HOST_NO_AUDIO;
+    telecons_host *h = NULL;
+    CHECK(telecons_host_create(&hc, &h) == TELECONS_ERR_INVALID); /* no on_encode */
+    app_encoder ae;
+    memset(&ae, 0, sizeof ae);
+    ae.fail_at = 40;
+    hc.on_encode = on_encode;
+    hc.encode_ctx = &ae;
+    hc.release_image = on_release;
+    hc.encode_codecs = TELECONS_CODECS_H264;
+    OK(telecons_host_create(&hc, &h));
+    /* Not an app host: refused, the picture stays the caller's. */
+    telecons_host_config sc;
+    memset(&sc, 0, sizeof sc);
+    sc.struct_size = sizeof sc;
+    sc.state_dir = "";
+    telecons_host *syn = NULL;
+    OK(telecons_host_create(&sc, &syn));
+    telecons_app_image im;
+    memset(&im, 0, sizeof im);
+    im.struct_size = sizeof im;
+    im.width = 16;
+    im.height = 16;
+    CHECK(telecons_host_submit_frame(syn, &im) == TELECONS_ERR_STATE);
+    telecons_host_destroy(syn);
+    im.width = 0;
+    CHECK(telecons_host_submit_frame(h, &im) == TELECONS_ERR_INVALID);
+
+    /* A picture before any client: it is what the first client sees. */
+    submit(h, &ae, 1180, 820);
+    submit(h, &ae, 1180, 820); /* replaces the first, which is released unencoded */
+    CHECK(ae.released == 1);
+
+    telecons_loopback_config lc;
+    memset(&lc, 0, sizeof lc);
+    lc.struct_size = sizeof lc;
+    lc.profile = TELECONS_PROFILE_LAN;
+    lc.seed = 13;
+    telecons_loopback *lb = NULL;
+    OK(telecons_loopback_create(&lc, &lb));
+    video_counter vc;
+    memset(&vc, 0, sizeof vc);
+    telecons_client_config cc;
+    memset(&cc, 0, sizeof cc);
+    cc.struct_size = sizeof cc;
+    cc.state_dir = "";
+    cc.backend = TELECONS_BACKEND_APP;
+    cc.on_video = on_video;
+    cc.video_ctx = &vc;
+    telecons_client *c = NULL;
+    OK(telecons_client_create(&cc, &c));
+    telecons_session *hs = NULL, *cs = NULL;
+    OK(telecons_host_listen_loopback(h, lb, &hs));
+    OK(telecons_client_connect_loopback(c, lb, &cs));
+    /* 2 s at 30 pictures a second, then a still screen for 1 s, then rotated. */
+    for (int i = 0; i < 60; i++) {
+        OK(telecons_loopback_advance(lb, 33333));
+        submit(h, &ae, 1180, 820);
+    }
+    CHECK(telecons_session_state(cs) == TELECONS_STATE_STREAMING);
+    int calls_moving = ae.calls;
+    OK(telecons_loopback_advance(lb, 1000000));
+    int still = ae.calls - calls_moving;
+    for (int i = 0; i < 30; i++) {
+        submit(h, &ae, 820, 1180);
+        OK(telecons_loopback_advance(lb, 33333));
+    }
+    printf("app host: %d encodes (%d while still), %d keyframes asked, %d reconfigures, client got %d (%d keyframes), %ux%u\n",
+           ae.calls, still, ae.keyframes_asked, ae.reconfigures, vc.calls, vc.keyframes, ae.width, ae.height);
+    CHECK(ae.bad == 0);
+    CHECK(ae.calls > 80);
+    CHECK(ae.codec == TELECONS_CODEC_H264);
+    CHECK(ae.bitrate > 0);
+    CHECK(ae.reconfigures >= 2); /* the first frame and the rotation */
+    CHECK(ae.asked_after_fail);
+    CHECK(ae.width == 820 && ae.height == 1180);
+    CHECK(vc.width == 820 && vc.height == 1180);
+    CHECK(vc.codec == TELECONS_CODEC_H264);
+    CHECK(vc.bad == 0 && vc.out_of_order == 0);
+    CHECK(vc.calls > 70);
+    CHECK(vc.keyframes >= 2);
+    CHECK(ae.released_twice == 0);
+    OK(telecons_session_close(cs));
+    OK(telecons_loopback_advance(lb, 200000));
+    telecons_client_destroy(c);
+    /* The last picture is held until the host goes; then every one is released once. */
+    CHECK(ae.released < ae.submitted);
+    telecons_host_destroy(h);
+    CHECK(ae.released == ae.submitted);
+    CHECK(ae.released_twice == 0);
+    telecons_loopback_destroy(lb);
+}
+
 int main(void) {
     test_basics();
     test_stream(TELECONS_PROFILE_CLEAN);
@@ -705,6 +871,7 @@ int main(void) {
     test_no_common_codec();
     test_app_backend();
     test_app_audio();
+    test_app_host();
     if (failures) {
         fprintf(stderr, "abi loopback test: %d failures\n", failures);
         return 1;
