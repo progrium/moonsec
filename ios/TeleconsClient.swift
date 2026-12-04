@@ -136,10 +136,13 @@ final class ConnectViewController: UIViewController {
         }
     }
 
-    private func connect(ticket t: String) {
+    /// `switching`: the host's name, when the gamepad's chord switched to it from a stream.
+    private func connect(ticket t: String, switching: String? = nil) {
         let stream = StreamViewController()
         stream.loadViewIfNeeded() // the layer must exist before the first frame
-        run("Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
+        stream.ticket = t
+        stream.onSwitchHost = { [weak self] h in self?.connect(ticket: h.ticket, switching: h.title) }
+        run(switching.map { "Switching to \($0)…" } ?? "Connecting…") { Telecons.shared.connect(ticket: t) } done: { [weak self] in
             Telecons.shared.noteConnected(ticket: t)
             self?.status.text = nil
             self?.present(stream, animated: true)
@@ -162,6 +165,11 @@ final class ConnectViewController: UIViewController {
 final class StreamViewController: UIViewController {
     private var streamView: StreamView { view as! StreamView }
     private var pointerLocked = false
+    /// The ticket this stream connected with, and what to do with the next saved host after
+    /// D-pad Down + LB + RB (connect to it, from the connect screen).
+    var ticket = ""
+    var onSwitchHost: ((SavedHost) -> Void)?
+    private lazy var switchChord = PadChord(Gamepads.switchHostChord) { [weak self] in self?.switchHost() }
 
     override func loadView() { view = StreamView() }
     override var prefersStatusBarHidden: Bool { true }
@@ -188,6 +196,8 @@ final class StreamViewController: UIViewController {
         // Backgrounding suspends the sockets. The session redials on its own for up to 60 s
         // (spec/c-abi-v1.md, "Reconnect"); after that SESSION_ENDED brings us back here.
         Gamepads.shared.start()
+        // D-pad Down + LB + RB held for a second: the next saved host.
+        Gamepads.shared.onButtons = { [weak self] b in self?.switchChord.update(b) }
 
         // Shown while the gamepad drives the mouse.
         mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
@@ -258,14 +268,30 @@ final class StreamViewController: UIViewController {
         Gamepads.shared.relativeMouse = pointerLocked
     }
 
-    @objc private func leave() {
+    /// D-pad Down + LB + RB held for a second: leave, and the connect screen connects to the
+    /// next saved host.
+    private func switchHost() {
+        guard let next = Telecons.shared.nextHost(after: ticket) else {
+            return Notice.show("No other saved host to switch to", in: view, fontSize: 15)
+        }
+        let go = onSwitchHost
+        endStream { go?(next) }
+    }
+
+    @objc private func leave() { endStream(then: nil) }
+
+    /// `then` runs once the stream screen is gone.
+    private func endStream(then: (() -> Void)?) {
+        guard presentingViewController != nil, !isBeingDismissed else { return }
+        switchChord.cancel()
+        Gamepads.shared.onButtons = nil
         stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
         Gamepads.shared.stop()
         Telecons.shared.disconnect()
         Telecons.shared.video.layer = nil
-        dismiss(animated: true)
+        dismiss(animated: true, completion: then)
     }
 }
 
