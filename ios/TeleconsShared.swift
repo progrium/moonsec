@@ -41,7 +41,9 @@ final class Telecons {
         var cfg = telecons_client_config()
         cfg.struct_size = UInt32(MemoryLayout<telecons_client_config>.size)
         cfg.backend = UInt32(TELECONS_BACKEND_APP)
-        cfg.flags = UInt32(TELECONS_CLIENT_APP_AUDIO) // AudioPlayer pulls it
+        // AudioPlayer pulls the audio. The library's own Start + Back mode chord is off: the
+        // app's D-pad Up + LB + RB (Gamepads.mouseModeChord) switches the gamepad mode.
+        cfg.flags = UInt32(TELECONS_CLIENT_APP_AUDIO | TELECONS_CLIENT_NO_GAMEPAD_CHORD)
         cfg.codecs = VideoDecoder.codecs
         cfg.relay_mode = UInt32(TELECONS_RELAY_DEFAULT) // n0 relays when no direct path
         // Pixels, not points: the host scales its capture to fit.
@@ -102,7 +104,7 @@ final class Telecons {
     }
 
     /// Gamepads drive the host's mouse (true) or pass through as gamepads (false). The
-    /// library does the mapping; holding Start + Back on the pad also switches it, and
+    /// library does the mapping; holding D-pad Up + LB + RB on the pad also switches it, and
     /// either way TELECONS_EVENT_GAMEPAD_MODE follows.
     static let gamepadMouseKey = "gamepadMouse"
 
@@ -863,7 +865,7 @@ final class Gamepads {
         for (index, g) in pads.prefix(4).enumerated() {
             // iOS keeps Menu, Options (Share / Create / View) and Home for its own gestures
             // (screenshots, recording, the Home screen) and holds back or drops their presses,
-            // so holding Start + Back never reached the library and the chord never fired.
+            // so holding them never reached the library (or the host).
             // The host is where these buttons mean something: take them.
             for b in [g.buttonMenu, g.buttonOptions, g.buttonHome].compactMap({ $0 }) {
                 b.preferredSystemGestureState = .disabled
@@ -901,9 +903,13 @@ final class Gamepads {
         i.kind = UInt32(TELECONS_INPUT_GAMEPAD)
         i.code = index
         i.down = 1
-        // The app's own host-switch chord stays here: while it is held the host sees those
-        // buttons let go, so a game doesn't get D-pad Down and both shoulders.
-        i.pad_buttons = b & switchHostChord == switchHostChord ? b & ~switchHostChord : b
+        // The app's own chords stay here: once all of a chord's buttons are down, the host
+        // sees them let go, and each stays hidden until it is let go too (so letting go one
+        // at a time doesn't leave, say, D-pad Up + RB pressed on the host).
+        var hidden = shared.hiddenButtons[index, default: 0] & b
+        for c in appChords where b & c == c { hidden |= c }
+        shared.hiddenButtons[index] = hidden
+        i.pad_buttons = b & ~hidden
         i.pad_lx = axis(g.leftThumbstick.xAxis.value); i.pad_ly = axis(g.leftThumbstick.yAxis.value)
         i.pad_rx = axis(g.rightThumbstick.xAxis.value); i.pad_ry = axis(g.rightThumbstick.yAxis.value)
         i.pad_lt = UInt16(g.leftTrigger.value * 65535); i.pad_rt = UInt16(g.rightTrigger.value * 65535)
@@ -912,13 +918,20 @@ final class Gamepads {
     }
 
     /// A pad's buttons (the XInput bits above) after each change, on the main queue:
-    /// for the app's own chords (switch hosts; on tvOS also leave the stream, stats).
+    /// for the app's own chords (switch hosts, gamepad mode; on tvOS also leave the stream,
+    /// stats).
     var onButtons: ((UInt32) -> Void)?
     static let startButton: UInt32 = 0x0010, backButton: UInt32 = 0x0020, lbButton: UInt32 = 0x0100, rbButton: UInt32 = 0x0200
-    static let downButton: UInt32 = 0x0002
+    static let upButton: UInt32 = 0x0001, downButton: UInt32 = 0x0002
     /// D-pad Down + LB + RB, held for a second: switch to the next saved host
     /// (Telecons.nextHost). Not sent to the host (send above).
     static let switchHostChord = downButton | lbButton | rbButton
+    /// D-pad Up + LB + RB, held for a second: the gamepad drives the mouse, or is a gamepad
+    /// again (Telecons.gamepadMouse). Not sent to the host (send above).
+    static let mouseModeChord = upButton | lbButton | rbButton
+    private static let appChords = [switchHostChord, mouseModeChord]
+    /// Per pad: chord buttons still held after their chord, kept from the host.
+    private var hiddenButtons: [UInt32: UInt32] = [:]
 }
 
 /// A chord of pad buttons (Gamepads.onButtons) held for `seconds`: `action` runs once per
@@ -970,5 +983,41 @@ enum Notice {
             l.heightAnchor.constraint(equalToConstant: fontSize * 2.2),
         ])
         UIView.animate(withDuration: 0.5, delay: 2, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
+    }
+}
+
+/// The gamepad mode, shown for a moment when it changes (the chord, Cmd-G): a mouse or a
+/// gamepad icon in the middle of the stream, in the Notice style, fading out after a
+/// second. Only one at a time: a quick second switch replaces the first.
+final class ModeIcon {
+    private let size: CGFloat
+    private weak var current: UIView?
+
+    init(size: CGFloat) { self.size = size }
+
+    func show(mouse: Bool, in view: UIView) {
+        current?.removeFromSuperview()
+        let box = UIView()
+        box.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        box.layer.cornerRadius = size / 4
+        box.isUserInteractionEnabled = false
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: mouse ? "computermouse.fill" : "gamecontroller.fill"))
+        icon.tintColor = .white
+        icon.contentMode = .scaleAspectFit
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: size * 0.45)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(icon)
+        view.addSubview(box)
+        NSLayoutConstraint.activate([
+            box.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            box.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            box.widthAnchor.constraint(equalToConstant: size),
+            box.heightAnchor.constraint(equalToConstant: size),
+            icon.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        current = box
+        UIView.animate(withDuration: 0.4, delay: 1, options: []) { box.alpha = 0 } completion: { _ in box.removeFromSuperview() }
     }
 }

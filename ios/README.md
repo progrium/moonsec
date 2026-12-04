@@ -108,14 +108,18 @@ custom renderer). An iOS system backend can still come later for lower present l
   gamepad mouse mode (`telecons_session_set_gamepad_mode`), as mouse and arrow keys: left
   stick moves the pointer, right stick scrolls (left trigger slows both), A / B / X click
   left / right / middle, LB / RB are back / forward. The connect screen's "Gamepad
-  controls mouse" switch sets it for the next session. During a session, holding Start
-  (Menu) + Back (Options) for half a second switches modes, and so does Cmd-G; a badge at
-  the top shows while mouse mode is on, and the switch follows the last choice. The video from a Mac has no cursor in it, so in
+  controls mouse" switch sets it for the next session. During a session, holding **D-pad
+  Up + LB + RB** for a second switches modes, and so does Cmd-G; a mouse or gamepad icon
+  shows in the middle of the stream for a moment when the mode changes, and the switch
+  follows the last choice. The host never sees those three buttons while they are held
+  together, nor any of them afterwards until it is let go. (The library's own Start + Back
+  chord is turned off, `TELECONS_CLIENT_NO_GAMEPAD_CHORD`, so Start and Back reach the host
+  as themselves.) The video from a Mac has no cursor in it, so in
   mouse mode the app draws an arrow where the gamepad put the host's pointer
   (`telecons_session_pointer`), and fades it out 1.5 s after the pad goes idle. The app
   turns off iOS's own gestures on Menu, Options and Home (`preferredSystemGestureState`),
-  which otherwise hold back those presses (screenshots, recording) so the chord never
-  arrives.
+  which otherwise hold back those presses (screenshots, recording) before the host gets
+  them.
   Holding **D-pad Down + LB + RB** for a second switches to the next saved host: the
   stream ends and the app connects to the host after this one in pairing order (oldest
   first, wrapping around; hosts with no saved address are skipped). The host never sees
@@ -141,9 +145,9 @@ is the Siri Remote and gamepads, and the host is usually a desktop, so "Gamepad 
 mouse" is on by default there.
 
 - **Gamepads**: as on iOS (the shared `Gamepads`), with the library's mouse mode: the left
-  stick moves the pointer, A / B / X click, the right stick scrolls, and holding Start +
-  Back switches to passthrough and back. Holding **LB + RB + Start** for a second leaves
-  the stream (Start + Back is the mode chord, so this one leaves Back out). **LB + RB +
+  stick moves the pointer, A / B / X click, the right stick scrolls, and holding **D-pad
+  Up + LB + RB** for a second switches to passthrough and back (as on iOS, with the same
+  icon). Holding **LB + RB + Start** for a second leaves the stream. **LB + RB +
   Back** shows or hides the stats overlay (as on iOS). **D-pad Down + LB + RB** held for a
   second switches to the next saved host (as on iOS).
 - **Siri Remote** (a `GCMicroGamepad` with absolute d-pad values): the touch surface is a

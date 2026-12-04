@@ -7,9 +7,9 @@
 // - Gamepads go through Gamepads (shared), as on iOS. "Gamepad controls mouse" is on by
 //   default here, since a TV is usually streaming a desktop: the left stick moves the
 //   host's pointer, A / B / X click, the right stick scrolls (the library's mouse mode).
-//   Holding Start + Back switches modes as on iOS. Holding LB + RB + Start for a second
-//   leaves the stream, and holding D-pad Down + LB + RB for a second switches to the next
-//   saved host, as on iOS.
+//   Holding D-pad Up + LB + RB for a second switches modes as on iOS (an icon shows which
+//   for a moment). Holding LB + RB + Start for a second leaves the stream, and holding
+//   D-pad Down + LB + RB for a second switches to the next saved host, as on iOS.
 // - The Siri Remote is a trackpad: swipe on the touch surface to move the pointer, click
 //   it to click (hold the click to drag), Play/Pause is a right click, and swiping while
 //   Play/Pause is held scrolls. Holding Play/Pause for a second without swiping shows or
@@ -111,7 +111,8 @@ final class ConnectViewController: UIViewController {
         help.text = "Siri Remote: swipe to move the pointer, click to click, Play/Pause to right click "
             + "(hold it and swipe to scroll, hold it still for stats), Back for Escape. "
             + "Hold Back, or LB + RB + Start on a gamepad, to leave. "
-            + "Hold D-pad Down + LB + RB on a gamepad to switch to the next saved host."
+            + "Hold D-pad Down + LB + RB on a gamepad to switch to the next saved host, "
+            + "D-pad Up + LB + RB to switch the gamepad between mouse and gamepad."
         let stack = UIStackView(arrangedSubviews: [hosts, addLabel, ticket, pin, gamepadMouseButton, buttons, status, help])
         stack.axis = .vertical
         stack.spacing = 30
@@ -197,7 +198,6 @@ final class StreamViewController: GCEventViewController {
     private var videoView: VideoView { view as! VideoView }
     private let remote = SiriRemote()
     private let keyboard = Keyboard()
-    private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
     private var leaveTimer: Timer?
     /// The ticket this stream connected with, and what to do with the next saved host after
@@ -205,6 +205,10 @@ final class StreamViewController: GCEventViewController {
     var ticket = ""
     var onSwitchHost: ((SavedHost) -> Void)?
     private lazy var switchChord = PadChord(Gamepads.switchHostChord) { [weak self] in self?.switchHost() }
+    private let mouseChord = PadChord(Gamepads.mouseModeChord) { Telecons.shared.gamepadMouse.toggle() }
+    /// The gamepad mode the stream last showed: its icon appears only when this changes.
+    private var mouseMode = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+    private let modeIcon = ModeIcon(size: 160)
     // Stats overlay: LB + RB + Back on a pad shows or hides it.
     private let stats = StatsOverlay(fontSize: 24)
     private var statsChordHeld = false
@@ -227,20 +231,6 @@ final class StreamViewController: GCEventViewController {
         remote.onStats = { [weak self] in self?.stats.toggle() }
         Gamepads.shared.onButtons = { [weak self] b in self?.gamepadButtons(b) }
 
-        mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
-        mouseBadge.font = .preferredFont(forTextStyle: .footnote)
-        mouseBadge.textColor = .white
-        mouseBadge.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        mouseBadge.layer.cornerRadius = 12
-        mouseBadge.clipsToBounds = true
-        mouseBadge.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(mouseBadge)
-        NSLayoutConstraint.activate([
-            mouseBadge.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            mouseBadge.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            mouseBadge.heightAnchor.constraint(equalToConstant: 48),
-        ])
-        mouseBadge.isHidden = !Telecons.shared.gamepadMouse
         stats.attach(to: view)
     }
 
@@ -274,15 +264,15 @@ final class StreamViewController: GCEventViewController {
             leave()
         case TELECONS_EVENT_GAMEPAD_MODE:
             let mouse = ev.code == TELECONS_GAMEPAD_MOUSE
-            mouseBadge.isHidden = !mouse
+            if mouse != mouseMode { modeIcon.show(mouse: mouse, in: view) }
+            mouseMode = mouse
             UserDefaults.standard.set(mouse, forKey: Telecons.gamepadMouseKey)
         default:
             break
         }
     }
 
-    /// LB + RB + Start held for a second: leave. (Start + Back is the library's mode chord,
-    /// so this one leaves Back out.)
+    /// LB + RB + Start held for a second: leave.
     private func gamepadButtons(_ b: UInt32) {
         // LB + RB + Back: the stats overlay, once per press of the chord.
         let statsChord = Gamepads.lbButton | Gamepads.rbButton | Gamepads.backButton
@@ -299,6 +289,7 @@ final class StreamViewController: GCEventViewController {
             leaveTimer = nil
         }
         switchChord.update(b)
+        mouseChord.update(b)
     }
 
     /// D-pad Down + LB + RB held for a second: leave, and the connect screen connects to the
@@ -317,6 +308,7 @@ final class StreamViewController: GCEventViewController {
         leaveTimer?.invalidate()
         leaveTimer = nil
         switchChord.cancel()
+        mouseChord.cancel()
         stats.stop()
         cursorLink?.invalidate()
         cursorLink = nil
