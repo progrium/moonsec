@@ -266,6 +266,11 @@ final class StreamViewController: UIViewController {
         g.frame = view.bounds
         g.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.insertSubview(g, at: 0) // under the stats overlay and the notices
+        // Over the video: AVSampleBufferDisplayLayer draws the picture in a sublayer of its
+        // own, added once video starts, so a subview's layer at the same zPosition ends up
+        // under the picture (only the parts over the letterbox bars showed). Under the
+        // host's pointer (zPosition 1), which should show over the pad.
+        g.layer.zPosition = 0.5
         gamepad = g
         streamView.overlay = g
         streamView.hideKeyboard()
