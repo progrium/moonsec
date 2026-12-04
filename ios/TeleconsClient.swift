@@ -78,7 +78,7 @@ final class ConnectViewController: UIViewController {
         let buttons = UIStackView(arrangedSubviews: [pairButton, connectButton])
         buttons.distribution = .fillEqually
         // Gamepad controls mouse: the pad drives the host's pointer instead of reaching it as a
-        // gamepad (Start + Back held, or Cmd-G, switches during a session).
+        // gamepad (D-pad Up + LB + RB held, or Cmd-G, switches during a session).
         gamepadMouse.isOn = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
         gamepadMouse.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -170,6 +170,10 @@ final class StreamViewController: UIViewController {
     var ticket = ""
     var onSwitchHost: ((SavedHost) -> Void)?
     private lazy var switchChord = PadChord(Gamepads.switchHostChord) { [weak self] in self?.switchHost() }
+    private let mouseChord = PadChord(Gamepads.mouseModeChord) { Telecons.shared.gamepadMouse.toggle() }
+    /// The gamepad mode the stream last showed: its icon appears only when this changes.
+    private var mouseMode = UserDefaults.standard.bool(forKey: Telecons.gamepadMouseKey)
+    private let modeIcon = ModeIcon(size: 72)
 
     override func loadView() { view = StreamView() }
     override var prefersStatusBarHidden: Bool { true }
@@ -191,29 +195,17 @@ final class StreamViewController: UIViewController {
         view.addGestureRecognizer(quit)
         // Cmd-Esc: pointer lock on or off (relative mouse for games).
         addKeyCommand(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: .command, action: #selector(togglePointerLock)))
-        // Cmd-G (StreamView.key), or Start + Back held on the pad: the gamepad drives the
-        // mouse, or is a gamepad.
+        // Cmd-G (StreamView.key), or D-pad Up + LB + RB held on the pad for a second: the
+        // gamepad drives the mouse, or is a gamepad (an icon shows which, for a moment).
         // Backgrounding suspends the sockets. The session redials on its own for up to 60 s
         // (spec/c-abi-v1.md, "Reconnect"); after that SESSION_ENDED brings us back here.
         Gamepads.shared.start()
-        // D-pad Down + LB + RB held for a second: the next saved host.
-        Gamepads.shared.onButtons = { [weak self] b in self?.switchChord.update(b) }
-
-        // Shown while the gamepad drives the mouse.
-        mouseBadge.text = "  Gamepad mouse: hold Start + Back to switch  "
-        mouseBadge.font = .preferredFont(forTextStyle: .footnote)
-        mouseBadge.textColor = .white
-        mouseBadge.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        mouseBadge.layer.cornerRadius = 8
-        mouseBadge.clipsToBounds = true
-        mouseBadge.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(mouseBadge)
-        NSLayoutConstraint.activate([
-            mouseBadge.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            mouseBadge.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            mouseBadge.heightAnchor.constraint(equalToConstant: 28),
-        ])
-        mouseBadge.isHidden = !Telecons.shared.gamepadMouse
+        // D-pad Down + LB + RB held for a second: the next saved host. D-pad Up + LB + RB:
+        // the gamepad mode.
+        Gamepads.shared.onButtons = { [weak self] b in
+            self?.switchChord.update(b)
+            self?.mouseChord.update(b)
+        }
 
         stats.attach(to: view)
         addKeyCommand(UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(toggleStats)))
@@ -222,7 +214,6 @@ final class StreamViewController: UIViewController {
         view.addGestureRecognizer(stats)
     }
 
-    private let mouseBadge = UILabel()
     private var cursorLink: CADisplayLink?
 
     // Stats overlay (Cmd-I, or a four-finger tap): video and audio, once a second.
@@ -255,7 +246,8 @@ final class StreamViewController: UIViewController {
             leave()
         case TELECONS_EVENT_GAMEPAD_MODE:
             let mouse = ev.code == TELECONS_GAMEPAD_MOUSE
-            mouseBadge.isHidden = !mouse
+            if mouse != mouseMode { modeIcon.show(mouse: mouse, in: view) }
+            mouseMode = mouse
             UserDefaults.standard.set(mouse, forKey: Telecons.gamepadMouseKey)
         default:
             break
@@ -284,6 +276,7 @@ final class StreamViewController: UIViewController {
     private func endStream(then: (() -> Void)?) {
         guard presentingViewController != nil, !isBeingDismissed else { return }
         switchChord.cancel()
+        mouseChord.cancel()
         Gamepads.shared.onButtons = nil
         stats.stop()
         cursorLink?.invalidate()
