@@ -25,6 +25,7 @@
 //!                  much of what it played was the tone rather than silence.
 const std = @import("std");
 const api = @import("platform");
+const core = @import("core");
 const pattern = api.pattern;
 
 const Micros = api.Micros;
@@ -660,10 +661,13 @@ pub const Decoder = struct {
     formats: api.Formats = api.Formats.all,
     /// The host draws the text panel (Options.text).
     text: ?TextPanel = null,
+    /// Keep-sharp (Options.sharp): follow `AccessUnit.sharp` with a copy the size of the
+    /// sharp space, and check every held cell against the picture.
+    sharp: ?SharpCopy = null,
     stats: struct { frames: u64 = 0, missing_ref: u64 = 0, corrupt: u64 = 0, wrong_format: u64 = 0 } = .{},
 
     pub fn caps(d: *Decoder) api.DecoderCaps {
-        return .{ .codecs = .{ .passthrough = true }, .cpu_output = true, .coded = .{ .passthrough = d.formats } };
+        return .{ .codecs = .{ .passthrough = true }, .cpu_output = true, .coded = .{ .passthrough = d.formats }, .sharp = d.sharp != null };
     }
 
     pub fn configure(d: *Decoder, cfg: api.DecoderConfig) api.Error!void {
@@ -735,6 +739,7 @@ pub const Decoder = struct {
             d.stats.corrupt += 1;
             return error.CodecFailed;
         }
+        if (d.sharp) |*sc| if (au.sharp) |p| sc.apply(d.gpa, p, d.buf, c.width, c.height);
         d.last_seq = h.seq;
         if (h.flags.ltr) {
             d.ltrs[d.ltr_next] = h.seq;
@@ -762,6 +767,99 @@ pub const Decoder = struct {
 
     pub fn deinit(d: *Decoder) void {
         d.freeBufs();
+        if (d.sharp) |*sc| sc.deinit(d.gpa);
+    }
+};
+
+/// The synthetic decoder's keep-sharp copy: what an app does (core/sharp), on the CPU with
+/// nearest-neighbour scaling. A held cell must show what the picture shows there now, or
+/// the copy is covering a change (the bug keep-sharp must never have): where the copy came
+/// from a picture of the same size as this one, every held pixel is compared exactly.
+pub const SharpCopy = struct {
+    copy: []u8 = &.{},
+    width: u32 = 0,
+    height: u32 = 0,
+    /// Per cell: the size of the picture its copy came from (0: none yet).
+    src: []api.Size = &.{},
+    stats: Stats = .{},
+
+    pub const Stats = struct {
+        plans: u64 = 0,
+        copies: u64 = 0,
+        /// Held cells, those checked (same size as the copy's picture), and pixels of
+        /// checked cells that differ from the picture (must be 0).
+        held: u64 = 0,
+        checked: u64 = 0,
+        wrong_pixels: u64 = 0,
+        /// Held cells with no copy yet (must be 0).
+        empty_holds: u64 = 0,
+        oom: u64 = 0,
+    };
+
+    pub fn deinit(sc: *SharpCopy, gpa: std.mem.Allocator) void {
+        gpa.free(sc.copy);
+        gpa.free(sc.src);
+        sc.copy = &.{};
+        sc.src = &.{};
+    }
+
+    fn apply(sc: *SharpCopy, gpa: std.mem.Allocator, p: *const api.SharpPlan, pic: []const u8, pw: u32, ph: u32) void {
+        sc.stats.plans += 1;
+        if (p.reset or p.width != sc.width or p.height != sc.height) {
+            sc.deinit(gpa);
+            sc.copy = gpa.alloc(u8, @as(usize, p.width) * p.height * 4) catch {
+                sc.stats.oom += 1;
+                sc.width = 0;
+                return;
+            };
+            sc.src = gpa.alloc(api.Size, p.ops.len) catch {
+                gpa.free(sc.copy);
+                sc.copy = &.{};
+                sc.stats.oom += 1;
+                sc.width = 0;
+                return;
+            };
+            @memset(sc.src, .{ .width = 0, .height = 0 });
+            sc.width = p.width;
+            sc.height = p.height;
+        }
+        const cell = core.sharp.wire.cell_size;
+        for (p.ops, 0..) |op, i| {
+            const cx = (i % p.cols) * cell;
+            const cy = (i / p.cols) * cell;
+            const cw = @min(cell, p.width - cx);
+            const ch = @min(cell, p.height - cy);
+            if (op > @backingInt(api.SharpOp.hold)) {
+                sc.stats.wrong_pixels += 1;
+                continue;
+            }
+            switch (@as(api.SharpOp, @fromBackingInt(op))) {
+                .video => {},
+                .copy => {
+                    sc.stats.copies += 1;
+                    for (0..ch) |y| for (0..cw) |x| {
+                        const sx = (cx + x) * pw / p.width;
+                        const sy = (cy + y) * ph / p.height;
+                        @memcpy(sc.copy[((cy + y) * p.width + cx + x) * 4 ..][0..4], pic[(sy * pw + sx) * 4 ..][0..4]);
+                    };
+                    sc.src[i] = .{ .width = pw, .height = ph };
+                },
+                .hold => {
+                    sc.stats.held += 1;
+                    if (sc.src[i].width == 0) {
+                        sc.stats.empty_holds += 1;
+                        continue;
+                    }
+                    if (sc.src[i].width != pw or sc.src[i].height != ph) continue;
+                    sc.stats.checked += 1;
+                    for (0..ch) |y| for (0..cw) |x| {
+                        const sx = (cx + x) * pw / p.width;
+                        const sy = (cy + y) * ph / p.height;
+                        if (!std.mem.eql(u8, sc.copy[((cy + y) * p.width + cx + x) * 4 ..][0..3], pic[(sy * pw + sx) * 4 ..][0..3])) sc.stats.wrong_pixels += 1;
+                    };
+                },
+            }
+        }
     }
 };
 
@@ -1136,6 +1234,9 @@ pub const Options = struct {
     report_damage: bool = false,
     /// Client: the presenter has a tile layer (and the client asks for tiles).
     tiles: bool = true,
+    /// Client: the decoder keeps a keep-sharp copy (and the client asks for keep-sharp
+    /// metadata), checking every held cell against the picture.
+    sharp: bool = false,
 };
 
 pub const Host = struct {
@@ -1235,7 +1336,7 @@ pub fn openClient(gpa: std.mem.Allocator, o: Options) !*Client {
     c.* = .{
         .gpa = gpa,
         .clock = o.clock,
-        .decoder = .{ .gpa = gpa, .clock = o.clock, .formats = o.decoder_formats, .text = o.text },
+        .decoder = .{ .gpa = gpa, .clock = o.clock, .formats = o.decoder_formats, .text = o.text, .sharp = if (o.sharp) .{} else null },
         .presenter = .{ .clock = o.clock, .gpa = if (o.tiles) gpa else null },
         .input = .{ .clock = o.clock, .interval_us = @max(o.input_interval_us, 1), .limit = o.input_limit },
         .with_input = o.input_interval_us > 0,

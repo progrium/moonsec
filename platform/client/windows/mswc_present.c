@@ -20,6 +20,10 @@
  *     a small pixel shader, on either video path. That shader is compiled on the first
  *     tile update, so a client without tiles never loads d3dcompiler on the
  *     video-processor path.
+ *   - Keep-sharp (mswc_presenter_set_sharp): the video goes (either path) into a BGRA
+ *     texture at the sharp size, a pixel shader copies its COPY cells into the sharp
+ *     copy and composes HOLD cells from it, and the result is drawn letterboxed with
+ *     the tile shader.
  */
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -101,7 +105,29 @@ struct mswc_presenter {
     size_t zeros_len;
 
     ID3D11Texture2D *readback;
+
+    /* Keep-sharp: the plan for the next draw; at the sharp size the video ([0]), the
+     * copy ([1]) and the composed picture ([2]); the ops as an R8_UINT texture. */
+    int sharp_on;
+    /* The keep-sharp pipeline failed (no d3dcompiler, say): the video as it is. */
+    int sharp_failed;
+    mswc_sharp_plan sharp;
+    ID3D11Texture2D *sharp_tex[3];
+    ID3D11RenderTargetView *sharp_rtv[3];
+    ID3D11ShaderResourceView *sharp_srv[3];
+    ID3D11VideoProcessorOutputView *sharp_ov;
+    UINT sharp_w, sharp_h, sharp_space;
+    ID3D11Texture2D *sharp_ops;
+    ID3D11ShaderResourceView *sharp_ops_srv;
+    UINT sharp_cols, sharp_rows;
+    ID3D11PixelShader *sharp_ps;
+    ID3D11Buffer *sharp_cb;
 };
+
+typedef struct sharp_consts {
+    UINT cell, mode, badge, pad;
+    float size[4];
+} sharp_consts;
 
 static void drop_views(mswc_presenter *p) {
     for (int i = 0; i < VIEW_CACHE; i++) {
@@ -121,6 +147,7 @@ static void drop_srvs(mswc_presenter *p) {
 static void drop_vp(mswc_presenter *p) {
     drop_views(p);
     MSW_RELEASE(p->ov);
+    MSW_RELEASE(p->sharp_ov);
     MSW_RELEASE(p->vp);
     MSW_RELEASE(p->vpe);
     p->vp_in_w = p->vp_in_h = p->vp_out_w = p->vp_out_h = 0;
@@ -185,6 +212,32 @@ static const char kTileShader[] =
     "  V o; o.pos = float4(t * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = t; return o;\n"
     "}\n"
     "float4 ps(V i) : SV_Target { return T.Sample(S, i.uv); }\n";
+
+/* Keep-sharp, at the sharp size, one texel per pixel. mode 0: the video into the copy
+ * in COPY cells (others discarded). mode 1: the copy in HOLD cells, the video elsewhere;
+ * with badge, a small four-point star (white on a dark rim) near the top right. */
+static const char kSharpShader[] =
+    "Texture2D<float4> Vid : register(t0);\n"
+    "Texture2D<float4> Cpy : register(t1);\n"
+    "Texture2D<uint> Ops : register(t2);\n"
+    "cbuffer K : register(b0) { uint cell; uint mode; uint badge; uint pad; float4 size; };\n"
+    "float4 ps(float4 pos : SV_Position) : SV_Target {\n"
+    "  int2 p = int2(pos.xy);\n"
+    "  uint cw, ch; Ops.GetDimensions(cw, ch);\n"
+    "  uint2 c = min(uint2(p) / cell, uint2(cw - 1, ch - 1));\n"
+    "  uint op = Ops.Load(int3(c, 0));\n"
+    "  if (mode == 0) { if (op != 1) discard; return Vid.Load(int3(p, 0)); }\n"
+    "  if (badge != 0) {\n"
+    "    float r = max(10.0, size.y * 0.022);\n"
+    "    float2 d = abs(float2(p) + 0.5 - float2(size.x - 1.8 * r, 1.8 * r)) / r;\n"
+    "    float s = sqrt(d.x) + sqrt(d.y);\n"
+    "    if (s < 1.0) return float4(1, 1, 1, 1);\n"
+    "    if (s < 1.3) return float4(0.06, 0.06, 0.06, 1);\n"
+    "  }\n"
+    "  return op == 2 ? Cpy.Load(int3(p, 0)) : Vid.Load(int3(p, 0));\n"
+    "}\n";
+
+static HRESULT setup_tiles(mswc_presenter *p);
 
 typedef HRESULT(WINAPI *d3dcompile_fn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR,
                                        LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
@@ -339,6 +392,15 @@ void mswc_presenter_destroy(mswc_presenter *p) {
     MSW_RELEASE(p->tiles_sampler);
     MSW_RELEASE(p->tiles_ps);
     MSW_RELEASE(p->tiles_vs);
+    for (int i = 0; i < 3; i++) {
+        MSW_RELEASE(p->sharp_srv[i]);
+        MSW_RELEASE(p->sharp_rtv[i]);
+        MSW_RELEASE(p->sharp_tex[i]);
+    }
+    MSW_RELEASE(p->sharp_ops_srv);
+    MSW_RELEASE(p->sharp_ops);
+    MSW_RELEASE(p->sharp_ps);
+    MSW_RELEASE(p->sharp_cb);
     free(p->zeros);
     MSW_RELEASE(p->vc);
     MSW_RELEASE(p->vd);
@@ -376,8 +438,8 @@ msw_hr mswc_presenter_sync_size(mswc_presenter *p) {
     return S_OK;
 }
 
-static HRESULT ensure_vp(mswc_presenter *p, UINT in_w, UINT in_h) {
-    if (p->vp && p->vp_in_w == in_w && p->vp_in_h == in_h && p->vp_out_w == p->w && p->vp_out_h == p->h)
+static HRESULT ensure_vp(mswc_presenter *p, UINT in_w, UINT in_h, UINT out_w, UINT out_h) {
+    if (p->vp && p->vp_in_w == in_w && p->vp_in_h == in_h && p->vp_out_w == out_w && p->vp_out_h == out_h)
         return S_OK;
     drop_vp(p);
     HRESULT hr;
@@ -386,15 +448,15 @@ static HRESULT ensure_vp(mswc_presenter *p, UINT in_w, UINT in_h) {
     cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
     cd.InputWidth = in_w;
     cd.InputHeight = in_h;
-    cd.OutputWidth = p->w;
-    cd.OutputHeight = p->h;
+    cd.OutputWidth = out_w;
+    cd.OutputHeight = out_h;
     cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
     MSW_TRY(ID3D11VideoDevice_CreateVideoProcessorEnumerator(p->vd, &cd, &p->vpe), fail);
     MSW_TRY(ID3D11VideoDevice_CreateVideoProcessor(p->vd, p->vpe, 0, &p->vp), fail);
     p->vp_in_w = in_w;
     p->vp_in_h = in_h;
-    p->vp_out_w = p->w;
-    p->vp_out_h = p->h;
+    p->vp_out_w = out_w;
+    p->vp_out_h = out_h;
     /* Don't let the driver add its own processing or cadence logic. */
     ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(p->vc, p->vp, 0, FALSE);
     ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(p->vc, p->vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
@@ -448,25 +510,28 @@ static RECT letterbox(UINT fw, UINT fh, UINT w, UINT h) {
     return r;
 }
 
-static HRESULT draw_vp(mswc_presenter *p, const mswc_frame *frame) {
+/* The video into the back buffer, letterboxed, or with `sharp` into all of the sharp
+ * video texture. */
+static HRESULT draw_vp(mswc_presenter *p, const mswc_frame *frame, int sharp) {
     HRESULT hr;
     D3D11_TEXTURE2D_DESC td;
     ID3D11Texture2D_GetDesc((ID3D11Texture2D *)frame->texture, &td);
-    MSW_TRY(ensure_vp(p, td.Width, td.Height), done);
-    if (!p->ov) {
+    UINT ow = sharp ? p->sharp_w : p->w, oh = sharp ? p->sharp_h : p->h;
+    MSW_TRY(ensure_vp(p, td.Width, td.Height, ow, oh), done);
+    ID3D11VideoProcessorOutputView **ovp = sharp ? &p->sharp_ov : &p->ov;
+    if (!*ovp) {
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC od;
         memset(&od, 0, sizeof od);
         od.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        MSW_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(p->vd, (ID3D11Resource *)p->back, p->vpe, &od,
-                                                                 &p->ov),
-                done);
+        ID3D11Resource *target = (ID3D11Resource *)(sharp ? p->sharp_tex[0] : p->back);
+        MSW_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(p->vd, target, p->vpe, &od, ovp), done);
     }
     ID3D11VideoProcessorInputView *iv = NULL;
     MSW_TRY(input_view(p, (ID3D11Texture2D *)frame->texture, frame->index, &iv), done);
 
     RECT src = {0, 0, (LONG)frame->width, (LONG)frame->height};
-    RECT dst = letterbox(frame->width, frame->height, p->w, p->h);
-    RECT all = {0, 0, (LONG)p->w, (LONG)p->h};
+    RECT all = {0, 0, (LONG)ow, (LONG)oh};
+    RECT dst = sharp ? all : letterbox(frame->width, frame->height, p->w, p->h);
     ID3D11VideoContext_VideoProcessorSetStreamSourceRect(p->vc, p->vp, 0, TRUE, &src);
     ID3D11VideoContext_VideoProcessorSetStreamDestRect(p->vc, p->vp, 0, TRUE, &dst);
     ID3D11VideoContext_VideoProcessorSetOutputTargetRect(p->vc, p->vp, TRUE, &all);
@@ -480,7 +545,7 @@ static HRESULT draw_vp(mswc_presenter *p, const mswc_frame *frame) {
     memset(&st, 0, sizeof st);
     st.Enable = TRUE;
     st.pInputSurface = iv;
-    MSW_TRY(ID3D11VideoContext_VideoProcessorBlt(p->vc, p->vp, p->ov, 0, 1, &st), done);
+    MSW_TRY(ID3D11VideoContext_VideoProcessorBlt(p->vc, p->vp, *ovp, 0, 1, &st), done);
 done:
     return hr;
 }
@@ -518,7 +583,9 @@ static HRESULT shader_views(mswc_presenter *p, ID3D11Texture2D *tex, UINT index,
     return S_OK;
 }
 
-static HRESULT draw_shader(mswc_presenter *p, const mswc_frame *frame) {
+/* The video into the back buffer, letterboxed, or with `sharp` into all of the sharp
+ * video texture. */
+static HRESULT draw_shader(mswc_presenter *p, const mswc_frame *frame, int sharp) {
     D3D11_TEXTURE2D_DESC td;
     ID3D11Texture2D_GetDesc((ID3D11Texture2D *)frame->texture, &td);
     srv_entry *e = NULL;
@@ -549,10 +616,11 @@ static HRESULT draw_shader(mswc_presenter *p, const mswc_frame *frame) {
     ID3D11DeviceContext *ctx = p->d3d->context;
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)p->cb, 0, NULL, &k, 0, 0);
 
-    RECT dst = letterbox(frame->width, frame->height, p->w, p->h);
+    RECT all = {0, 0, (LONG)p->sharp_w, (LONG)p->sharp_h};
+    RECT dst = sharp ? all : letterbox(frame->width, frame->height, p->w, p->h);
     D3D11_VIEWPORT vp = {(float)dst.left, (float)dst.top, (float)(dst.right - dst.left), (float)(dst.bottom - dst.top),
                          0, 1};
-    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &p->rtv, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, sharp ? &p->sharp_rtv[0] : &p->rtv, NULL);
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -571,24 +639,172 @@ static HRESULT draw_shader(mswc_presenter *p, const mswc_frame *frame) {
     return S_OK;
 }
 
-static void draw_tiles(mswc_presenter *p, RECT dst) {
+/* A BGRA texture over `dst` of the back buffer with the tile shader; `blend` as the
+ * tile layer (premultiplied), else opaque. */
+static void draw_texture(mswc_presenter *p, RECT dst, ID3D11ShaderResourceView *srv, int blend) {
     ID3D11DeviceContext *ctx = p->d3d->context;
     D3D11_VIEWPORT vp = {(float)dst.left, (float)dst.top, (float)(dst.right - dst.left), (float)(dst.bottom - dst.top),
                          0, 1};
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &p->rtv, NULL);
-    ID3D11DeviceContext_OMSetBlendState(ctx, p->tiles_blend, NULL, 0xffffffffu);
+    ID3D11DeviceContext_OMSetBlendState(ctx, blend ? p->tiles_blend : NULL, NULL, 0xffffffffu);
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(ctx, p->tiles_vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(ctx, p->tiles_ps, NULL, 0);
     ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &p->tiles_sampler);
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &p->tiles_srv);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &srv);
     ID3D11DeviceContext_Draw(ctx, 3, 0);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
     ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xffffffffu);
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
+}
+
+static void draw_tiles(mswc_presenter *p, RECT dst) { draw_texture(p, dst, p->tiles_srv, 1); }
+
+/* ---- Keep-sharp --------------------------------------------------------------- */
+
+void mswc_presenter_set_sharp(mswc_presenter *p, const mswc_sharp_plan *plan) {
+    p->sharp_on = plan && plan->ops && plan->width && plan->height && plan->cols && plan->rows && plan->cell;
+    if (p->sharp_on) p->sharp = *plan;
+}
+
+static HRESULT setup_sharp(mswc_presenter *p) {
+    if (p->sharp_ps) return S_OK;
+    HRESULT hr;
+    /* The tile shader draws the result into the back buffer. */
+    MSW_TRY(setup_tiles(p), done);
+    d3dcompile_fn fn = NULL;
+    ID3DBlob *psb = NULL;
+    MSW_TRY(load_compiler(&fn), done);
+    MSW_TRY(compile(fn, kSharpShader, sizeof kSharpShader - 1, "ps", "ps_4_0", &psb), done);
+    D3D11_BUFFER_DESC bd;
+    memset(&bd, 0, sizeof bd);
+    bd.ByteWidth = sizeof(sharp_consts);
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    hr = ID3D11Device_CreateBuffer(p->d3d->device, &bd, NULL, &p->sharp_cb);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(p->d3d->device, ID3D10Blob_GetBufferPointer(psb),
+                                            ID3D10Blob_GetBufferSize(psb), NULL, &p->sharp_ps);
+    MSW_RELEASE(psb);
+    if (FAILED(hr)) MSW_RELEASE(p->sharp_cb);
+done:
+    return hr;
+}
+
+static HRESULT sharp_targets(mswc_presenter *p) {
+    const mswc_sharp_plan *s = &p->sharp;
+    HRESULT hr = S_OK;
+    int resize = s->width != p->sharp_w || s->height != p->sharp_h || !p->sharp_tex[0];
+    if (resize || s->reset || s->space != p->sharp_space) {
+        if (resize) MSW_RELEASE(p->sharp_ov);
+        for (int i = 0; i < 3; i++) {
+            if (i != 1 && !resize) continue;
+            MSW_RELEASE(p->sharp_srv[i]);
+            MSW_RELEASE(p->sharp_rtv[i]);
+            MSW_RELEASE(p->sharp_tex[i]);
+            D3D11_TEXTURE2D_DESC td;
+            memset(&td, 0, sizeof td);
+            td.Width = s->width;
+            td.Height = s->height;
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            MSW_TRY(ID3D11Device_CreateTexture2D(p->d3d->device, &td, NULL, &p->sharp_tex[i]), fail);
+            MSW_TRY(ID3D11Device_CreateRenderTargetView(p->d3d->device, (ID3D11Resource *)p->sharp_tex[i], NULL,
+                                                        &p->sharp_rtv[i]),
+                    fail);
+            MSW_TRY(ID3D11Device_CreateShaderResourceView(p->d3d->device, (ID3D11Resource *)p->sharp_tex[i], NULL,
+                                                          &p->sharp_srv[i]),
+                    fail);
+        }
+        p->sharp_w = s->width;
+        p->sharp_h = s->height;
+        p->sharp_space = s->space;
+    }
+    if (!p->sharp_ops || s->cols != p->sharp_cols || s->rows != p->sharp_rows) {
+        MSW_RELEASE(p->sharp_ops_srv);
+        MSW_RELEASE(p->sharp_ops);
+        D3D11_TEXTURE2D_DESC td;
+        memset(&td, 0, sizeof td);
+        td.Width = s->cols;
+        td.Height = s->rows;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8_UINT;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        MSW_TRY(ID3D11Device_CreateTexture2D(p->d3d->device, &td, NULL, &p->sharp_ops), fail);
+        MSW_TRY(ID3D11Device_CreateShaderResourceView(p->d3d->device, (ID3D11Resource *)p->sharp_ops, NULL,
+                                                      &p->sharp_ops_srv),
+                fail);
+        p->sharp_cols = s->cols;
+        p->sharp_rows = s->rows;
+    }
+    return S_OK;
+fail:
+    for (int i = 0; i < 3; i++) {
+        MSW_RELEASE(p->sharp_srv[i]);
+        MSW_RELEASE(p->sharp_rtv[i]);
+        MSW_RELEASE(p->sharp_tex[i]);
+    }
+    MSW_RELEASE(p->sharp_ops_srv);
+    MSW_RELEASE(p->sharp_ops);
+    MSW_RELEASE(p->sharp_ov);
+    p->sharp_w = p->sharp_h = 0;
+    return hr;
+}
+
+static void sharp_pass(mswc_presenter *p, int target, UINT mode, ID3D11ShaderResourceView *copy) {
+    ID3D11DeviceContext *ctx = p->d3d->context;
+    const mswc_sharp_plan *s = &p->sharp;
+    sharp_consts k = {s->cell, mode, s->badge ? 1u : 0u, 0, {(float)s->width, (float)s->height, 0, 0}};
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)p->sharp_cb, 0, NULL, &k, 0, 0);
+    D3D11_VIEWPORT vp = {0, 0, (float)s->width, (float)s->height, 0, 1};
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &p->sharp_rtv[target], NULL);
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(ctx, p->tiles_vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, p->sharp_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &p->sharp_cb);
+    ID3D11ShaderResourceView *srv[3] = {p->sharp_srv[0], copy, p->sharp_ops_srv};
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 3, srv);
+    ID3D11DeviceContext_Draw(ctx, 3, 0);
+    ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL};
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 3, none);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
+}
+
+/* The frame through the plan: drawn at the sharp size, COPY cells into the copy, then,
+ * when cells hold or the star shows, composed; the result into the back buffer,
+ * letterboxed (*dst: where). */
+static HRESULT draw_sharp(mswc_presenter *p, const mswc_frame *frame, RECT *dst) {
+    HRESULT hr;
+    const mswc_sharp_plan *s = &p->sharp;
+    MSW_TRY(setup_sharp(p), done);
+    MSW_TRY(sharp_targets(p), done);
+    if (p->use_shader)
+        MSW_TRY(draw_shader(p, frame, 1), done);
+    else
+        MSW_TRY(draw_vp(p, frame, 1), done);
+    ID3D11DeviceContext_UpdateSubresource(p->d3d->context, (ID3D11Resource *)p->sharp_ops, 0, NULL, s->ops, s->cols,
+                                          0);
+    /* The copy is never bound while it is drawn to: the video stands in for it. */
+    if (s->copies) sharp_pass(p, 1, 0, p->sharp_srv[0]);
+    int composed = s->held || s->badge;
+    if (composed) sharp_pass(p, 2, 1, p->sharp_srv[1]);
+    *dst = letterbox(s->width, s->height, p->w, p->h);
+    draw_texture(p, *dst, p->sharp_srv[composed ? 2 : 0], 0);
+    hr = S_OK;
+done:
+    return hr;
 }
 
 msw_hr mswc_presenter_draw(mswc_presenter *p, const mswc_frame *frame) {
@@ -598,11 +814,19 @@ msw_hr mswc_presenter_draw(mswc_presenter *p, const mswc_frame *frame) {
     ID3D11DeviceContext_ClearRenderTargetView(p->d3d->context, p->rtv, black);
 
     if (frame && frame->texture) {
-        if (p->use_shader)
-            MSW_TRY(draw_shader(p, frame), done);
-        else
-            MSW_TRY(draw_vp(p, frame), done);
-        if (p->tiles_on && p->tiles_srv) draw_tiles(p, letterbox(frame->width, frame->height, p->w, p->h));
+        RECT dst = letterbox(frame->width, frame->height, p->w, p->h);
+        int drawn = 0;
+        if (p->sharp_on && !p->sharp_failed) {
+            if (SUCCEEDED(draw_sharp(p, frame, &dst)))
+                drawn = 1;
+            else
+                p->sharp_failed = 1;
+        }
+        if (!drawn && p->use_shader)
+            MSW_TRY(draw_shader(p, frame, 0), done);
+        else if (!drawn)
+            MSW_TRY(draw_vp(p, frame, 0), done);
+        if (p->tiles_on && p->tiles_srv) draw_tiles(p, dst);
     }
 
     if (p->overlay_w && p->overlay_h) {

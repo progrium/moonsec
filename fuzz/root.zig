@@ -39,6 +39,7 @@ pub const harnesses = .{
     .{ "refine_wire", refine.wireMessages },
     .{ "refine_layer", refine.layer },
     .{ "refine_host_acks", refine.hostAcks },
+    .{ "sharp_keeper", refine.keeper },
 };
 
 test {

@@ -64,6 +64,7 @@ TELECONS_API const char *telecons_version_string(void);
 #define TELECONS_FEATURE_WINDOWS 0x0020u        /* sharing one window (telecons_host_config.window) */
 #define TELECONS_FEATURE_APP_BACKEND 0x0040u    /* TELECONS_BACKEND_APP clients: the app decodes and shows the video */
 #define TELECONS_FEATURE_APP_AUDIO 0x0080u      /* TELECONS_CLIENT_APP_AUDIO and telecons_session_read_audio */
+#define TELECONS_FEATURE_KEEP_SHARP 0x0100u     /* TELECONS_CLIENT_KEEP_SHARP and telecons_access_unit.sharp */
 TELECONS_API uint32_t telecons_features(void);
 
 /* ------------------------------------------------------------------------- */
@@ -319,6 +320,7 @@ TELECONS_API telecons_status telecons_host_windows(telecons_host *host, telecons
 #define TELECONS_CLIENT_TILES 0x0020u       /* ask for lossless tiles and draw them over the video (backends whose presenter has a tile layer); on_frame pictures never include them */
 #define TELECONS_CLIENT_NO_GAMEPAD_CHORD 0x0040u /* holding Start + Back does not switch the gamepad mode; only telecons_session_set_gamepad_mode does */
 #define TELECONS_CLIENT_APP_AUDIO 0x0080u   /* TELECONS_BACKEND_APP: ask for the host's audio and hold it for telecons_session_read_audio (TELECONS_FEATURE_APP_AUDIO) */
+#define TELECONS_CLIENT_KEEP_SHARP 0x0100u  /* ask the host for keep-sharp metadata; each access unit then carries a telecons_sharp_plan the app follows (TELECONS_FEATURE_KEEP_SHARP); native backends whose decoder keeps the copy (macOS) follow it themselves, others ignore the flag */
 
 /* A presented picture, for telecons_client_config.on_frame. Valid during the
  * callback only. */
@@ -351,7 +353,39 @@ typedef struct telecons_access_unit {
     telecons_video_format format;
     uint64_t capture_us; /* host clock: when the host captured it */
     int64_t received_us; /* client monotonic clock: when its last packet arrived */
+    /* Added after on_video (read it only when struct_size covers it): with
+     * TELECONS_CLIENT_KEEP_SHARP, what to show for this frame, or NULL (show the video). */
+    const struct telecons_sharp_plan *sharp;
 } telecons_access_unit;
+
+/* Keep-sharp (spec/sharp-v0.md): the app keeps a sharp copy of the picture at the
+ * stream's top size (`width` x `height`, the sharp space) and, per frame, follows `ops`:
+ * one byte per 64x64 cell of that space, row-major (`cols` x `rows`, the last column and
+ * row cut to the size). The video is scaled over the whole space as it is shown.
+ *   TELECONS_SHARP_VIDEO  show the video there
+ *   TELECONS_SHARP_COPY   show the video there and copy it (scaled) into the sharp copy
+ *   TELECONS_SHARP_HOLD   show the sharp copy there instead of the video
+ * After a quality or resolution drop, cells that did not change hold their sharp copy;
+ * the ones that changed come from the new stream. `reset` 1: start a new copy (its size
+ * may differ); every cell copies then. If the app does not show a frame (on_video fails
+ * or returns TELECONS_VIDEO_SKIPPED), the library takes it that nothing was copied.
+ * Valid for the on_video call. */
+#define TELECONS_SHARP_VIDEO 0u
+#define TELECONS_SHARP_COPY 1u
+#define TELECONS_SHARP_HOLD 2u
+typedef struct telecons_sharp_plan {
+    uint32_t space;  /* changes when the copy no longer applies (another display, mode, colour) */
+    uint32_t width;  /* the sharp space, in pixels */
+    uint32_t height;
+    uint32_t cell;   /* 64 */
+    uint32_t cols;
+    uint32_t rows;
+    uint32_t held;   /* cells with TELECONS_SHARP_HOLD: the copy is covering a drop */
+    uint32_t copies; /* cells with TELECONS_SHARP_COPY */
+    uint32_t reset;
+    uint32_t reserved;
+    const uint8_t *ops; /* cols * rows */
+} telecons_sharp_plan;
 
 /* What telecons_client_config.on_video returns. */
 #define TELECONS_VIDEO_SHOWN 0    /* decoded and handed to the screen */

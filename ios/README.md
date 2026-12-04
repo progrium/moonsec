@@ -153,6 +153,30 @@ custom renderer). An iOS system backend can still come later for lower present l
   up to 60 s on its own ("Reconnect" in spec/c-abi-v1.md), and after that
   `SESSION_ENDED` returns to the connect screen.
 
+## Keep-sharp
+
+Both apps ask for keep-sharp ([spec/sharp-v0.md](../spec/sharp-v0.md),
+`TELECONS_CLIENT_KEEP_SHARP`) when the device has Metal. `SharpKeeper` keeps a sharp copy of
+the picture at the stream's top size as two GPU textures (the NV12 Y and CbCr planes), and
+follows each frame's `telecons_sharp_plan`:
+
+- `COPY` cells: a compute pass scales the decoded planes into the copy (bilinear when the
+  stream is on a lower rung).
+- When any cell is `HOLD`: a second pass writes an NV12 buffer at the top size, the held
+  cells from the copy and the rest from the scaled video, and that buffer goes to the
+  display layer instead of the decoded one (with its colour attachments). Planes are
+  copied as they are, so held and live cells convert to RGB the same way.
+- Otherwise the decoded picture is shown as before; only the copy pass runs.
+
+It waits for the GPU each frame (about a millisecond) so the copy is current before the
+next plan. While cells are held a small sparkle badge shows in the top right corner of the
+picture, and stays 1.5 s after the hold ends, so a drop the copy covered is visible.
+
+**Untested**: written without a Mac. Not compiled, not run. Expect bridging fixes around
+`telecons_sharp_plan.ops` and the Metal source string on the first build, and check on a
+device that held cells line up with live ones (no seam at cell edges) and that the badge
+appears when the stream drops a rung (`telecons share -v` logs the ladder step).
+
 ## Apple TV
 
 [TeleconsTV.swift](TeleconsTV.swift) is the same client with TV input. On a TV the input

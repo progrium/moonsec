@@ -145,6 +145,9 @@ pub const MultiHost = struct {
     actions: std.Deque(Pending) = .empty,
     /// Lossless tiles: one engine for the one encode; every member's peer sends from it.
     tiles: ?*core.refine.Engine = null,
+    /// Keep-sharp: one tracker for the one encode (core/sharp). The multi host keeps one
+    /// size, so its space never changes.
+    sharp: ?*core.sharp.Tracker = null,
     stats: Stats = .{},
 
     pub fn init(gpa: std.mem.Allocator, cfg: Config) !MultiHost {
@@ -164,8 +167,20 @@ pub const MultiHost = struct {
             e.* = try core.refine.Engine.init(gpa, c.session.tile_engine, c.session.width, c.session.height, 0);
             engine = e;
         }
+        errdefer if (engine) |e| {
+            e.deinit();
+            gpa.destroy(e);
+        };
+        var tracker: ?*core.sharp.Tracker = null;
+        if (c.session.sharp) {
+            const t = try gpa.create(core.sharp.Tracker);
+            errdefer gpa.destroy(t);
+            t.* = try core.sharp.Tracker.init(gpa, c.session.width, c.session.height);
+            tracker = t;
+        }
         return .{
             .tiles = engine,
+            .sharp = tracker,
             .gpa = gpa,
             .cfg = c,
             .rec = rec,
@@ -192,6 +207,10 @@ pub const MultiHost = struct {
             e.deinit();
             m.gpa.destroy(e);
         }
+        if (m.sharp) |t| {
+            t.deinit();
+            m.gpa.destroy(t);
+        }
     }
 
     /// A client the host admitted (the allowlist said yes, and whether it may control).
@@ -212,6 +231,7 @@ pub const MultiHost = struct {
         if (!m.cfg.intersect_acks) peer.s.join = null;
         // A joiner gets the cached tiles of still cells right away.
         peer.s.setTileEngine(m.tiles);
+        peer.s.setSharpTracker(m.sharp);
         peer.s.next_frame_id = m.next_frame_id;
         peer.s.bitrate_bps = m.bitrate_bps;
         peer.s.codec = m.codec;
@@ -548,6 +568,7 @@ pub const MultiHost = struct {
         const id = m.next_frame_id;
         if (m.tiles) |e| e.commit(id);
         const flags = m.rec.onEncoded(id, ef.ltr_token, ef.keyframe);
+        if (m.sharp) |t| host_session.commitSharp(t, id, flags, ef, m.bitrate_bps, m.cfg.session.fps, m.cfg.session.width, m.cfg.session.height);
         m.next_frame_id +%= 1;
         var required: u32 = 0;
         var window: u32 = 0;
@@ -656,6 +677,7 @@ pub const MultiHostApp = struct {
                 .pause_on_stall = o.pause_on_stall,
                 .tiles = o.tiles,
                 .tile_engine = o.tile_engine,
+                .sharp = o.sharp,
             },
             .roster = mo.roster,
             .rate = mo.rate,
@@ -730,9 +752,10 @@ pub const MultiHostApp = struct {
 
     /// One encode of a captured frame; the lock, if any, is taken around the session calls.
     fn encodeOne(a: *MultiHostApp, f: *const api.CapturedFrame, lock: ?apps.Lock) void {
-        const dmg = if (a.m.tiles != null) a.tiles.damage(a.m.gpa, f) else null;
+        const dmg = if (a.m.tiles != null or a.m.sharp != null) a.tiles.damage(a.m.gpa, f) else null;
         if (lock) |l| l.lock();
         if (a.m.tiles) |e| e.capture(dmg);
+        if (a.m.sharp) |t| t.observe(f.image.width, f.image.height, dmg);
         const live = a.m.streaming();
         const change = if (live) a.m.takeFormat() else null;
         const bitrate = a.m.bitrate_bps;

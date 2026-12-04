@@ -278,7 +278,7 @@ pub fn macosClientModuleWith(b: *std.Build, target: std.Build.ResolvedTarget, op
         m.addIncludePath(b.path("platform/client/macos"));
         m.addCSourceFiles(.{
             .root = b.path("platform/client/macos"),
-            .files = &.{ "macc_window.m", "macc_decode.m", "macc_present.m", "macc_audio.m" },
+            .files = &.{ "macc_window.m", "macc_decode.m", "macc_sharp.m", "macc_present.m", "macc_audio.m" },
             .flags = macos_objc_flags,
         });
         for ([_][]const u8{

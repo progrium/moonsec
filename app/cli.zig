@@ -69,7 +69,7 @@ pub const help_text =
     \\  --codec auto|h264|hevc|av1  preferred codec (default: auto)
     \\  --fps N  --size WxH  --bitrate BPS   start values (default: 60, the display's size, 10 Mbit/s)
     \\  --yuv444  --ten-bit  --no-hdr        format preferences when the client decodes them
-    \\  --no-sharp-text           no lossless tiles for still text
+    \\  --no-sharp-text           no lossless tiles or keep-sharp metadata for still text
     \\  --no-adapt                fixed bitrate and loss handling instead of adapting to the link
     \\  --game                    latency first: ~30% less bitrate for ~40% less frame delay
     \\  --no-audio  --no-clipboard
@@ -1380,7 +1380,7 @@ fn connect(ctx: *Ctx, t: Target) !bool {
     if (!o.audio) flags |= c.TELECONS_CLIENT_NO_AUDIO;
     if (o.view_only or o.backend == .synthetic) flags |= c.TELECONS_CLIENT_NO_OS_INPUT;
     if (o.fullscreen) flags |= c.TELECONS_CLIENT_FULLSCREEN;
-    if (o.sharp_text) flags |= c.TELECONS_CLIENT_TILES;
+    if (o.sharp_text) flags |= c.TELECONS_CLIENT_TILES | c.TELECONS_CLIENT_KEEP_SHARP;
     if (!o.gamepad_chord) flags |= c.TELECONS_CLIENT_NO_GAMEPAD_CHORD;
     const client = try newClient(ctx, flags) orelse return false;
     defer abi.telecons_client_destroy(client);

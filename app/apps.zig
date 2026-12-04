@@ -96,6 +96,9 @@ pub const HostOptions = struct {
     /// Send lossless tiles of still cells to clients that ask (core/refine).
     tiles: bool = false,
     tile_engine: core.refine.host.Config = .{},
+    /// Send keep-sharp metadata to clients that ask (core/sharp): they hold a sharp copy
+    /// of unchanged cells through quality and resolution drops.
+    sharp: bool = false,
     /// Regional refine (core/qpmap): QP maps on still blocks when the encoder takes them.
     qp_refine: bool = true,
     qp_refine_cfg: core.qpmap.Config = .{},
@@ -149,6 +152,79 @@ pub const TileReader = struct {
             e.offer(c, &t.buf, @as(usize, r.w) * 4);
             t.stats.reads += 1;
         }
+    }
+};
+
+/// Keep-sharp across a rate-ladder step (core/sharp): capture restarts at the new size and
+/// can't say what changed meanwhile, so the last picture before the step and the first
+/// after it are compared block by block in the sharp space (`core.sharp.host.Signature`).
+pub const SharpBridge = struct {
+    before: ?core.sharp.host.Signature = null,
+    pending: bool = false,
+    bits: [core.sharp.wire.bytesFor(core.sharp.wire.max_cells)]u8 = undefined,
+    stats: struct { signed: u64 = 0, bridged: u64 = 0, failed: u64 = 0 } = .{},
+
+    pub fn deinit(b: *SharpBridge) void {
+        if (b.before) |*s| s.deinit();
+        b.before = null;
+    }
+
+    /// Before the step's capture restart: sign the last captured picture.
+    pub fn beforeStep(b: *SharpBridge, gpa: std.mem.Allocator, cap: api.Capture, t: *const core.sharp.Tracker) void {
+        b.deinit();
+        b.pending = false;
+        if (!t.usable()) return;
+        const f = (cap.repeatLast() catch null) orelse return;
+        defer cap.release(&f);
+        b.before = sign(gpa, cap, &f, t.width, t.height) catch {
+            b.stats.failed += 1;
+            return;
+        };
+        b.stats.signed += 1;
+        b.pending = true;
+    }
+
+    /// True while the next captured frame is the first after a step: hand it to `afterStep`
+    /// instead of `Tracker.observe`.
+    pub fn due(b: *const SharpBridge) bool {
+        return b.pending;
+    }
+
+    /// The first frame after the restart: the cells that changed across it go to the
+    /// tracker. Anything that can't be compared counts as every cell changed.
+    pub fn afterStep(b: *SharpBridge, gpa: std.mem.Allocator, cap: api.Capture, f: *const api.CapturedFrame, t: *core.sharp.Tracker) void {
+        b.pending = false;
+        defer b.deinit();
+        const before = if (b.before) |*s| s else return t.markAll();
+        if (before.width != t.width or before.height != t.height) return t.markAll();
+        var after = sign(gpa, cap, f, t.width, t.height) catch {
+            b.stats.failed += 1;
+            return t.markAll();
+        };
+        defer after.deinit();
+        const nb = core.sharp.wire.bytesFor(t.cells);
+        before.diff(&after, b.bits[0..nb]);
+        t.bridge(b.bits[0..nb]);
+        b.stats.bridged += 1;
+    }
+
+    fn sign(gpa: std.mem.Allocator, cap: api.Capture, f: *const api.CapturedFrame, w: u32, h: u32) !core.sharp.host.Signature {
+        if (f.image.color == .hdr10) return error.Unsupported;
+        const fw = f.image.width;
+        const fh = f.image.height;
+        if (fw == 0 or fh == 0) return error.Unsupported;
+        var s = try core.sharp.host.Signature.init(gpa, w, h);
+        errdefer s.deinit();
+        const strip = 16;
+        const buf = try gpa.alloc(u8, @as(usize, fw) * 4 * strip);
+        defer gpa.free(buf);
+        var y: u32 = 0;
+        while (y < fh) : (y += strip) {
+            const n = @min(strip, fh - y);
+            try cap.readRect(f, .{ .x = 0, .y = y, .w = fw, .h = n }, buf);
+            s.addRows(fw, fh, y, n, buf, @as(usize, fw) * 4);
+        }
+        return s;
     }
 };
 
@@ -245,6 +321,7 @@ pub const HostApp = struct {
     cap: struct { width: u32 = 0, height: u32 = 0, fps: u32 = 0 } = .{},
     next_display_poll: Micros = 0,
     tiles: TileReader = .{},
+    sharp: SharpBridge = .{},
     refiner: Refiner,
     stats: struct { capture_timeouts: u64 = 0, encode_errors: u64 = 0, inject_errors: u64 = 0, reconfigure_errors: u64 = 0 } = .{},
 
@@ -291,6 +368,7 @@ pub const HostApp = struct {
             .control = .{ .perms = o.perms },
             .tiles = o.tiles,
             .tile_engine = o.tile_engine,
+            .sharp = o.sharp,
         }, p);
         var dl: [core.display.DisplayList.max_displays]api.DisplayInfo = undefined;
         if (be.capture.displays(&dl)) |n| s.setDisplays(dl[0..n], be.clock.now()) else |_| {}
@@ -307,6 +385,7 @@ pub const HostApp = struct {
 
     pub fn deinit(a: *HostApp) void {
         a.tiles.deinit();
+        a.sharp.deinit();
         a.be.capture.stop();
         if (a.audio) |au| au.deinit();
         a.qp.deinit();
@@ -359,7 +438,15 @@ pub const HostApp = struct {
                 return;
             }
         }
-        const dmg = if (a.opts.tiles) a.tiles.damage(a.s.gpa, f) else null;
+        const dmg = if (a.opts.tiles or a.opts.sharp) a.tiles.damage(a.s.gpa, f) else null;
+        // The first frame after a ladder step: what changed across the restart.
+        const bridging = !f.repeat and a.sharp.due();
+        if (bridging) {
+            if (lock) |l| l.lock();
+            const t = a.s.sharpTracker();
+            if (lock) |l| l.unlock();
+            if (t) |tr| a.sharp.afterStep(a.s.gpa, a.be.capture, f, tr) else a.sharp.pending = false;
+        }
         if (lock) |l| l.lock();
         const live = a.s.streaming();
         const change = if (live) a.s.takeFormat() else null;
@@ -367,6 +454,7 @@ pub const HostApp = struct {
         var params = if (live) a.s.encodeParams() else api.EncodeParams{};
         const qp_ok = live and a.opts.qp_refine and a.s.refineOk(a.be.clock.now());
         if (a.s.tileEngine()) |e| e.capture(dmg);
+        if (!bridging) if (a.s.sharpTracker()) |t| t.observe(f.image.width, f.image.height, dmg);
         if (lock) |l| l.unlock();
         // Regional refine sees every frame's damage, streamed or not. A codec change
         // below changes the caps' block size, which starts the ledger over next frame.
@@ -520,8 +608,14 @@ pub const HostApp = struct {
         // The ladder's top rung is the capture's top size; anything below it is scaled.
         const top = a.s.ladder.rungs[0];
         const native = r.width == top.width and r.height == top.height and a.cap.width == 0 and a.cap.height == 0;
+        if (lock) |l| l.lock();
+        const tracker = a.s.sharpTracker();
+        if (lock) |l| l.unlock();
+        // The tracker is only touched on this (the encode) thread outside the lock.
+        if (tracker) |t| a.sharp.beforeStep(a.s.gpa, a.be.capture, t);
         const sz = a.restart(a.display, if (native) 0 else r.width, if (native) 0 else r.height, r.fps) catch {
             a.stats.reconfigure_errors += 1;
+            a.sharp.pending = false;
             return;
         };
         if (lock) |l| l.lock();
@@ -653,6 +747,8 @@ pub const ClientApp = struct {
         cfg.display = be.display;
         // Tiles only where the presenter can composite them.
         cfg.tiles = cfg.tiles and be.presenter.hasTiles();
+        // Keep-sharp only where the decoder (an app's) keeps the copy.
+        cfg.sharp = cfg.sharp and caps.sharp;
         var au: ?*ClientAudio = null;
         if (o.audio) if (be.audio) |sink| {
             au = try ClientAudio.init(gpa, sink);
@@ -738,17 +834,28 @@ pub const ClientApp = struct {
             a.next_overlay = now + a.opts.overlay_interval_us;
         }
         const ov = a.overlay;
+        var au = au_ orelse {
+            if (lock) |l| l.unlock();
+            return false;
+        };
+        const plan = a.s.sharpPlan(au.frame_id);
         if (lock) |l| l.unlock();
-        const au = au_ orelse return false;
+        if (plan) |*p| au.sharp = p;
         const r = a.be.decoder.decode(&au);
         const decoded_at = a.be.clock.now();
         const df = r catch {
             a.stats.decode_errors += 1;
             if (lock) |l| l.lock();
             a.s.onDecoded(au.frame_id, false, decoded_at);
+            a.s.sharpUndo();
             if (lock) |l| l.unlock();
             return true;
-        } orelse return true;
+        } orelse {
+            if (lock) |l| l.lock();
+            a.s.sharpUndo();
+            if (lock) |l| l.unlock();
+            return true;
+        };
         defer a.be.decoder.release(&df);
         if (lock) |l| l.lock();
         const tu = a.s.tilePresent(au.frame_id);

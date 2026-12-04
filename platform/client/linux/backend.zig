@@ -26,6 +26,7 @@
 
 const std = @import("std");
 const api = @import("platform");
+const core = @import("core");
 const overlay = @import("client_overlay");
 const synthetic = @import("synthetic");
 pub const evdev = @import("evdev.zig");
@@ -106,7 +107,8 @@ pub const Decoder = struct {
     pass_out: bool = false,
 
     pub fn caps(d: *Decoder) api.DecoderCaps {
-        return .{ .codecs = d.codecs, .gpu_output = true, .cpu_output = true, .coded = probeFormats(d.codecs, d.pass.formats) };
+        // Keep-sharp: the plan goes on with the frame and the presenter follows it.
+        return .{ .codecs = d.codecs, .gpu_output = true, .cpu_output = true, .sharp = true, .coded = probeFormats(d.codecs, d.pass.formats) };
     }
 
     pub fn configure(d: *Decoder, cfg: api.DecoderConfig) api.Error!void {
@@ -135,8 +137,9 @@ pub const Decoder = struct {
         std.debug.assert(d.held == null and !d.pass_out); // release before the next decode
         if (au.codec != d.codec) return error.Unsupported;
         if (d.codec == .passthrough) {
-            const f = try d.pass.decode(au) orelse return null;
+            var f = try d.pass.decode(au) orelse return null;
             d.pass_out = true;
+            f.sharp = au.sharp;
             return f;
         }
         const h = d.dec orelse return error.BackendFailed;
@@ -168,6 +171,7 @@ pub const Decoder = struct {
                 .gpu = &d.held.?,
             },
             .decoded_us = nowUs(),
+            .sharp = au.sharp,
         };
     }
 
@@ -242,6 +246,8 @@ pub const Presenter = struct {
     fps: ?f32 = null,
     /// Told each picture's size, so input maps the cursor onto it.
     letterbox: ?*api.Letterbox = null,
+    /// Until when the keep-sharp star shows: while cells hold and 1.5 s after.
+    badge_until: api.Micros = 0,
 
     pub fn configure(p: *Presenter, cfg: api.PresenterConfig) api.Error!void {
         p.mode = cfg.mode;
@@ -285,16 +291,43 @@ pub const Presenter = struct {
         } else return error.Unsupported;
         f.width = img.width;
         f.height = img.height;
-        if (p.letterbox) |l| l.setPicture(img.width, img.height);
+        const size = p.keepSharp(frame.sharp) orelse [2]u32{ img.width, img.height };
+        if (p.letterbox) |l| l.setPicture(size[0], size[1]);
 
         try ok("draw", c.mlc_window_draw(p.window, &f));
-        if (p.verify) p.verifyPattern(img.width, img.height);
+        if (p.verify) p.verifyPattern(size[0], size[1]);
         try ok("overlay", c.mlc_window_draw_overlay(p.window));
         try ok("present", c.mlc_window_present(p.window));
         const now = nowUs();
         p.countFrame(now);
         p.stats.presents += 1;
         return .{ .presented_us = now };
+    }
+
+    /// Hands the frame's keep-sharp plan to the window for the next draw; the size the
+    /// picture is then drawn at (the sharp size), or null without a plan.
+    fn keepSharp(p: *Presenter, plan: ?*const api.SharpPlan) ?[2]u32 {
+        const sp = plan orelse {
+            c.mlc_window_set_sharp(p.window, null);
+            return null;
+        };
+        const now = nowUs();
+        if (sp.held > 0) p.badge_until = now + 1_500_000;
+        const m: c.mlc_sharp_plan = .{
+            .space = sp.space,
+            .width = sp.width,
+            .height = sp.height,
+            .cell = core.sharp.wire.cell_size,
+            .cols = sp.cols,
+            .rows = sp.rows,
+            .held = sp.held,
+            .copies = sp.copies,
+            .reset = @intFromBool(sp.reset),
+            .badge = @intFromBool(now < p.badge_until),
+            .ops = sp.ops.ptr,
+        };
+        c.mlc_window_set_sharp(p.window, &m);
+        return .{ sp.width, sp.height };
     }
 
     /// Lossless tiles (see `api.Presenter.VTable.tiles`): the ops go to the GL tile

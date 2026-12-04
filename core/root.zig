@@ -52,6 +52,9 @@ pub const qpmap = @import("qpmap/root.zig");
 /// Idle refinement: low-QP refine steps when the screen goes still (core/still).
 pub const still = @import("still/root.zig");
 
+/// Keep-sharp: the client holds a sharp copy through quality and resolution drops.
+pub const sharp = @import("sharp/root.zig");
+
 /// Per-frame stage timing and rolling stats for the latency overlay.
 pub const telemetry = @import("telemetry/root.zig");
 

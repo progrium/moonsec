@@ -438,6 +438,15 @@ a config whose `struct_size` ends before them is still taken, with both NULL.
   last read's size, so whatever period the device uses plays without gaps. A reader
   that falls more than 100 ms behind skips to the newest audio. Without the flag the host
   is not asked for audio, as before. Stop reading before `telecons_session_release`.
+- Keep-sharp (`TELECONS_FEATURE_KEEP_SHARP`): with `TELECONS_CLIENT_KEEP_SHARP` the client
+  asks the host for keep-sharp metadata ([sharp-v0.md](sharp-v0.md)), and each access unit
+  carries `sharp`, a `telecons_sharp_plan`: per 64×64 cell of the stream's top size, show
+  the video, show and copy it into the app's sharp copy, or show the copy. The field came
+  later than `on_video`, at the end of `telecons_access_unit`: read it only when
+  `struct_size` covers it.
+  A frame the app fails or skips counts as not copied.
+  With a native backend the flag asks for the same metadata only where the backend's
+  decoder keeps the copy itself (macOS, in Metal); elsewhere it is ignored.
 - Telemetry (after 1.0, at the struct's end): `audio` (1 when this side has an audio
   stage), `audio_frames` (host: Opus frames sent; client: decoded), `audio_packets`
   (host: sent; client: received), `audio_errors`, and `audio_played` (frames

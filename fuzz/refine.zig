@@ -290,3 +290,106 @@ test "refine_layer" {
 test "refine_host_acks" {
     try c.fuzz("refine_host_acks", hostAcks, hostSeeds);
 }
+
+// --- keep-sharp (core/sharp) ----------------------------------------------
+
+const sharp = core.sharp;
+
+const KeepOp = enum(u8) { message, sent, present, undo, _ };
+
+/// The client's keeper fed any refine datagrams (raw bytes, or real messages of a host
+/// tracker fed any damage) and presents in any order: a message that decodes encodes again
+/// the same; every plan's ops are in range and as many as its grid; a cell never holds
+/// unless the copy took it since the last reset.
+pub fn keeper(gpa: std.mem.Allocator, s: *c.Smith) !void {
+    var bounded: c.Bounded = .{ .child = gpa, .limit = 8 << 20 };
+    const a = bounded.allocator();
+    var k = sharp.Keeper.init(a, .{ .settle = s.valueRangeAtMost(u8, 0, 4) }) catch return;
+    defer k.deinit();
+    var t = sharp.Tracker.init(a, 320, 200) catch return;
+    defer t.deinit();
+    var frame: u32 = s.value(u32);
+    var copied: [sharp.wire.max_cells]bool = @splat(false);
+    var space: ?u32 = null;
+    var in: [1500]u8 = undefined;
+    while (!s.eosWeightedSimple(64, 1)) switch (s.value(KeepOp)) {
+        .message => {
+            const b = c.bytes(s, &in);
+            var fo: [sharp.wire.max_frames]sharp.wire.Frame = undefined;
+            var st: [sharp.wire.max_frames][sharp.wire.bytesFor(sharp.wire.max_cells)]u8 = undefined;
+            var bo: [sharp.wire.max_frames][]u8 = .{ &st[0], &st[1], &st[2] };
+            if (sharp.wire.Sharp.decode(b, &fo, &bo)) |m| {
+                var out: [1500]u8 = undefined;
+                const e = try m.encode(&out);
+                var fo2: [sharp.wire.max_frames]sharp.wire.Frame = undefined;
+                var st2: [sharp.wire.max_frames][sharp.wire.bytesFor(sharp.wire.max_cells)]u8 = undefined;
+                var bo2: [sharp.wire.max_frames][]u8 = .{ &st2[0], &st2[1], &st2[2] };
+                const m2 = try sharp.wire.Sharp.decode(e, &fo2, &bo2);
+                try c.expect(m.space == m2.space and m.frame_id == m2.frame_id and m.width == m2.width and m.height == m2.height and m.frames.len == m2.frames.len);
+                for (m.frames, m2.frames) |x, y| {
+                    try c.expect(x.quality == y.quality and @as(u8, @bitCast(x.flags)) == @as(u8, @bitCast(y.flags)));
+                    if (!x.flags.all) try c.expectEqualBytes(x.bits, y.bits);
+                }
+            } else |_| {}
+            k.onMessage(b);
+        },
+        .sent => {
+            // A real frame from the host side: some damage, a kind and a quality.
+            const n = s.valueRangeAtMost(u8, 0, 3);
+            var rects: [3]core.damage.Rect = undefined;
+            for (rects[0..n]) |*r| r.* = .{ .x = s.valueRangeAtMost(u32, 0, 330), .y = s.valueRangeAtMost(u32, 0, 210), .w = s.valueRangeAtMost(u32, 0, 80), .h = s.valueRangeAtMost(u32, 0, 80) };
+            const fw: u32 = if (s.value(bool)) 320 else 160;
+            t.observe(fw, fw * 200 / 320, if (s.value(bool)) rects[0..n] else null);
+            frame +%= 1;
+            t.commit(frame, s.valueRangeAtMost(u8, 1, 255), @bitCast(s.value(u8) & 0b111));
+            var out: [1500]u8 = undefined;
+            if (t.message(frame, &out)) |m| k.onMessage(m);
+        },
+        .present => {
+            const id = frame -% s.valueRangeAtMost(u32, 0, 2);
+            const p = k.plan(id) orelse continue;
+            try c.expect(p.ops.len == p.cols * p.rows and p.cols * p.rows == sharp.wire.cellsFor(p.width, p.height));
+            if (p.reset or space == null or space.? != p.space) @memset(&copied, false);
+            space = p.space;
+            var held: u32 = 0;
+            for (p.ops, 0..) |op, i| {
+                try c.expect(op <= @backingInt(sharp.client.Op.hold));
+                if (op == @backingInt(sharp.client.Op.copy)) copied[i] = true;
+                if (op == @backingInt(sharp.client.Op.hold)) {
+                    try c.expect(copied[i]);
+                    held += 1;
+                }
+            }
+            try c.expect(held == p.held);
+        },
+        .undo => k.undo(),
+        _ => {},
+    };
+}
+
+fn keeperSeeds(ss: *c.Seeds) void {
+    const sd = ss.new();
+    sd.int(@as(u8, 2));
+    sd.int(@as(u32, 0xffff_fffd));
+    for (0..4) |i| {
+        sd.eos(false);
+        sd.int(KeepOp.sent);
+        sd.int(@as(u8, 1));
+        sd.int(@as(u32, 10));
+        sd.int(@as(u32, 10));
+        sd.int(@as(u32, 20));
+        sd.int(@as(u32, 20));
+        sd.int(true);
+        sd.int(true);
+        sd.int(@as(u8, if (i == 2) 50 else 150));
+        sd.int(@as(u8, if (i == 2) 1 else 0));
+        sd.eos(false);
+        sd.int(KeepOp.present);
+        sd.int(@as(u32, 0));
+    }
+    sd.eos(true);
+}
+
+test "sharp_keeper" {
+    try c.fuzz("sharp_keeper", keeper, keeperSeeds);
+}

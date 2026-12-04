@@ -117,6 +117,16 @@ struct mlc_window {
     uint8_t *zeros;
     size_t zeros_len;
     GLuint vao;
+    /* Keep-sharp (mlc_window_set_sharp): the plan for the next draw, and at the sharp
+     * size the video drawn as RGB (sharp_tex[0]), the sharp copy ([1]) and the composed
+     * picture ([2]), each with its framebuffer; the plan's ops as an R8 texture. */
+    int sharp_on;
+    mlc_sharp_plan sharp;
+    GLuint prog_sharp;
+    GLint sharp_video, sharp_copy, sharp_ops, sharp_mode, sharp_cell, sharp_badge, sharp_size, sharp_rect;
+    GLint rgb_rgba;
+    GLuint sharp_tex[3], sharp_fbo[3], sharp_ops_tex;
+    uint32_t sharp_w, sharp_h, sharp_space;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -347,17 +357,49 @@ static const char *fs_yuv_src =
     "  color = vec4(rgb, 1.0);\n"
     "}\n";
 
-/* BGRA bytes uploaded as RGBA: swizzle back. `blend` keeps alpha (the overlay). */
+/* BGRA bytes uploaded as RGBA: swizzle back (unless rgba_, a texture we drew). `blend`
+ * keeps alpha (the overlay). */
 static const char *fs_rgb_src =
     "#version 300 es\n"
     "precision mediump float;\n"
     "uniform sampler2D tex0;\n"
     "uniform int blend;\n"
+    "uniform int rgba_;\n"
     "in vec2 uv;\n"
     "out vec4 color;\n"
     "void main() {\n"
-    "  vec4 t = texture(tex0, uv).bgra;\n"
+    "  vec4 t = rgba_ == 1 ? texture(tex0, uv) : texture(tex0, uv).bgra;\n"
     "  color = blend == 1 ? t : vec4(t.rgb, 1.0);\n"
+    "}\n";
+
+/* Keep-sharp, at the sharp size (row 0 the picture's top), one texel per pixel.
+ * mode_ 0: the video into the copy in COPY cells (others discarded).
+ * mode_ 1: what to show: the copy in HOLD cells, the video elsewhere; with badge_, a
+ * small four-point star (white on a dark rim) near the top right corner. */
+static const char *fs_sharp_src =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "uniform sampler2D video, copy, ops;\n"
+    "uniform int mode_, cell_, badge_;\n"
+    "uniform vec2 size_;\n"
+    "out vec4 color;\n"
+    "void main() {\n"
+    "  ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "  ivec2 c = min(p / cell_, textureSize(ops, 0) - 1);\n"
+    "  int op = int(texelFetch(ops, c, 0).r * 255.0 + 0.5);\n"
+    "  if (mode_ == 0) {\n"
+    "    if (op != 1) discard;\n"
+    "    color = texelFetch(video, p, 0);\n"
+    "    return;\n"
+    "  }\n"
+    "  if (badge_ == 1) {\n"
+    "    float r = max(10.0, size_.y * 0.022);\n"
+    "    vec2 d = abs(vec2(p) + 0.5 - vec2(size_.x - 1.8 * r, 1.8 * r)) / r;\n"
+    "    float s = sqrt(d.x) + sqrt(d.y);\n"
+    "    if (s < 1.0) { color = vec4(1.0); return; }\n"
+    "    if (s < 1.3) { color = vec4(0.06, 0.06, 0.06, 1.0); return; }\n"
+    "  }\n"
+    "  color = op == 2 ? texelFetch(copy, p, 0) : texelFetch(video, p, 0);\n"
     "}\n";
 
 static GLuint compile(GLenum type, const char *src) {
@@ -416,7 +458,23 @@ static int make_current(mlc_window *w) {
 static int gl_init(mlc_window *w) {
     w->prog_yuv = link_program(fs_yuv_src);
     w->prog_rgb = link_program(fs_rgb_src);
-    if (!w->prog_yuv || !w->prog_rgb) return MLC_E_FAIL;
+    w->prog_sharp = link_program(fs_sharp_src);
+    if (!w->prog_yuv || !w->prog_rgb || !w->prog_sharp) return MLC_E_FAIL;
+    w->rgb_rgba = glGetUniformLocation(w->prog_rgb, "rgba_");
+    w->sharp_video = glGetUniformLocation(w->prog_sharp, "video");
+    w->sharp_copy = glGetUniformLocation(w->prog_sharp, "copy");
+    w->sharp_ops = glGetUniformLocation(w->prog_sharp, "ops");
+    w->sharp_mode = glGetUniformLocation(w->prog_sharp, "mode_");
+    w->sharp_cell = glGetUniformLocation(w->prog_sharp, "cell_");
+    w->sharp_badge = glGetUniformLocation(w->prog_sharp, "badge_");
+    w->sharp_size = glGetUniformLocation(w->prog_sharp, "size_");
+    w->sharp_rect = glGetUniformLocation(w->prog_sharp, "rect");
+    glGenTextures(3, w->sharp_tex);
+    glGenFramebuffers(3, w->sharp_fbo);
+    glGenTextures(1, &w->sharp_ops_tex);
+    glBindTexture(GL_TEXTURE_2D, w->sharp_ops_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     static const char *names[3] = {"tex0", "tex1", "tex2"};
     for (int i = 0; i < 3; i++) w->yuv_tex[i] = glGetUniformLocation(w->prog_yuv, names[i]);
     w->yuv_layout = glGetUniformLocation(w->prog_yuv, "layout_");
@@ -568,6 +626,10 @@ void mlc_window_destroy(mlc_window *w) {
             glDeleteTextures(3, w->tex);
             glDeleteTextures(1, &w->overlay_tex);
             glDeleteTextures(1, &w->tiles_tex);
+            glDeleteTextures(3, w->sharp_tex);
+            glDeleteTextures(1, &w->sharp_ops_tex);
+            glDeleteFramebuffers(3, w->sharp_fbo);
+            if (w->prog_sharp) glDeleteProgram(w->prog_sharp);
             if (w->prog_yuv) glDeleteProgram(w->prog_yuv);
             if (w->prog_rgb) glDeleteProgram(w->prog_rgb);
             if (w->vao) glDeleteVertexArrays(1, &w->vao);
@@ -746,6 +808,8 @@ static void letterbox(const mlc_window *w, uint32_t fw, uint32_t fh, float rect[
 
 static int draw_dmabuf(mlc_window *w, const mlc_frame *f, EGLImageKHR images[2]);
 static void draw_tiles(mlc_window *w, const float rect[4]);
+static int draw_frame(mlc_window *w, const mlc_frame *f, EGLImageKHR images[2], const float rect[4]);
+static int draw_sharp(mlc_window *w, const mlc_frame *f, EGLImageKHR images[2], float rect[4]);
 
 /* Column-major YUV -> RGB for the shader, after subtracting `offset`. */
 static void yuv_matrix(const mlc_frame *f, float m[9], float off[3]) {
@@ -783,7 +847,28 @@ int mlc_window_draw(mlc_window *w, const mlc_frame *f) {
 
     if (f && f->kind != MLC_FRAME_NONE) {
         float rect[4];
-        letterbox(w, f->width, f->height, rect);
+        if (w->sharp_on) {
+            rc = draw_sharp(w, f, images, rect);
+        } else {
+            letterbox(w, f->width, f->height, rect);
+            rc = draw_frame(w, f, images, rect);
+        }
+        if (rc) goto out;
+        draw_tiles(w, rect);
+    }
+
+out:
+    for (int i = 0; i < 2; i++)
+        if (images[i] != EGL_NO_IMAGE_KHR) w->destroy_image(w->egl_display, images[i]);
+    if (rc) return rc;
+    GLenum err = glGetError();
+    return err == GL_NO_ERROR ? MLC_OK : mlc_fail(MLC_E_FAIL, "draw: GL error 0x%x", err);
+}
+
+/* Draws the picture into `rect` (clip space) of the bound framebuffer. */
+static int draw_frame(mlc_window *w, const mlc_frame *f, EGLImageKHR images[2], const float rect[4]) {
+    int rc = MLC_OK;
+    {
         uint32_t cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
         if (f->kind == MLC_FRAME_I444) cw = f->width, ch = f->height;
         int deep = f->bit_depth > 8;
@@ -842,13 +927,8 @@ int mlc_window_draw(mlc_window *w, const mlc_frame *f) {
         default:
             return mlc_fail(MLC_E_UNSUPPORTED, "frame kind %u", f->kind);
         }
-        draw_tiles(w, rect);
     }
-
-    for (int i = 0; i < 2; i++)
-        if (images[i] != EGL_NO_IMAGE_KHR) w->destroy_image(w->egl_display, images[i]);
-    GLenum err = glGetError();
-    return err == GL_NO_ERROR ? MLC_OK : mlc_fail(MLC_E_FAIL, "draw: GL error 0x%x", err);
+    return rc;
 }
 
 int mlc_window_draw_overlay(mlc_window *w) {
@@ -1000,6 +1080,106 @@ int mlc_window_read(mlc_window *w, uint32_t x, uint32_t y, uint32_t width, uint3
         }
     }
     return glGetError() == GL_NO_ERROR ? MLC_OK : mlc_fail(MLC_E_FAIL, "glReadPixels failed");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Keep-sharp */
+
+void mlc_window_set_sharp(mlc_window *w, const mlc_sharp_plan *p) {
+    w->sharp_on = p && p->ops && p->width && p->height && p->cols && p->rows && p->cell;
+    if (w->sharp_on) w->sharp = *p;
+}
+
+static void sharp_texture(GLuint tex, uint32_t width, uint32_t height) {
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+/* The video, the copy and the output at the plan's size; a new copy for a new space. */
+static int sharp_targets(mlc_window *w, const mlc_sharp_plan *p) {
+    int resize = p->width != w->sharp_w || p->height != w->sharp_h;
+    int fresh = resize || p->reset || p->space != w->sharp_space;
+    if (!fresh) return MLC_OK;
+    for (int i = 0; i < 3; i++) {
+        if (i != 1 && !resize) continue;
+        sharp_texture(w->sharp_tex[i], p->width, p->height);
+        glBindFramebuffer(GL_FRAMEBUFFER, w->sharp_fbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, w->sharp_tex[i], 0);
+        GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (st != GL_FRAMEBUFFER_COMPLETE) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            w->sharp_w = w->sharp_h = 0;
+            return mlc_fail(MLC_E_FAIL, "keep-sharp framebuffer: 0x%x", st);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    w->sharp_w = p->width;
+    w->sharp_h = p->height;
+    w->sharp_space = p->space;
+    return MLC_OK;
+}
+
+static void sharp_pass(mlc_window *w, int fbo, int mode, GLuint copy) {
+    static const float full[4] = {-1, -1, 1, 1};
+    glBindFramebuffer(GL_FRAMEBUFFER, w->sharp_fbo[fbo]);
+    glUniform1i(w->sharp_mode, mode);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, copy);
+    glUniform4fv(w->sharp_rect, 1, full);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+/* The picture through the plan: drawn at the sharp size, COPY cells into the copy,
+ * then, when cells hold or the star shows, composed; what results goes to the window
+ * letterboxed (`rect` is set to where). */
+static int draw_sharp(mlc_window *w, const mlc_frame *f, EGLImageKHR images[2], float rect[4]) {
+    const mlc_sharp_plan *p = &w->sharp;
+    int rc = sharp_targets(w, p);
+    if (rc) return rc;
+    /* Upside down into the framebuffer, so its row 0 is the picture's top. */
+    static const float flipped[4] = {-1, 1, 1, -1};
+    glBindFramebuffer(GL_FRAMEBUFFER, w->sharp_fbo[0]);
+    glViewport(0, 0, (GLsizei)p->width, (GLsizei)p->height);
+    rc = draw_frame(w, f, images, flipped);
+    if (rc) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, (GLsizei)w->width, (GLsizei)w->height);
+        return rc;
+    }
+    glBindTexture(GL_TEXTURE_2D, w->sharp_ops_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, (GLsizei)p->cols, (GLsizei)p->rows, 0, GL_RED, GL_UNSIGNED_BYTE, p->ops);
+    glUseProgram(w->prog_sharp);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, w->sharp_tex[0]);
+    glUniform1i(w->sharp_video, 0);
+    glUniform1i(w->sharp_copy, 1);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, w->sharp_ops_tex);
+    glUniform1i(w->sharp_ops, 2);
+    glUniform1i(w->sharp_cell, (GLint)p->cell);
+    glUniform1i(w->sharp_badge, p->badge ? 1 : 0);
+    glUniform2f(w->sharp_size, (float)p->width, (float)p->height);
+    /* The copy is never sampled while it is drawn to: the video stands in for it. */
+    if (p->copies) sharp_pass(w, 1, 0, w->sharp_tex[0]);
+    int composed = p->held || p->badge;
+    if (composed) sharp_pass(w, 2, 1, w->sharp_tex[1]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, (GLsizei)w->width, (GLsizei)w->height);
+    letterbox(w, p->width, p->height, rect);
+    glUseProgram(w->prog_rgb);
+    glBindTexture(GL_TEXTURE_2D, w->sharp_tex[composed ? 2 : 0]);
+    glUniform1i(w->rgb_tex, 0);
+    glUniform1i(w->rgb_blend, 0);
+    glUniform1i(w->rgb_rgba, 1);
+    glUniform4fv(w->rgb_rect, 1, rect);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glUniform1i(w->rgb_rgba, 0);
+    return MLC_OK;
 }
 
 /* ------------------------------------------------------------------------ */

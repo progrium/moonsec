@@ -162,7 +162,7 @@ pub fn setBit(bits: []u8, i: u32) void {
     bits[i / 8] |= @as(u8, 1) << @intCast(i % 8);
 }
 
-fn rle(e: *pwire.Encoder, bits: []const u8, cells: u32) Error!void {
+pub fn rle(e: *pwire.Encoder, bits: []const u8, cells: u32) Error!void {
     var i: u32 = 0;
     var want = false;
     while (i < cells) {
@@ -174,7 +174,7 @@ fn rle(e: *pwire.Encoder, bits: []const u8, cells: u32) Error!void {
     }
 }
 
-fn unrle(d: *pwire.Decoder, out: []u8, cells: u32) Error!void {
+pub fn unrle(d: *pwire.Decoder, out: []u8, cells: u32) Error!void {
     var i: u32 = 0;
     var dirty = false;
     var first = true;

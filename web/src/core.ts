@@ -5,7 +5,7 @@
 
 import type { PadState } from "./input/gamepad.js";
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 /// api.Codec values.
 export const Codec = { h264: 1, hevc: 2, av1: 3, passthrough: 250 } as const;
@@ -64,6 +64,28 @@ export interface TileOp {
 /// What the tile layer (stream-sized, transparent where no tile is) does before frame
 /// `frameId` is drawn: apply `ops` in order, then draw the frame, then the layer over it
 /// when `visible`.
+/// What to show per cell of the sharp space for one frame (core/sharp/client.zig):
+/// `ops` holds `cols * rows` bytes, row-major, of SharpOp, over `cell`-pixel cells of a
+/// `width` x `height` picture (the stream's top size).
+export interface SharpPlan {
+  space: number;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  held: number;
+  copies: number;
+  reset: boolean;
+  ops: Uint8Array;
+  cell: number;
+}
+
+export const enum SharpOp {
+  video = 0,
+  copy = 1,
+  hold = 2,
+}
+
 export interface TileUpdate {
   width: number;
   height: number;
@@ -148,6 +170,7 @@ interface Exports {
   ms_on_decoded(w: number, id: number, ok: number, t: number): void;
   ms_on_presented(w: number, id: number, t: number): void;
   ms_tile_present(w: number, id: number): number;
+  ms_sharp_plan(w: number, id: number): number;
   ms_audio_render(w: number, nowUs: number): number;
   ms_audio_buf(w: number): number;
   ms_audio_channels(w: number): number;
@@ -218,8 +241,9 @@ export class CoreSession {
   static async create(
     source: BufferSource | Response | Promise<Response>,
     /// `tiles`: ask the host for lossless tiles; only when the caller composites them
-    /// (`tilePresent` before every frame it draws).
-    opts: { codecs: number; nonce?: number; maxWidth?: number; maxHeight?: number; channels?: number; tiles?: boolean },
+    /// (`tilePresent` before every frame it draws). `sharp`: ask for keep-sharp metadata;
+    /// only when the caller follows `sharpPlan` before every frame it draws.
+    opts: { codecs: number; nonce?: number; maxWidth?: number; maxHeight?: number; channels?: number; tiles?: boolean; sharp?: boolean },
     send: (dg: Uint8Array) => void,
   ): Promise<CoreSession> {
     const module =
@@ -239,7 +263,7 @@ export class CoreSession {
     x._initialize();
     if (x.ms_abi_version() !== ABI_VERSION) throw new Error(`telecons core ABI ${x.ms_abi_version()}, want ${ABI_VERSION}`);
     const nonce = opts.nonce ?? ((Math.random() * 0xffffffff) >>> 0 || 1);
-    const w = x.ms_client_new(0, opts.codecs, nonce, opts.maxWidth ?? 0, opts.maxHeight ?? 0, opts.channels ?? 2, opts.tiles ? 1 : 0);
+    const w = x.ms_client_new(0, opts.codecs, nonce, opts.maxWidth ?? 0, opts.maxHeight ?? 0, opts.channels ?? 2, (opts.tiles ? 1 : 0) | (opts.sharp ? 2 : 0));
     if (w === 0) throw new Error('telecons core: could not create the session');
     return new CoreSession(x, w);
   }
@@ -321,6 +345,29 @@ export class CoreSession {
 
   onPresented(id: number, t: number): void {
     this.x.ms_on_presented(this.w, id, t);
+  }
+
+  /// Call right before drawing decoded frame `id`, before `tilePresent`, for every frame
+  /// drawn (null: no keep-sharp in this session). `ops` is a copy.
+  sharpPlan(id: number): SharpPlan | null {
+    const p = this.x.ms_sharp_plan(this.w, id);
+    if (p === 0) return null;
+    const buf = this.x.memory.buffer;
+    const dv = new DataView(buf);
+    const u = (i: number) => dv.getUint32(p + i * 4, true);
+    const cols = u(3), rows = u(4);
+    return {
+      space: u(0),
+      width: u(1),
+      height: u(2),
+      cols,
+      rows,
+      held: u(5),
+      copies: u(6),
+      reset: u(7) !== 0,
+      ops: new Uint8Array(buf, u(8), cols * rows).slice(),
+      cell: u(9),
+    };
   }
 
   /// Call right before drawing decoded frame `id` (null: no tiles in this session).

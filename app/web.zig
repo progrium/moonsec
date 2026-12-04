@@ -18,6 +18,11 @@
 //! them, and JavaScript calls `ms_tile_present(id)` right before drawing each decoded
 //! frame `id`, applies the ops to its tile layer (RGBA, the stream's size) and draws the
 //! layer over that same frame when the update says visible (app/web_tiles.zig).
+//!
+//! Keep-sharp (core/sharp): with bit 1 of `tiles` set at `ms_client_new` the hello asks
+//! for keep-sharp metadata, and JavaScript calls `ms_sharp_plan(id)` right before drawing
+//! each decoded frame `id` and follows it: the frame scaled to the plan's size, COPY
+//! cells into its sharp copy, HOLD cells drawn from it (web/src/media/sharp.ts).
 const std = @import("std");
 const core = @import("core");
 const api = @import("platform");
@@ -31,7 +36,7 @@ const ClientSession = client_session.ClientSession;
 const proto = core.proto;
 const Micros = i64;
 
-pub const abi_version: u32 = 2;
+pub const abi_version: u32 = 3;
 
 const gpa = std.heap.wasm_allocator;
 
@@ -49,6 +54,21 @@ fn f(x: anytype) f64 {
 }
 
 const JsPipe = web_pipe.JsPipe;
+
+/// Keep-sharp plan for one frame (web/src/core.ts `sharpPlan`): `ops` points at
+/// `cols * rows` bytes (0 video, 1 copy, 2 hold), valid until the next call.
+pub const SharpOut = extern struct {
+    space: u32,
+    width: u32,
+    height: u32,
+    cols: u32,
+    rows: u32,
+    held: u32,
+    copies: u32,
+    reset: u32,
+    ops: u32,
+    cell: u32,
+};
 
 /// Frame handed to the decoder (web/src/core.ts `readFrame`).
 pub const FrameOut = extern struct {
@@ -137,6 +157,7 @@ pub const Web = struct {
     stats: StatsOut = undefined,
     pcm: [2880 * 2]f32 = undefined,
     tiles: web_tiles.TilesOut = .{},
+    sharp: SharpOut = std.mem.zeroes(SharpOut),
     tile_ops: std.ArrayList(web_tiles.TileOp) = .empty,
     /// Decoder configs handed out with a frame, applied at its present.
     pending: web_tiles.PendingConfigs = .{},
@@ -152,8 +173,9 @@ export fn ms_abi_version() u32 {
 }
 
 /// A new session. `codecs` is the `CodecSet` byte (h264 1, hevc 2, av1 4); `channels`
-/// 0 turns audio off, else 1 or 2 at 48 kHz. `tiles` 1 asks the host for lossless tiles:
-/// only when the caller composites them (`ms_tile_present`). `ctx` is passed back to
+/// 0 turns audio off, else 1 or 2 at 48 kHz. `tiles` bit 0 asks the host for lossless
+/// tiles: only when the caller composites them (`ms_tile_present`); bit 1 for keep-sharp
+/// metadata: only when the caller follows `ms_sharp_plan`. `ctx` is passed back to
 /// `ms_send`.
 export fn ms_client_new(ctx: u32, codecs: u32, nonce: u32, max_width: u32, max_height: u32, channels: u32, tiles: u32) ?*Web {
     if (channels > 2) return null;
@@ -172,7 +194,8 @@ export fn ms_client_new(ctx: u32, codecs: u32, nonce: u32, max_width: u32, max_h
         .max_height = max_height,
         .audio_ctx = if (channels > 0) w else null,
         .onAudio = if (channels > 0) Web.onAudio else null,
-        .tiles = tiles != 0,
+        .tiles = tiles & 1 != 0,
+        .sharp = tiles & 2 != 0,
         // Straight into ImageData.
         .tile_layer = .{ .order = .rgba },
     };
@@ -182,6 +205,7 @@ export fn ms_client_new(ctx: u32, codecs: u32, nonce: u32, max_width: u32, max_h
         return null;
     };
     w.frame = std.mem.zeroes(FrameOut);
+    w.sharp = std.mem.zeroes(SharpOut);
     w.tiles = .{};
     w.tile_ops = .empty;
     w.pending = .{};
@@ -320,6 +344,26 @@ export fn ms_tile_present(w: *Web, id: u32) ?*const web_tiles.TilesOut {
         return &w.tiles;
     };
     return &w.tiles;
+}
+
+/// Decoded frame `id` is about to be drawn: what to show per cell (`SharpOut`), or null
+/// without keep-sharp. Call it for every frame drawn, in order, before `ms_tile_present`.
+export fn ms_sharp_plan(w: *Web, id: u32) ?*const SharpOut {
+    configureFor(w, id);
+    const p = w.s.sharpPlan(id) orelse return null;
+    w.sharp = .{
+        .space = p.space,
+        .width = p.width,
+        .height = p.height,
+        .cols = p.cols,
+        .rows = p.rows,
+        .held = p.held,
+        .copies = p.copies,
+        .reset = @intFromBool(p.reset),
+        .ops = @intFromPtr(p.ops.ptr),
+        .cell = core.sharp.wire.cell_size,
+    };
+    return &w.sharp;
 }
 
 /// Renders the next audio frame from the jitter buffer into `ms_audio_buf` (interleaved

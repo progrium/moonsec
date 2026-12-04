@@ -156,6 +156,10 @@ pub const Config = struct {
     tile_peer: refine.host.PeerConfig = .{},
     /// No tiles on a relayed path below this target rate.
     tile_relay_min_bps: f64 = 2_000_000,
+    /// Send keep-sharp metadata (core/sharp, spec/sharp-v0.md) to clients that ask: per
+    /// frame, its quality and the cells it changed in the stream's top-size space. With
+    /// `shared`, the multi host owns the tracker and hands it over with `setSharpTracker`.
+    sharp: bool = false,
 
     /// The encoder's share of the rate controller's target: `encoder_share` clamped to
     /// [0.3, 1], else `content`'s.
@@ -226,6 +230,8 @@ pub const Stats = struct {
     unknown: u64 = 0,
     /// Lossless tiles: damage messages, tile pieces and their bytes, acks and resyncs.
     tile_damage: u64 = 0,
+    /// Keep-sharp messages sent.
+    sharp_messages: u64 = 0,
     tile_pieces: u64 = 0,
     tile_bytes: u64 = 0,
     tile_acks: u64 = 0,
@@ -342,6 +348,9 @@ pub const HostSession = struct {
     /// whether the client's hello asked for tiles.
     tiles: ?*refine.Engine = null,
     tile_peer: refine.Peer,
+    /// Keep-sharp: the tracker (owned unless `cfg.shared`), and whether this client asked.
+    sharp: ?*core.sharp.Tracker = null,
+    sharp_on: bool = false,
     tiles_on: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, cfg: Config, p: PacketPipe) !HostSession {
@@ -386,8 +395,20 @@ pub const HostSession = struct {
             e.* = try refine.Engine.init(gpa, cfg.tile_engine, cfg.width, cfg.height, 0);
             engine = e;
         }
+        errdefer if (engine) |e| {
+            e.deinit();
+            gpa.destroy(e);
+        };
+        var tracker: ?*core.sharp.Tracker = null;
+        if (cfg.sharp and !cfg.shared) {
+            const t = try gpa.create(core.sharp.Tracker);
+            errdefer gpa.destroy(t);
+            t.* = try core.sharp.Tracker.init(gpa, cfg.width, cfg.height);
+            tracker = t;
+        }
         return .{
             .tiles = engine,
+            .sharp = tracker,
             .tile_peer = refine.Peer.init(gpa, cfg.tile_peer),
             .gpa = gpa,
             .control = control_,
@@ -413,6 +434,10 @@ pub const HostSession = struct {
         if (!s.cfg.shared) if (s.tiles) |e| {
             e.deinit();
             s.gpa.destroy(e);
+        };
+        if (!s.cfg.shared) if (s.sharp) |t| {
+            t.deinit();
+            s.gpa.destroy(t);
         };
         s.history.deinit(s.gpa);
         s.gpa.destroy(s.ctl);
@@ -585,6 +610,13 @@ pub const HostSession = struct {
             e.deinit();
             s.gpa.destroy(e);
             s.tiles = null;
+        };
+        // A ladder step keeps the sharp space (the client's copy stays good); anything else
+        // (another display, a mode or colour change) starts a new one.
+        if (!s.cfg.shared and r.why != .ladder) if (s.sharp) |t| t.reset(r.width, r.height) catch {
+            t.deinit();
+            s.gpa.destroy(t);
+            s.sharp = null;
         };
         // The decoder is configured afresh at the new size: nothing before this frame is a
         // valid reference.
@@ -919,6 +951,7 @@ pub const HostSession = struct {
     fn onHello(s: *HostSession, h: wire.Hello, now: Micros) void {
         s.stats.hellos += 1;
         s.tiles_on = s.cfg.tiles and h.tiles & refine.wire.caps_qoi != 0;
+        s.sharp_on = s.cfg.sharp and h.tiles & core.sharp.wire.caps_sharp != 0;
         s.client_max = .{ .width = h.max_width, .height = h.max_height };
         const decodable = h.decodable();
         if (s.cfg.shared) {
@@ -1036,6 +1069,7 @@ pub const HostSession = struct {
         const id = s.next_frame_id;
         if (!s.cfg.shared) if (s.tiles) |e| e.commit(id);
         const flags = s.rec.onEncoded(id, ef.ltr_token, ef.keyframe);
+        if (!s.cfg.shared) if (s.sharp) |t| commitSharp(t, id, flags, ef, s.bitrate_bps, s.cfg.fps, s.cfg.width, s.cfg.height);
         if (s.sendFrame(id, flags, ef, cf, now)) s.rec.setRetryWindow(s.retryWindow());
     }
 
@@ -1083,6 +1117,8 @@ pub const HostSession = struct {
         }
         const tile_damage = s.tilesLive();
         if (tile_damage) s.sendTileDamage(id, now);
+        const sharp = s.sharpLive();
+        if (sharp) s.sendSharp(id, now);
         for (ef.slices, 0..) |sl, i| {
             if (sl.len == 0) continue;
             if (tile_damage) s.tile_peer.onVideo(now, sl.len);
@@ -1109,6 +1145,7 @@ pub const HostSession = struct {
         // Again after the frame: a lost damage message would hide the client's tiles
         // until the next one, so it goes twice (it is small).
         if (tile_damage) s.sendTileDamage(id, now);
+        if (sharp) s.sendSharp(id, now);
         s.stats.frames += 1;
         if (flags.keyframe) s.stats.keyframes += 1;
         if (flags.refresh) s.stats.refreshes += 1;
@@ -1116,6 +1153,34 @@ pub const HostSession = struct {
         if (vflags.refine) s.stats.refines += 1;
         s.tele.record(.{ .frame_id = id, .capture_start = cf.capture_start_us, .captured = cf.captured_us, .encoded = ef.encoded_us }, null);
         return true;
+    }
+
+    // --- keep-sharp ---------------------------------------------------------
+
+    /// With `cfg.shared`: the multi host's tracker (one per encode).
+    pub fn setSharpTracker(s: *HostSession, t: ?*core.sharp.Tracker) void {
+        std.debug.assert(s.cfg.shared);
+        s.sharp = t;
+    }
+
+    /// The tracker, for the encode stage (`observe` each captured frame, `bridge` a ladder
+    /// step's restart).
+    pub fn sharpTracker(s: *HostSession) ?*core.sharp.Tracker {
+        return if (s.cfg.sharp) s.sharp else null;
+    }
+
+    /// Keep-sharp metadata goes to this client: it asked, the host offers it, the stream
+    /// is SDR and running.
+    pub fn sharpLive(s: *const HostSession) bool {
+        return s.sharp_on and s.sharp != null and s.state == .streaming and s.byes_left == 0 and s.format.color != .hdr10;
+    }
+
+    fn sendSharp(s: *HostSession, id: u32, now: Micros) void {
+        const t = s.sharp orelse return;
+        var b: [proto.max_datagram - proto.Envelope.size]u8 = undefined;
+        const m = t.message(id, &b) orelse return;
+        s.sendRefine(.sharp, m, now);
+        s.stats.sharp_messages += 1;
     }
 
     // --- lossless tiles ---------------------------------------------------
@@ -1253,6 +1318,7 @@ pub const HostSession = struct {
             const ps = s.tile_peer.stats;
             try w.print("  tiles: {d} encoded ({d} KB; {d} flat, {d} photo), {d} sent ({d} resent) in {d} pieces, {d} KB; {d} acked, {d} dropped, {d} resets, {d} resyncs; {d} damage messages\n", .{ e.stats.tiles, e.stats.tile_bytes / 1000, e.stats.flat, e.stats.photo, ps.tiles_sent, ps.resends, st.tile_pieces, st.tile_bytes / 1000, ps.acked, ps.dropped, ps.resets, st.tile_resyncs, st.tile_damage });
         };
+        if (s.sharp_on) if (s.sharp) |t| try w.print("  keep-sharp: {d}x{d} space {d}, {d} frames ({d} all, {d} bridged across a ladder step), {d} messages\n", .{ t.width, t.height, t.space, t.stats.frames, t.stats.all_frames, t.stats.bridged, st.sharp_messages });
         if (st.path_changes + st.reconnects + st.stall_pauses > 0)
             try w.print("  path changes {d}, reconnects {d}; stalls {d} ({d} frames held, longest {d:.0} ms)\n", .{ st.path_changes, st.reconnects, st.stall_pauses, st.stall_frames, ms(st.stall_longest_us) });
         const snap = s.tele.snapshot();
@@ -1447,4 +1513,23 @@ test "a session whose client never says hello ends, so it frees its client slot"
     s.step(2_000 + s.cfg.hello_timeout_us);
     try testing.expectEqual(State.ended, s.state);
     try testing.expectEqual(End.peer_timeout, s.end);
+}
+
+/// Stamps frame `id` in the keep-sharp tracker with its kind and quality (one encode: the
+/// multi host calls it once for every member).
+pub fn commitSharp(t: *core.sharp.Tracker, id: u32, flags: recovery.FrameFlags, ef: api.EncodedFrame, bitrate_bps: u64, fps: u32, width: u32, height: u32) void {
+    const refresh = flags.refresh or (ef.ltr_refresh and !ef.keyframe);
+    const refine_ = ef.refine and !flags.keyframe and !refresh;
+    const q = core.sharp.host.quality(.{
+        .bitrate_bps = bitrate_bps,
+        .fps = fps,
+        .stream_width = width,
+        .stream_height = height,
+        .width = t.width,
+        .height = t.height,
+        .keyframe = flags.keyframe,
+        .refresh = refresh,
+        .refine = refine_,
+    });
+    t.commit(id, q, .{ .keyframe = flags.keyframe, .refresh = refresh, .refine = refine_ });
 }

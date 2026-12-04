@@ -81,6 +81,10 @@ pub const Config = struct {
     /// Ask for lossless tiles (the presenter has a tile layer, `api.Presenter.tiles`).
     tiles: bool = false,
     tile_layer: core.refine.client.Config = .{},
+    /// Ask for keep-sharp metadata (core/sharp): the decode stage gets a plan per frame
+    /// (`sharpPlan`) and its decoder or presenter keeps a sharp copy of unchanged cells.
+    sharp: bool = false,
+    sharp_keeper: core.sharp.client.Config = .{},
     /// Gamepad-as-mouse (core/input/padmouse.zig): the chord and the pointer's feel.
     pad_mouse: core.input.padmouse.Config = .{},
 };
@@ -210,6 +214,8 @@ pub const ClientSession = struct {
     /// Lossless tiles (with `cfg.tiles`): reassembly, damage and the validity rule. The
     /// decode stage calls `tilePresent` before each present; datagrams feed it here.
     tiles: ?*core.refine.Layer = null,
+    /// Keep-sharp (with `cfg.sharp`): per-frame metadata in, a plan per presented frame out.
+    sharp: ?*core.sharp.Keeper = null,
 
     pub fn init(gpa: std.mem.Allocator, cfg: Config, p: PacketPipe) !ClientSession {
         var receiver = try media.Receiver.init(gpa, .{
@@ -233,8 +239,20 @@ pub const ClientSession = struct {
             l.* = .init(gpa, cfg.tile_layer);
             layer = l;
         }
+        errdefer if (layer) |l| {
+            l.deinit();
+            gpa.destroy(l);
+        };
+        var keeper: ?*core.sharp.Keeper = null;
+        if (cfg.sharp) {
+            const k = try gpa.create(core.sharp.Keeper);
+            errdefer gpa.destroy(k);
+            k.* = try core.sharp.Keeper.init(gpa, cfg.sharp_keeper);
+            keeper = k;
+        }
         return .{
             .tiles = layer,
+            .sharp = keeper,
             .gpa = gpa,
             .control = control_,
             .cfg = cfg,
@@ -255,6 +273,10 @@ pub const ClientSession = struct {
         if (s.tiles) |l| {
             l.deinit();
             s.gpa.destroy(l);
+        }
+        if (s.sharp) |k| {
+            k.deinit();
+            s.gpa.destroy(k);
         }
         s.receiver.deinit();
         s.gpa.destroy(s.est);
@@ -454,6 +476,20 @@ pub const ClientSession = struct {
         return l.present(id);
     }
 
+    /// The decode stage, before decoding and presenting frame `id`: the keep-sharp plan
+    /// (null: show the video as it is). Call with the session lock held; the plan's ops
+    /// stay valid until the next call.
+    pub fn sharpPlan(s: *ClientSession, id: u32) ?core.sharp.Plan {
+        const k = s.sharp orelse return null;
+        return k.plan(id);
+    }
+
+    /// The frame of the last plan was not shown (it failed to decode, or the decoder gave
+    /// no picture): the copies it planned did not happen.
+    pub fn sharpUndo(s: *ClientSession) void {
+        if (s.sharp) |k| k.undo();
+    }
+
     fn sendConfigAck(s: *ClientSession) void {
         var b: [display.ConfigAck.len]u8 = undefined;
         (display.ConfigAck{ .nonce = s.cfg.nonce, .epoch = s.schedule.newestEpoch() orelse 0, .display_gen = s.display_gen orelse 0 }).encode(&b);
@@ -497,7 +533,7 @@ pub const ClientSession = struct {
 
     fn sendHello(s: *ClientSession) void {
         var b: [wire.Hello.len]u8 = undefined;
-        (wire.Hello{ .nonce = s.cfg.nonce, .codecs = s.cfg.codecs, .max_width = s.cfg.max_width, .max_height = s.cfg.max_height, .formats = s.cfg.formats, .display = s.cfg.display, .tiles = if (s.cfg.tiles) core.refine.wire.caps_qoi else 0 }).encode(&b);
+        (wire.Hello{ .nonce = s.cfg.nonce, .codecs = s.cfg.codecs, .max_width = s.cfg.max_width, .max_height = s.cfg.max_height, .formats = s.cfg.formats, .display = s.cfg.display, .tiles = (if (s.cfg.tiles) core.refine.wire.caps_qoi else 0) | (if (s.cfg.sharp) core.sharp.wire.caps_sharp else 0) }).encode(&b);
         s.sendOther(.control_fast, @backingInt(wire.Kind.hello), &b);
     }
 
@@ -604,7 +640,11 @@ pub const ClientSession = struct {
                     s.sender.onAck(next);
                 },
                 .audio => if (s.cfg.onAudio) |f| f(s.cfg.audio_ctx, o.envelope, o.payload, now),
-                .refine => if (s.tiles) |l| {
+                .refine => if (o.envelope.kind == @backingInt(proto.RefineKind.sharp)) {
+                    if (s.sharp) |k| {
+                        if (s.state == .streaming) k.onMessage(o.payload);
+                    } else s.stats.unknown += 1;
+                } else if (s.tiles) |l| {
                     if (s.state == .streaming) l.onRefine(o.envelope.kind, o.payload);
                 } else {
                     s.stats.unknown += 1;
@@ -893,6 +933,10 @@ pub const ClientSession = struct {
         if (s.tiles) |l| {
             const t = l.stats;
             try w.print("  tiles: {d} complete from {d} pieces, {d} shown, {d} cleared by damage, {d} stale, {d} ambiguous; damage gaps {d} (hidden {d} presents, {d} resyncs asked, {d} clears); acks {d}\n", .{ t.tiles, t.pieces, t.shown, t.invalidated, t.stale, t.ambiguous, t.gaps, t.hidden_presents, t.resyncs_asked, t.clears, st.tile_acks });
+        }
+        if (s.sharp) |k| {
+            const t = k.stats;
+            try w.print("  keep-sharp: {d} messages ({d} malformed), {d} plans, {d} holding ({d} cells), {d} without metadata, {d} spaces, {d} undone\n", .{ t.messages, t.malformed, t.plans, t.holding, t.held_cells, t.missing, t.resets, t.undos });
         }
         if (st.path_changes + st.reconnects + st.reconnect_requests > 0)
             try w.print("  path changes {d}, reconnects {d} (asked {d})\n", .{ st.path_changes, st.reconnects, st.reconnect_requests });

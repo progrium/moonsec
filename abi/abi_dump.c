@@ -159,6 +159,19 @@ static void dump(void) {
     F(telecons_access_unit, format);
     F(telecons_access_unit, capture_us);
     F(telecons_access_unit, received_us);
+    F(telecons_access_unit, sharp);
+    S(telecons_sharp_plan);
+    F(telecons_sharp_plan, space);
+    F(telecons_sharp_plan, width);
+    F(telecons_sharp_plan, height);
+    F(telecons_sharp_plan, cell);
+    F(telecons_sharp_plan, cols);
+    F(telecons_sharp_plan, rows);
+    F(telecons_sharp_plan, held);
+    F(telecons_sharp_plan, copies);
+    F(telecons_sharp_plan, reset);
+    F(telecons_sharp_plan, reserved);
+    F(telecons_sharp_plan, ops);
     S(telecons_stage_stats);
     F(telecons_stage_stats, count);
     F(telecons_stage_stats, reserved);
@@ -236,6 +249,7 @@ static void dump(void) {
     K(TELECONS_FEATURE_WINDOWS);
     K(TELECONS_FEATURE_APP_BACKEND);
     K(TELECONS_FEATURE_APP_AUDIO);
+    K(TELECONS_FEATURE_KEEP_SHARP);
     K(TELECONS_WINDOW_PICK);
     K(TELECONS_OK);
     K(TELECONS_ERR_INVALID);
@@ -305,6 +319,10 @@ static void dump(void) {
     K(TELECONS_CLIENT_TILES);
     K(TELECONS_CLIENT_NO_GAMEPAD_CHORD);
     K(TELECONS_CLIENT_APP_AUDIO);
+    K(TELECONS_CLIENT_KEEP_SHARP);
+    K(TELECONS_SHARP_VIDEO);
+    K(TELECONS_SHARP_COPY);
+    K(TELECONS_SHARP_HOLD);
     K(TELECONS_GAMEPAD_PASSTHROUGH);
     K(TELECONS_GAMEPAD_MOUSE);
     K(TELECONS_STATE_CONNECTING);

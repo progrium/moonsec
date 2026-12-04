@@ -23,10 +23,20 @@
 // MasteringDisplayColorVolume and ContentLightLevelInfo (VideoToolbox writes the SEI).
 // VideoToolbox has no HEVC 4:4:4 or AV1 encoder. Whether the low-latency path keeps LTR at
 // Main10 is probed (mh_enc_probe_main10); without it Main10 sessions recover with IDRs.
+//
+// Idle refinement (core/still: a still screen re-coded finer, `refine_qp`): VideoToolbox
+// has no per-block QP map, but it has a per-frame QP. Each session is probed for it
+// (`mh_enc_info.refine`): BaseFrameQP as a frame option where the session says it
+// supports it (kVTCompressionPropertyKey_SupportsBaseFrameQP, low-latency sessions on
+// recent macOS), else MaxAllowedFrameQP set for the refine frame and lifted after it. The
+// keys are looked up at run time (dlsym), so the file builds against any SDK and a macOS
+// without them simply reports no refinement. The refine steps reference the previous
+// frame; VideoToolbox picks its own long-term references, so `force_ltr` has no equivalent.
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +59,34 @@ struct mh_enc {
     int64_t last_pts_us;
     uint64_t current_bps;
     mh_enc_info info;
+    uint32_t refine; // MH_REFINE_* of the current session
 };
+
+// VideoToolbox keys that may be missing from the SDK or the OS: NULL when absent.
+static CFStringRef vt_key(const char *name) {
+    CFStringRef *k = (CFStringRef *)dlsym(RTLD_DEFAULT, name);
+    return k ? *k : NULL;
+}
+
+// No QP cap: the top of the H.264/HEVC 8-bit scale (10-bit goes to 63).
+static int qp_cap_off(const mh_enc_config *cfg) { return cfg->ten_bit ? 63 : 51; }
+
+// How this session takes a per-frame QP (MH_REFINE_*), leaving it without a cap.
+static uint32_t probe_refine(VTCompressionSessionRef s, const mh_enc_config *cfg) {
+    CFStringRef supports = vt_key("kVTCompressionPropertyKey_SupportsBaseFrameQP");
+    CFStringRef base = vt_key("kVTEncodeFrameOptionKey_BaseFrameQP");
+    if (supports && base) {
+        CFBooleanRef v = NULL;
+        if (VTSessionCopyProperty(s, supports, NULL, &v) == noErr && v) {
+            Boolean yes = CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v);
+            CFRelease(v);
+            if (yes) return MH_REFINE_BASE_QP;
+        }
+    }
+    CFStringRef cap = vt_key("kVTCompressionPropertyKey_MaxAllowedFrameQP");
+    if (cap && VTSessionSetProperty(s, cap, (__bridge CFTypeRef) @(qp_cap_off(cfg))) == noErr) return MH_REFINE_QP_CAP;
+    return MH_REFINE_NONE;
+}
 
 static int reserve(struct mh_enc *e, size_t more) {
     if (e->len + more <= e->cap) return 1;
@@ -246,10 +283,13 @@ static int make_session(const mh_enc_options *o, const mh_enc_config *cfg, struc
             CFRelease(s);
             return mh_fail(MH_ERR_UNSUPPORTED, "PrepareToEncodeFrames: %d", (int)st);
         }
+        uint32_t refine = probe_refine(s, cfg);
+        if (e) e->refine = refine;
         if (info) {
             read_info(s, info);
             info->low_latency = ll;
             info->ltr = cfg->ltr ? 1 : 0;
+            info->refine = refine;
         }
         *out = s;
         return MH_OK;
@@ -374,8 +414,18 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
             pb = owned;
         }
         NSMutableDictionary *opts = nil;
-        if (p->force != MH_FORCE_NONE || p->acked_ltr_count) {
+        // Idle refinement: never on a forced frame.
+        const int refine = p->refine_qp && p->force == MH_FORCE_NONE && e->refine != MH_REFINE_NONE;
+        CFStringRef cap_key = NULL;
+        if (refine && e->refine == MH_REFINE_BASE_QP) {
             opts = [NSMutableDictionary dictionary];
+            opts[(__bridge NSString *)vt_key("kVTEncodeFrameOptionKey_BaseFrameQP")] = @(p->refine_qp);
+        } else if (refine && e->refine == MH_REFINE_QP_CAP) {
+            cap_key = vt_key("kVTCompressionPropertyKey_MaxAllowedFrameQP");
+            if (!cap_key || VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(p->refine_qp)) != noErr) cap_key = NULL;
+        }
+        if (p->force != MH_FORCE_NONE || p->acked_ltr_count) {
+            if (!opts) opts = [NSMutableDictionary dictionary];
             if (p->force == MH_FORCE_IDR) opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] = @YES;
             if (p->force == MH_FORCE_LTR_REFRESH) {
                 if (e->cfg.ltr)
@@ -403,12 +453,16 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
         OSStatus st = VTCompressionSessionEncodeFrame(e->session, pb, pts, CMTimeMake(1, (int32_t)fps), (__bridge CFDictionaryRef)opts,
                                                       (void *)++e->frame_no, &flags);
         if (owned) CVPixelBufferRelease(owned);
-        if (st != noErr) return mh_fail(MH_ERR_CODEC, "VTCompressionSessionEncodeFrame: %d", (int)st);
-        if (MH_WAIT(done, 100) != 0) {
+        int waited = st == noErr;
+        if (waited && MH_WAIT(done, 100) != 0) {
             // Not out yet: ask for everything up to this frame, then wait longer.
             VTCompressionSessionCompleteFrames(e->session, pts);
-            if (MH_WAIT(done, 2000) != 0) return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
+            waited = MH_WAIT(done, 2000) == 0;
         }
+        // The cap is for the refine frame only (it is out, or given up on).
+        if (cap_key) VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(qp_cap_off(&e->cfg)));
+        if (st != noErr) return mh_fail(MH_ERR_CODEC, "VTCompressionSessionEncodeFrame: %d", (int)st);
+        if (!waited) return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
         if (e->status != noErr) return mh_fail(MH_ERR_CODEC, "encode callback status %d", (int)e->status);
         if (e->dropped || e->len == 0) {
             out->dropped = 1;
@@ -420,6 +474,7 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
         out->has_ltr_token = e->has_token;
         out->ltr_token = (uint64_t)e->token;
         out->ltr_refresh = (p->force == MH_FORCE_LTR_REFRESH && e->cfg.ltr && !e->keyframe) ? 1 : 0;
+        out->refine = refine && !e->keyframe && (e->refine == MH_REFINE_BASE_QP || cap_key) ? 1 : 0;
         return MH_OK;
     }
 }

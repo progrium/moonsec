@@ -583,6 +583,9 @@ pub const DecoderCaps = struct {
     /// presenter would have to drop chroma from does not count). A codec in `codecs` with
     /// no bits here is 8-bit 4:2:0 SDR only.
     coded: FormatCaps = .{},
+    /// Takes `AccessUnit.sharp` (keep-sharp, core/sharp) and shows what it says: the
+    /// decoder (an app that decodes and shows the video itself) keeps the sharp copy.
+    sharp: bool = false,
 };
 
 /// One reassembled frame.
@@ -596,12 +599,22 @@ pub const AccessUnit = struct {
     capture_us: u64,
     /// Client clock: when the frame's last shard arrived.
     received_us: Micros,
+    /// Keep-sharp plan for this frame, when the decoder's caps say `sharp` (null: show the
+    /// video). Valid for the call.
+    sharp: ?*const SharpPlan = null,
 };
+
+/// What to show per cell of the sharp space (core/sharp/client.zig).
+pub const SharpPlan = core.sharp.Plan;
+pub const SharpOp = core.sharp.client.Op;
 
 pub const DecodedFrame = struct {
     frame_id: u32,
     image: Image,
     decoded_us: Micros,
+    /// Keep-sharp: the access unit's plan, for a backend whose presenter follows it
+    /// (the decoder passes `AccessUnit.sharp` on). Valid until the frame is released.
+    sharp: ?*const SharpPlan = null,
 };
 
 /// Video decoder. Used from the decode thread (or the present thread when they are one).

@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const api = @import("platform");
+const core = @import("core");
 const win = @import("win");
 const overlay = @import("client_overlay");
 const rawinput = @import("rawinput.zig");
@@ -97,7 +98,8 @@ pub const Decoder = struct {
     held: ?c.mswc_frame = null,
 
     pub fn caps(d: *Decoder) api.DecoderCaps {
-        return .{ .codecs = d.codecs, .gpu_output = true };
+        // Keep-sharp: the plan goes on with the frame and the presenter follows it.
+        return .{ .codecs = d.codecs, .gpu_output = true, .sharp = true };
     }
 
     pub fn configure(d: *Decoder, cfg: api.DecoderConfig) api.Error!void {
@@ -148,6 +150,7 @@ pub const Decoder = struct {
                 .gpu_index = f.index,
             },
             .decoded_us = nowUs(),
+            .sharp = au.sharp,
         };
     }
 
@@ -211,6 +214,8 @@ pub const Presenter = struct {
     canvas_h: u32,
     /// Told each picture's size, so input maps the cursor onto it.
     letterbox: ?*api.Letterbox = null,
+    /// Until when the keep-sharp star shows: while cells hold and 1.5 s after.
+    badge_until: api.Micros = 0,
     // Frame rate over the last second of presents.
     fps_window_start: api.Micros = 0,
     fps_count: u32 = 0,
@@ -245,7 +250,8 @@ pub const Presenter = struct {
             f.index = img.gpu_index;
             f.width = img.width;
             f.height = img.height;
-            if (p.letterbox) |l| l.setPicture(img.width, img.height);
+            const size = p.keepSharp(frame.sharp) orelse [2]u32{ img.width, img.height };
+            if (p.letterbox) |l| l.setPicture(size[0], size[1]);
         } else return error.Unsupported;
 
         try ok("draw", c.mswc_presenter_draw(p.pr, &f));
@@ -256,6 +262,32 @@ pub const Presenter = struct {
         const now = nowUs();
         p.countFrame(now);
         return .{ .presented_us = now };
+    }
+
+    /// Hands the frame's keep-sharp plan to the presenter for the next draw; the size the
+    /// picture is then drawn at (the sharp size), or null without a plan.
+    fn keepSharp(p: *Presenter, plan: ?*const api.SharpPlan) ?[2]u32 {
+        const sp = plan orelse {
+            c.mswc_presenter_set_sharp(p.pr, null);
+            return null;
+        };
+        const now = nowUs();
+        if (sp.held > 0) p.badge_until = now + 1_500_000;
+        const m: c.mswc_sharp_plan = .{
+            .space = sp.space,
+            .width = sp.width,
+            .height = sp.height,
+            .cell = core.sharp.wire.cell_size,
+            .cols = sp.cols,
+            .rows = sp.rows,
+            .held = sp.held,
+            .copies = sp.copies,
+            .reset = @intFromBool(sp.reset),
+            .badge = @intFromBool(now < p.badge_until),
+            .ops = sp.ops.ptr,
+        };
+        c.mswc_presenter_set_sharp(p.pr, &m);
+        return .{ sp.width, sp.height };
     }
 
     /// Lossless tiles (see `api.Presenter.VTable.tiles`): the ops go to the D3D11 tile

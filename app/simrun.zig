@@ -103,6 +103,9 @@ pub const Options = struct {
     tiles: bool = false,
     text: ?synthetic.TextPanel = null,
     report_damage: bool = false,
+    /// Keep-sharp: the host sends its metadata and the client's decoder keeps a sharp
+    /// copy, checking every held cell against the picture.
+    sharp: bool = false,
 };
 
 pub const DisplayEvent = struct {
@@ -245,6 +248,9 @@ pub const Result = struct {
         tile_bad_ops: u64 = 0,
         tile_gaps: u64 = 0,
         tile_last_pixels: u64 = 0,
+        /// Keep-sharp: the decoder's copy (platform/synthetic `SharpCopy.Stats`); pixels
+        /// of held cells that differ from the picture must be 0.
+        sharp: synthetic.SharpCopy.Stats = .{},
         end: []const u8,
         reason: []const u8 = "",
         bye_reason: wire.ByeReason = .done,
@@ -280,6 +286,7 @@ pub const Result = struct {
             if (r.client.corrupt > 0) return "the decoder saw a corrupt access unit";
             if (r.client.unreadable > 0) return "a presented frame's pattern did not read back";
             if (r.client.tile_wrong_pixels > 0) return "a lossless tile was drawn over video that differs from it";
+            if (r.client.sharp.wrong_pixels + r.client.sharp.empty_holds > 0) return "a keep-sharp cell held a copy that differs from the picture";
             if (!std.mem.eql(u8, r.client.end, "closed") or !std.mem.eql(u8, r.host.end, "client_bye")) return "the session did not end cleanly";
             if (r.client.presented * 100 < want * 50) return "client presented under half of the frames";
             return null;
@@ -292,6 +299,7 @@ pub const Result = struct {
         if (r.client.wrong_color > 0) return "a presented frame was in another colour space than the config";
         if (r.client.tile_wrong_pixels > 0) return "a lossless tile was drawn over video that differs from it";
         if (r.client.tile_bad_ops > 0) return "a tile op fell outside the layer";
+        if (r.client.sharp.wrong_pixels + r.client.sharp.empty_holds > 0) return "a keep-sharp cell held a copy that differs from the picture";
         if (!r.client.format.eql(r.host.format)) return "the client's config names another format than the host streams";
         if (r.host.keys_wrong > 0) return "input arrived out of order";
         if (o.input_interval_us > 0 and r.host.keys * 100 < r.client.input_sent * 95) return "input events went missing";
@@ -362,7 +370,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
     const sh = try synthetic.openHost(gpa, .{ .clock = hc.clock(), .width = o.width, .height = o.height, .displays = o.displays, .audio = o.audio, .encoder_formats = o.encoder_formats, .hdr_display = o.hdr_source, .text = o.text, .report_damage = o.report_damage });
     const hb = sh.backend();
     defer hb.deinit();
-    const sc = try synthetic.openClient(gpa, .{ .clock = cc.clock(), .input_interval_us = o.input_interval_us, .audio = o.audio, .decoder_formats = o.decoder_formats, .display = o.client_display, .text = o.text, .tiles = o.tiles });
+    const sc = try synthetic.openClient(gpa, .{ .clock = cc.clock(), .input_interval_us = o.input_interval_us, .audio = o.audio, .decoder_formats = o.decoder_formats, .display = o.client_display, .text = o.text, .tiles = o.tiles, .sharp = o.sharp });
     const cb = sc.backend();
     defer cb.deinit();
 
@@ -382,6 +390,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
     var host = try apps.HostApp.init(gpa, hb, .{
         .refine = o.refine,
         .tiles = o.tiles,
+        .sharp = o.sharp,
         .fps = o.fps,
         .bitrate_bps = o.bitrate_bps,
         .slices = o.slices,
@@ -399,7 +408,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
     if (o.window_closes_at_us > 0) host.window = 1;
     var window_closed = false;
     var client = try apps.ClientApp.init(gpa, cb, .{
-        .session = .{ .tiles = o.tiles },
+        .session = .{ .tiles = o.tiles, .sharp = o.sharp },
         .content_ctx = sc,
         .contentFn = patternContent,
         .control_stream = if (with_clip) net.streamFor(.b) else null,
@@ -576,6 +585,7 @@ pub fn run(gpa: std.mem.Allocator, o: Options, log: ?*std.Io.Writer) !Result {
             .tile_wrong_presents = sc.presenter.stats.tile_wrong_presents,
             .tile_bad_ops = sc.presenter.stats.tile_bad_ops,
             .tile_last_pixels = sc.presenter.stats.tile_last_pixels,
+            .sharp = if (sc.decoder.sharp) |x| x.stats else .{},
             .end = @tagName(client.s.end),
             .reason = client.s.reason,
             .bye_reason = client.s.bye_reason,
