@@ -90,6 +90,93 @@ const table: [256]u16 = blk: {
     break :blk t;
 };
 
+/// Option-Tab as Cmd-Tab. iPadOS keeps Cmd-Tab and Shift-Cmd-Tab from a hardware keyboard,
+/// and macOS keeps them from the Mac client's window, so neither ever reaches the host.
+/// Option-Tab does reach it, and is the app switcher on Linux and Windows hosts already
+/// (as Alt-Tab), so a macOS host turns it into Cmd-Tab: the first Tab with only Option
+/// (and Shift) held lets Option go and holds Command, Tabs after it walk the switcher
+/// (Shift-Tab backwards; Esc and the rest pass through, under Command), and letting go of
+/// the last Option lets Command go, which picks the app. A Mac host never sees a real
+/// Option-Tab. Works on HID usages, before `toKeyCode`.
+pub const AppSwitch = struct {
+    /// Option keys held on the client (bit 0 left, 1 right).
+    alt: u2 = 0,
+    /// Other modifiers held: Control and Command (either side) keep Option-Tab as it is.
+    others: u8 = 0,
+    /// Command held on the host in Option's place.
+    switching: bool = false,
+
+    pub const Key = struct { code: u16, down: bool };
+    pub const Out = struct {
+        buf: [4]Key = undefined,
+        len: usize = 0,
+        fn add(o: *Out, code: u16, down: bool) void {
+            o.buf[o.len] = .{ .code = code, .down = down };
+            o.len += 1;
+        }
+        pub fn keys(o: *const Out) []const Key {
+            return o.buf[0..o.len];
+        }
+    };
+
+    const tab: u16 = 0x2B;
+    const lalt: u16 = 0xE2;
+    const ralt: u16 = 0xE6;
+    const cmd: u16 = 0xE3;
+
+    fn altBit(code: u16) u2 {
+        return switch (code) {
+            lalt => 1,
+            ralt => 2,
+            else => 0,
+        };
+    }
+
+    fn otherBit(code: u16) u8 {
+        return switch (code) {
+            0xE0, 0xE3, 0xE4, 0xE7 => @as(u8, 1) << @intCast(code - 0xE0),
+            else => 0,
+        };
+    }
+
+    /// The keys to post for one key from the client.
+    pub fn map(s: *AppSwitch, code: u16, down: bool) Out {
+        var o: Out = .{};
+        if (altBit(code) != 0) {
+            const bit = altBit(code);
+            if (down) s.alt |= bit else s.alt &= ~bit;
+            if (!s.switching) {
+                o.add(code, down);
+            } else if (s.alt == 0) {
+                // The last Option let go: Command goes, the switcher picks.
+                o.add(cmd, false);
+                s.switching = false;
+            }
+            // Option pressed or let go while another is still held: Command stays.
+            return o;
+        }
+        if (otherBit(code) != 0) {
+            if (down) s.others |= otherBit(code) else s.others &= ~otherBit(code);
+        }
+        if (code == tab and down and !s.switching and s.alt != 0 and s.others == 0) {
+            if (s.alt & 1 != 0) o.add(lalt, false);
+            if (s.alt & 2 != 0) o.add(ralt, false);
+            o.add(cmd, true);
+            s.switching = true;
+        }
+        o.add(code, down);
+        return o;
+    }
+
+    /// The keys to let go when the session ends while switching.
+    pub fn release(s: *AppSwitch) Out {
+        var o: Out = .{};
+        if (s.switching) o.add(cmd, false);
+        s.* = .{};
+        return o;
+    }
+};
+
 const testing = std.testing;
 
 test "HID usages map to macOS virtual key codes" {
@@ -122,4 +209,63 @@ test "letters, digits and modifiers each get their own key" {
         try testing.expect(!seen.isSet(k));
         seen.set(k);
     }
+}
+
+fn expectKeys(o: AppSwitch.Out, want: []const AppSwitch.Key) !void {
+    try testing.expectEqualSlices(AppSwitch.Key, want, o.keys());
+}
+
+test "Option-Tab walks the app switcher as Cmd-Tab, Shift-Tab backwards" {
+    var s: AppSwitch = .{};
+    try expectKeys(s.map(0xE2, true), &.{.{ .code = 0xE2, .down = true }});
+    try expectKeys(s.map(0x2B, true), &.{ .{ .code = 0xE2, .down = false }, .{ .code = 0xE3, .down = true }, .{ .code = 0x2B, .down = true } });
+    try expectKeys(s.map(0x2B, false), &.{.{ .code = 0x2B, .down = false }});
+    try expectKeys(s.map(0x2B, true), &.{.{ .code = 0x2B, .down = true }});
+    try expectKeys(s.map(0x2B, false), &.{.{ .code = 0x2B, .down = false }});
+    try expectKeys(s.map(0xE1, true), &.{.{ .code = 0xE1, .down = true }});
+    try expectKeys(s.map(0x2B, true), &.{.{ .code = 0x2B, .down = true }});
+    try expectKeys(s.map(0x2B, false), &.{.{ .code = 0x2B, .down = false }});
+    try expectKeys(s.map(0xE1, false), &.{.{ .code = 0xE1, .down = false }});
+    try expectKeys(s.map(0xE2, false), &.{.{ .code = 0xE3, .down = false }});
+    // Option alone again is just Option.
+    try expectKeys(s.map(0xE2, true), &.{.{ .code = 0xE2, .down = true }});
+    try expectKeys(s.map(0xE2, false), &.{.{ .code = 0xE2, .down = false }});
+}
+
+test "Shift-Option-Tab starts the switcher backwards" {
+    var s: AppSwitch = .{};
+    _ = s.map(0xE1, true);
+    _ = s.map(0xE6, true);
+    try expectKeys(s.map(0x2B, true), &.{ .{ .code = 0xE6, .down = false }, .{ .code = 0xE3, .down = true }, .{ .code = 0x2B, .down = true } });
+    _ = s.map(0x2B, false);
+    try expectKeys(s.map(0xE6, false), &.{.{ .code = 0xE3, .down = false }});
+}
+
+test "both Options: Command goes with the last one" {
+    var s: AppSwitch = .{};
+    _ = s.map(0xE2, true);
+    _ = s.map(0xE6, true);
+    try expectKeys(s.map(0x2B, true), &.{ .{ .code = 0xE2, .down = false }, .{ .code = 0xE6, .down = false }, .{ .code = 0xE3, .down = true }, .{ .code = 0x2B, .down = true } });
+    try expectKeys(s.map(0xE2, false), &.{});
+    try expectKeys(s.map(0xE6, false), &.{.{ .code = 0xE3, .down = false }});
+}
+
+test "Option-Tab with Control or Command held, and Option with other keys, pass through" {
+    var s: AppSwitch = .{};
+    _ = s.map(0xE0, true);
+    _ = s.map(0xE2, true);
+    try expectKeys(s.map(0x2B, true), &.{.{ .code = 0x2B, .down = true }});
+    _ = s.map(0x2B, false);
+    _ = s.map(0xE0, false);
+    try expectKeys(s.map(0x04, true), &.{.{ .code = 0x04, .down = true }}); // Option-a
+    try expectKeys(s.map(0xE2, false), &.{.{ .code = 0xE2, .down = false }});
+    try testing.expect(!s.switching);
+}
+
+test "a session that ends mid-switch lets Command go" {
+    var s: AppSwitch = .{};
+    _ = s.map(0xE2, true);
+    _ = s.map(0x2B, true);
+    try expectKeys(s.release(), &.{.{ .code = 0xE3, .down = false }});
+    try expectKeys(s.release(), &.{});
 }

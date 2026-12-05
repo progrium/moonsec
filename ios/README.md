@@ -348,5 +348,6 @@ multicast entitlement (`com.apple.developer.networking.multicast`).
   are mirrored into UserDefaults so a cache purge doesn't lose the pairing). The Keychain
   store from spec/pairing-v0.md is still to come.
 - **Keyboard edge cases**: iPadOS keeps Cmd-Tab and similar shortcuts from a hardware
-  keyboard; the bar's locked Cmd (double tap) sends them instead. The on-screen
+  keyboard. Option-Tab (Shift-Option-Tab backwards) is the app switcher on every host:
+  a Mac host turns it into Cmd-Tab, and the bar's locked Cmd (double tap) works too. The on-screen
   keyboard's mapping is US layout only.

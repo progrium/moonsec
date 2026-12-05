@@ -97,6 +97,13 @@ Relative motion sets the delta fields games read and moves the cursor, clamped t
 displays. Absolute positions map 0..65535 onto the captured display (`Options.display`
 until capture starts).
 
+**Option-Tab is Cmd-Tab** (`keymap.AppSwitch`). iPadOS keeps Cmd-Tab and Shift-Cmd-Tab
+from a hardware keyboard, and macOS keeps them from the Mac client's window, so the host
+takes Option-Tab instead: the first Tab with only Option (and Shift) held lets Option go
+and holds Command, more Tabs (Shift-Tab backwards) walk the app switcher, and letting go of
+Option lets Command go and picks the app. Linux and Windows hosts leave Alt-Tab alone,
+since it is their switcher already. A Mac host never sees a real Option-Tab.
+
 ## Windows
 
 `listWindows` lists the normal (layer 0) on-screen windows of other apps that

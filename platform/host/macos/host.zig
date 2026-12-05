@@ -659,6 +659,8 @@ pub const Injector = struct {
     in: *c.mh_input,
     unmapped: u32 = 0,
     failed: u32 = 0,
+    /// Option-Tab as Cmd-Tab (keymap.AppSwitch).
+    app_switch: keymap.AppSwitch = .{},
 
     pub fn create(display: u32) api.Error!Injector {
         var h: ?*c.mh_input = null;
@@ -668,17 +670,17 @@ pub const Injector = struct {
     }
 
     pub fn destroy(self: *Injector) void {
+        const o = self.app_switch.release();
+        for (o.keys()) |k| self.key(k.code, k.down);
         c.mh_input_destroy(self.in);
     }
 
     pub fn inject(self: *Injector, action: core.input.Action) api.Error!void {
         const rc: c_int = switch (action) {
-            .key => |k| blk: {
-                const kc = keymap.toKeyCode(k.code) orelse {
-                    self.unmapped += 1;
-                    return;
-                };
-                break :blk c.mh_input_key(self.in, kc, @intFromBool(k.down));
+            .key => |k| {
+                const o = self.app_switch.map(k.code, k.down);
+                for (o.keys()) |m| self.key(m.code, m.down);
+                return;
             },
             .button => |b| c.mh_input_button(self.in, b.code, @intFromBool(b.down)),
             .scroll => |s| c.mh_input_scroll(self.in, s.dx, s.dy),
@@ -687,8 +689,20 @@ pub const Injector = struct {
             // Dropped: a virtual HID pad needs an entitlement Apple must grant (README, Gamepads).
             .pad => c.MH_OK,
         };
+        self.note(rc);
+    }
+
+    fn key(self: *Injector, code: u16, down: bool) void {
+        const kc = keymap.toKeyCode(code) orelse {
+            self.unmapped += 1;
+            return;
+        };
+        self.note(c.mh_input_key(self.in, kc, @intFromBool(down)));
+    }
+
+    fn note(self: *Injector, rc: c_int) void {
         if (rc < 0) {
-            // Not fatal: an unknown button, or no Accessibility permission.
+            // Not fatal: an unknown key or button, or no Accessibility permission.
             self.failed += 1;
             log.warn("CGEvent: {s}", .{lastError()});
         }
