@@ -7,8 +7,8 @@
 //!                  the frame's CVPixelBufferRef (IOSurface-backed), NV12 by default.
 //!                  captured_us is SCK's display time, never later than arrival. A
 //!                  window captured at its own size is followed when it is resized.
-//!                  Damage: from the frame's pixels, a hash per 64x64 cell against
-//!                  the last frame (damage.zig `CellHasher`; SCK's dirty rects missed
+//!                  Damage: from the frame's pixels, each 64x64 cell compared with
+//!                  a copy of the last frame (mh_cells_diff; SCK's dirty rects missed
 //!                  changes); SCK's rects (`fromSck`) only if the frame can't be read,
 //!                  and null for a window then. `readRect`
 //!                  copies a rectangle of a BGRA frame (NV12: error.Unsupported).
@@ -32,7 +32,7 @@ const api = @import("platform");
 const core = @import("core");
 pub const c = @import("mh_c");
 pub const keymap = @import("keymap.zig");
-/// Frame damage from pixels (CellHasher) or SCK's dirty rects (portable, tested by `zig build test`).
+/// Changed cells as rects, and SCK's dirty rects as frame pixels (portable, tested by `zig build test`).
 pub const damage = @import("damage.zig");
 
 const log = std.log.scoped(.mac_host);
@@ -107,8 +107,12 @@ pub const Capture = struct {
     /// The damage of the frame that is out, when it comes from SCK's dirty rects: each
     /// can land in three spaces (damage.fromSck).
     damage_buf: [3 * c.MH_DIRTY_MAX]api.Rect = undefined,
-    /// The damage of each frame from its pixels (the last frame's cell hashes).
-    hasher: ?damage.CellHasher = null,
+    /// The damage of each frame from its pixels (mh_cells: a copy of the last frame),
+    /// the changed-cell bytes and their rects, sized for `cells_size`.
+    cells: ?*c.mh_cells = null,
+    changed: []u8 = &.{},
+    rects: []api.Rect = &.{},
+    cells_size: api.Size = .{ .width = 0, .height = 0 },
     gpa: std.mem.Allocator = std.heap.page_allocator,
 
     pub fn create(format: api.PixelFormat) api.Error!Capture {
@@ -120,8 +124,12 @@ pub const Capture = struct {
 
     pub fn destroy(self: *Capture) void {
         self.stop();
-        if (self.hasher) |*h| h.deinit();
-        self.hasher = null;
+        if (self.cells) |d| c.mh_cells_destroy(d);
+        self.cells = null;
+        self.gpa.free(self.changed);
+        self.gpa.free(self.rects);
+        self.changed = &.{};
+        self.rects = &.{};
         c.mh_capture_destroy(self.cap);
     }
 
@@ -235,36 +243,28 @@ pub const Capture = struct {
         return frame;
     }
 
-    /// What changed since the last frame acquired, from the pixels (`damage.CellHasher`).
-    /// Null when the frame can't be read; the next one is then compared with nothing (all
-    /// changed), since this one was not hashed.
+    /// What changed since the last frame acquired, from the pixels: mh_cells_diff
+    /// compares each 64x64 cell of every plane with a copy of the last frame (memcmp, so
+    /// it costs about two passes over the frame whatever the build mode). Null when the
+    /// frame can't be read; the next one is then all changed.
     pub fn hashDamage(self: *Capture, f: *const c.mh_frame) ?[]const api.Rect {
-        const bytes: []const u32 = switch (fmtFromC(f.format)) {
-            .nv12 => &.{ 1, 2 },
-            .p010 => &.{ 2, 4 },
-            .bgra8 => &.{4},
-            else => return null,
-        };
-        if (self.hasher) |*h| if (h.width != f.width or h.height != f.height) {
-            h.deinit();
-            self.hasher = null;
-        };
-        if (self.hasher == null) self.hasher = damage.CellHasher.init(self.gpa, f.width, f.height, core.refine.wire.cell_size) catch return null;
-        const h = &self.hasher.?;
-        var cp: [2]c.mh_plane = undefined;
-        var n: u32 = 0;
-        if (c.mh_frame_lock(f.pixel_buffer, &cp, cp.len, &n) != c.MH_OK) {
-            h.reset();
-            return null;
+        const cell = core.refine.wire.cell_size;
+        if (self.cells == null) self.cells = c.mh_cells_create() orelse return null;
+        const cols = std.math.divCeil(u32, f.width, cell) catch return null;
+        const rows = std.math.divCeil(u32, f.height, cell) catch return null;
+        const n = @as(usize, cols) * rows;
+        if (self.cells_size.width != f.width or self.cells_size.height != f.height) {
+            self.gpa.free(self.changed);
+            self.gpa.free(self.rects);
+            self.changed = &.{};
+            self.rects = &.{};
+            self.cells_size = .{ .width = 0, .height = 0 };
+            self.changed = self.gpa.alloc(u8, n) catch return null;
+            self.rects = self.gpa.alloc(api.Rect, n) catch return null;
+            self.cells_size = .{ .width = f.width, .height = f.height };
         }
-        defer c.mh_frame_unlock(f.pixel_buffer);
-        if (n != bytes.len) {
-            h.reset();
-            return null;
-        }
-        var planes: [2]damage.Plane = undefined;
-        for (cp[0..n], bytes, planes[0..n]) |p, b, *o| o.* = .{ .data = @ptrCast(p.data), .stride = p.stride, .width = p.width, .height = p.height, .bpp = b };
-        return h.diff(planes[0..n]);
+        if (c.mh_cells_diff(self.cells.?, f.pixel_buffer, cell, self.changed.ptr, cols, rows) != c.MH_OK) return null;
+        return damage.rectsFromCells(self.changed, f.width, f.height, cell, self.rects);
     }
 
     fn setLast(self: *Capture, f: api.CapturedFrame) void {
