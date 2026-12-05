@@ -27,6 +27,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <string.h>
 #include "mh_internal.h"
 
 static void init_window_server(void) {
@@ -460,35 +461,106 @@ int mh_frame_read_rect(void *pixel_buffer, uint32_t x, uint32_t y, uint32_t w, u
     return base ? MH_OK : mh_fail(MH_ERR, "read_rect: no base address");
 }
 
-int mh_frame_lock(void *pixel_buffer, mh_plane *planes, uint32_t max, uint32_t *count) {
-    CVPixelBufferRef pb = (CVPixelBufferRef)pixel_buffer;
-    *count = 0;
-    if (!pb || max == 0) return mh_fail(MH_ERR, "frame_lock: no pixel buffer");
-    if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return mh_fail(MH_ERR, "frame_lock: lock failed");
-    uint32_t n = 0;
-    if (CVPixelBufferIsPlanar(pb)) {
-        size_t np = CVPixelBufferGetPlaneCount(pb);
-        for (size_t i = 0; i < np && n < max; i++) {
-            const uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(pb, i);
-            if (!base) break;
-            planes[n++] = (mh_plane){base, CVPixelBufferGetBytesPerRowOfPlane(pb, i), (uint32_t)CVPixelBufferGetWidthOfPlane(pb, i),
-                                     (uint32_t)CVPixelBufferGetHeightOfPlane(pb, i)};
-        }
-    } else {
-        const uint8_t *base = CVPixelBufferGetBaseAddress(pb);
-        if (base)
-            planes[n++] = (mh_plane){base, CVPixelBufferGetBytesPerRow(pb), (uint32_t)CVPixelBufferGetWidth(pb), (uint32_t)CVPixelBufferGetHeight(pb)};
-    }
-    if (n == 0) {
-        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-        return mh_fail(MH_ERR, "frame_lock: no base address");
-    }
-    *count = n;
-    return MH_OK;
+struct mh_cells {
+    uint8_t *prev[2]; // the last frame's planes, rows packed
+    size_t size[2];
+    size_t width, height;
+    OSType format;
+    int primed;
+};
+
+mh_cells *mh_cells_create(void) { return calloc(1, sizeof(mh_cells)); }
+
+void mh_cells_destroy(mh_cells *d) {
+    if (!d) return;
+    free(d->prev[0]);
+    free(d->prev[1]);
+    free(d);
 }
 
-void mh_frame_unlock(void *pixel_buffer) {
-    if (pixel_buffer) CVPixelBufferUnlockBaseAddress((CVPixelBufferRef)pixel_buffer, kCVPixelBufferLock_ReadOnly);
+// Bytes per sample of each plane; 0 planes: not compared.
+static size_t cell_planes(OSType f, size_t bps[2]) {
+    switch (f) {
+        case kCVPixelFormatType_32BGRA: bps[0] = 4; return 1;
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: bps[0] = 1; bps[1] = 2; return 2;
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: bps[0] = 2; bps[1] = 4; return 2;
+        default: return 0;
+    }
+}
+
+int mh_cells_diff(mh_cells *d, void *pixel_buffer, uint32_t cell, uint8_t *changed, uint32_t cols, uint32_t rows) {
+    CVPixelBufferRef pb = (CVPixelBufferRef)pixel_buffer;
+    if (!pb || !cell || !changed) return mh_fail(MH_ERR, "cells_diff: bad arguments");
+    const size_t W = CVPixelBufferGetWidth(pb), H = CVPixelBufferGetHeight(pb);
+    if (!W || !H || cols != (W + cell - 1) / cell || rows != (H + cell - 1) / cell) {
+        d->primed = 0;
+        return mh_fail(MH_ERR, "cells_diff: %ux%u cells for a %zux%zu frame", cols, rows, W, H);
+    }
+    const OSType format = CVPixelBufferGetPixelFormatType(pb);
+    size_t bps[2] = {0, 0};
+    const size_t np = cell_planes(format, bps);
+    if (!np || (CVPixelBufferIsPlanar(pb) ? CVPixelBufferGetPlaneCount(pb) : 1) != np) {
+        d->primed = 0;
+        return MH_ERR_UNSUPPORTED;
+    }
+    if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+        d->primed = 0;
+        return mh_fail(MH_ERR, "cells_diff: lock failed");
+    }
+    const int fresh = !d->primed || d->width != W || d->height != H || d->format != format;
+    memset(changed, fresh ? 1 : 0, (size_t)cols * rows);
+    int ok = 1;
+    for (size_t p = 0; p < np && ok; p++) {
+        const uint8_t *base = np > 1 ? CVPixelBufferGetBaseAddressOfPlane(pb, p) : CVPixelBufferGetBaseAddress(pb);
+        const size_t stride = np > 1 ? CVPixelBufferGetBytesPerRowOfPlane(pb, p) : CVPixelBufferGetBytesPerRow(pb);
+        const size_t pw = np > 1 ? CVPixelBufferGetWidthOfPlane(pb, p) : W;
+        const size_t ph = np > 1 ? CVPixelBufferGetHeightOfPlane(pb, p) : H;
+        const size_t row = pw * bps[p];
+        if (!base || !pw || !ph || stride < row) {
+            ok = 0;
+            break;
+        }
+        if (d->size[p] != row * ph) {
+            free(d->prev[p]);
+            d->prev[p] = malloc(row * ph);
+            d->size[p] = d->prev[p] ? row * ph : 0;
+            if (!d->prev[p]) {
+                ok = 0;
+                break;
+            }
+        }
+        for (size_t y = 0; y < ph; y++) {
+            const uint8_t *cur = base + y * stride;
+            uint8_t *old = d->prev[p] + y * row;
+            if (!fresh) {
+                size_t cy = (y * H / ph) / cell;
+                if (cy >= rows) cy = rows - 1;
+                uint8_t *line = changed + cy * cols;
+                for (size_t cx = 0; cx < cols; cx++) {
+                    if (line[cx]) continue;
+                    // The cell's samples in this plane (a subsampled plane covers it with
+                    // fewer), rounded outwards.
+                    const size_t x0 = cx * cell * pw / W;
+                    size_t x1 = ((cx + 1) * cell * pw + W - 1) / W;
+                    if (x1 > pw) x1 = pw;
+                    if (x1 > x0 && memcmp(cur + x0 * bps[p], old + x0 * bps[p], (x1 - x0) * bps[p]) != 0) line[cx] = 1;
+                }
+            }
+            memcpy(old, cur, row);
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    if (!ok) {
+        d->primed = 0;
+        return mh_fail(MH_ERR, "cells_diff: plane %zux%zu unreadable", W, H);
+    }
+    d->primed = 1;
+    d->width = W;
+    d->height = H;
+    d->format = format;
+    return MH_OK;
 }
 
 int mh_capture_hdr(mh_capture *c) { return c->hdr; }

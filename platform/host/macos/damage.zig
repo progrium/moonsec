@@ -1,7 +1,8 @@
-//! ScreenCaptureKit's dirty rectangles (SCStreamFrameInfoDirtyRects) as frame damage in
-//! pixels (`api.CapturedFrame.damage`). The host uses `fromSck`, which takes each rect in
-//! every space it could be in (Apple doesn't say which). Plain Zig, no SDK, so
-//! `zig build test` checks it on any host.
+//! Frame damage in pixels (`api.CapturedFrame.damage`) for the macOS capture: changed
+//! cells from mh_cells_diff as rects (`rectsFromCells`), and, when the frame can't be
+//! read, ScreenCaptureKit's dirty rects (`fromSck`, each taken in every space it could be
+//! in, as Apple doesn't say which). Plain Zig, no SDK, so `zig build test` checks it on
+//! any host.
 const std = @import("std");
 const core = @import("core");
 
@@ -74,94 +75,38 @@ pub fn fromSck(rects: []const PointRect, src_w: f64, src_h: f64, backing: f64, w
     return out[0..n];
 }
 
-/// One plane of a captured frame, as `mh_frame_lock` gives it: `width` x `height`
-/// samples of `bpp` bytes, rows `stride` bytes apart (NV12: Y at 1, CbCr at 2 bytes and
-/// half size; P010: 2 and 4; BGRA: one plane at 4).
-pub const Plane = struct { data: [*]const u8, stride: usize, width: u32, height: u32, bpp: u32 };
-
-/// The frame's damage from its pixels: a hash per `cell` x `cell` block of every plane,
-/// against the last frame hashed. SCK's dirty rects missed changes (a window switch left
-/// the old window held on an Apple TV), and what keep-sharp and lossless tiles hold must
-/// never be stale, so the host compares pixels instead. Changed cells in a row come out
-/// as one rect.
-pub const CellHasher = struct {
-    gpa: std.mem.Allocator,
-    width: u32,
-    height: u32,
-    cell: u32,
-    cols: u32,
-    rows: u32,
-    hashes: []u64,
-    rects: []Rect,
-    primed: bool = false,
-
-    pub fn init(gpa: std.mem.Allocator, width: u32, height: u32, cell: u32) !CellHasher {
-        const cols = std.math.divCeil(u32, width, cell) catch unreachable;
-        const rows = std.math.divCeil(u32, height, cell) catch unreachable;
-        const n = @as(usize, cols) * rows;
-        const hashes = try gpa.alloc(u64, n);
-        errdefer gpa.free(hashes);
-        const rects = try gpa.alloc(Rect, n);
-        return .{ .gpa = gpa, .width = width, .height = height, .cell = cell, .cols = cols, .rows = rows, .hashes = hashes, .rects = rects };
-    }
-
-    pub fn deinit(h: *CellHasher) void {
-        h.gpa.free(h.hashes);
-        h.gpa.free(h.rects);
-        h.* = undefined;
-    }
-
-    /// The next frame starts over: every cell changed.
-    pub fn reset(h: *CellHasher) void {
-        h.primed = false;
-    }
-
-    /// The damage of a `width` x `height` frame given as `planes` against the last one.
-    /// Valid until the next call.
-    pub fn diff(h: *CellHasher, planes: []const Plane) []const Rect {
-        var n: usize = 0;
-        var cy: u32 = 0;
-        while (cy < h.rows) : (cy += 1) {
-            var run: ?Rect = null;
-            var cx: u32 = 0;
-            while (cx < h.cols) : (cx += 1) {
-                const x = cx * h.cell;
-                const y = cy * h.cell;
-                const w = @min(h.cell, h.width - x);
-                const bh = @min(h.cell, h.height - y);
-                var hs = std.hash.XxHash3.init(0);
-                for (planes) |p| {
-                    // The cell in the plane's samples (a subsampled plane covers it with
-                    // fewer), rounded outwards.
-                    const px0: usize = @intCast(@as(u64, x) * p.width / h.width);
-                    const px1: usize = @intCast(@min(p.width, std.math.divCeil(u64, @as(u64, x + w) * p.width, h.width) catch unreachable));
-                    const py0: usize = @intCast(@as(u64, y) * p.height / h.height);
-                    const py1: usize = @intCast(@min(p.height, std.math.divCeil(u64, @as(u64, y + bh) * p.height, h.height) catch unreachable));
-                    if (px1 <= px0) continue;
-                    var r = py0;
-                    while (r < py1) : (r += 1) hs.update(p.data[r * p.stride + px0 * p.bpp ..][0 .. (px1 - px0) * p.bpp]);
-                }
-                const v = hs.final();
-                const i = cy * h.cols + cx;
-                const changed = !h.primed or h.hashes[i] != v;
-                h.hashes[i] = v;
-                if (changed) {
-                    if (run) |*rr| rr.w += w else run = .{ .x = x, .y = y, .w = w, .h = bh };
-                } else if (run) |rr| {
-                    h.rects[n] = rr;
-                    n += 1;
-                    run = null;
-                }
-            }
-            if (run) |rr| {
-                h.rects[n] = rr;
+/// The changed cells of a `width` x `height` frame (`changed`: a byte per `cell` x `cell`
+/// block, row-major, as `mh_cells_diff` writes them) as rects in `out`, changed cells
+/// next to each other in a row as one; the last column and row cut to the size. `out`
+/// needs room for one rect per cell.
+pub fn rectsFromCells(changed: []const u8, width: u32, height: u32, cell: u32, out: []Rect) []const Rect {
+    const cols = std.math.divCeil(u32, width, cell) catch unreachable;
+    const rows = std.math.divCeil(u32, height, cell) catch unreachable;
+    std.debug.assert(changed.len >= @as(usize, cols) * rows and out.len >= @as(usize, cols) * rows);
+    var n: usize = 0;
+    var cy: u32 = 0;
+    while (cy < rows) : (cy += 1) {
+        var run: ?Rect = null;
+        var cx: u32 = 0;
+        while (cx < cols) : (cx += 1) {
+            const x = cx * cell;
+            const y = cy * cell;
+            const w = @min(cell, width - x);
+            if (changed[cy * cols + cx] != 0) {
+                if (run) |*r| r.w += w else run = .{ .x = x, .y = y, .w = w, .h = @min(cell, height - y) };
+            } else if (run) |r| {
+                out[n] = r;
                 n += 1;
+                run = null;
             }
         }
-        h.primed = true;
-        return h.rects[0..n];
+        if (run) |r| {
+            out[n] = r;
+            n += 1;
+        }
     }
-};
+    return out[0..n];
+}
 
 const testing = std.testing;
 
@@ -204,32 +149,18 @@ test "SCK rects count in points, display pixels and frame pixels" {
     try testing.expect(covers(merged, 105, 105));
 }
 
-test "hashed damage: NV12 luma and chroma changes, cell by cell" {
-    // 200x130 (4 x 3 cells of 64, the last column and row cut), NV12.
-    const w = 200;
-    const h = 130;
-    var y_plane: [w * h]u8 = @splat(16);
-    var uv_plane: [w * (h / 2)]u8 = @splat(128); // 100 x 65 CbCr pairs, 200 bytes a row
-    var hs = try CellHasher.init(testing.allocator, w, h, 64);
-    defer hs.deinit();
-    const planes = [_]Plane{
-        .{ .data = &y_plane, .stride = w, .width = w, .height = h, .bpp = 1 },
-        .{ .data = &uv_plane, .stride = w, .width = w / 2, .height = h / 2, .bpp = 2 },
+test "changed cells become rects, a run per row" {
+    // 200x130: 4 x 3 cells of 64, the last column and row cut.
+    var out: [12]Rect = undefined;
+    const changed = [_]u8{
+        1, 1, 0, 1,
+        0, 0, 0, 0,
+        0, 1, 1, 1,
     };
-    // The first frame: everything, one rect per row.
-    try testing.expectEqual(@as(usize, 3), hs.diff(&planes).len);
-    // The same picture: nothing.
-    try testing.expectEqual(@as(usize, 0), hs.diff(&planes).len);
-    // One luma sample in cell (1, 1): that cell.
-    y_plane[100 * w + 70] = 200;
-    try testing.expectEqualSlices(Rect, &.{.{ .x = 64, .y = 64, .w = 64, .h = 64 }}, hs.diff(&planes));
-    // A colour-only change at pixel (194, 129) (chroma sample 97, 64): the cut last cell.
-    uv_plane[64 * w + 97 * 2] = 90;
-    try testing.expectEqualSlices(Rect, &.{.{ .x = 192, .y = 128, .w = 8, .h = 2 }}, hs.diff(&planes));
-    // Two neighbours in a row come out as one rect; a reset is everything again.
-    y_plane[10] = 1;
-    y_plane[70] = 1;
-    try testing.expectEqualSlices(Rect, &.{.{ .x = 0, .y = 0, .w = 128, .h = 64 }}, hs.diff(&planes));
-    hs.reset();
-    try testing.expectEqual(@as(usize, 3), hs.diff(&planes).len);
+    try testing.expectEqualSlices(Rect, &.{
+        .{ .x = 0, .y = 0, .w = 128, .h = 64 },
+        .{ .x = 192, .y = 0, .w = 8, .h = 64 },
+        .{ .x = 64, .y = 128, .w = 136, .h = 2 },
+    }, rectsFromCells(&changed, 200, 130, 64, &out));
+    try testing.expectEqual(@as(usize, 0), rectsFromCells(&@as([12]u8, @splat(0)), 200, 130, 64, &out).len);
 }

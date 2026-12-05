@@ -170,17 +170,20 @@ void mh_capture_get_stats(mh_capture *c, mh_capture_stats *out);
  * as B, G, R, A rows `out_stride` bytes apart, locking it read-only.
  * MH_ERR_UNSUPPORTED for NV12 frames. */
 int mh_frame_read_rect(void *pixel_buffer, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t *out, uint32_t out_stride);
-/* One plane of a locked pixel buffer: width x height samples, rows `stride` bytes apart. */
-typedef struct {
-    const uint8_t *data;
-    size_t stride;
-    uint32_t width, height;
-} mh_plane;
-/* Locks a frame's pixel buffer read-only and gives up to `max` of its planes in `planes`
- * (a packed BGRA buffer is one plane, NV12 and P010 two). MH_OK with *count set: call
- * mh_frame_unlock when done reading. An error: nothing is locked. */
-int mh_frame_lock(void *pixel_buffer, mh_plane *planes, uint32_t max, uint32_t *count);
-void mh_frame_unlock(void *pixel_buffer);
+/* Which cells of a frame changed since the last frame given, from the pixels: a copy of
+ * the last frame's planes, compared row by row with memcmp (fast whatever the build
+ * mode). Capture damage for keep-sharp and lossless tiles (SCK's dirty rects missed
+ * changes). */
+typedef struct mh_cells mh_cells;
+mh_cells *mh_cells_create(void);
+void mh_cells_destroy(mh_cells *d);
+/* Compares the frame `pixel_buffer` (BGRA, NV12 or P010) with the last one given, in
+ * `cell` x `cell` blocks of its pixels: `changed` (cols x rows bytes, row-major, cols and
+ * rows the frame's size in cells, rounded up) gets 1 for each changed cell, 0 for the
+ * rest. The first frame, or one of another size or format, is all changed. An error
+ * (unknown format, lock failure) leaves `changed` alone and makes the next frame all
+ * changed. */
+int mh_cells_diff(mh_cells *d, void *pixel_buffer, uint32_t cell, uint8_t *changed, uint32_t cols, uint32_t rows);
 void mh_capture_stop(mh_capture *c);
 void mh_capture_destroy(mh_capture *c);
 
