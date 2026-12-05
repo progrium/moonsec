@@ -2132,22 +2132,28 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
             // A client of a live session coming back on a new connection (it dropped):
             // it keeps its session, so it does not count against max_clients.
             const back = liveLink(e, &peer_id) != null;
-            const busy = !back and e.full();
+            const may = paired or !need;
+            // A one-client host: a new device takes over from the one streaming, whose
+            // session ends with a `replaced` bye (spec/c-abi-v1.md, "Takeover"). A
+            // multi-user host at its cap refuses instead.
+            const takeover = may and !back and !e.multiUser() and e.full() and e.activeSessions() > 0;
+            const busy = !back and !takeover and e.full();
             const name = if (e.allow.get(&peer_id)) |d| d.name else "";
             var name_buf: [64]u8 = undefined;
             const nm = name_buf[0..@min(name.len, name_buf.len)];
             @memcpy(nm, name[0..nm.len]);
-            const allowed = (paired or !need) and !busy;
+            const allowed = may and !busy;
             if (allowed and !back) e.net.admitting += 1;
+            if (takeover) replaceSessions(e);
             e.unlock();
             var o: ex.Out = .{};
-            s.stream().write(ex.admitReply(&o, allowed)) catch {};
+            s.stream().write(if (may and busy) ex.admitBusy(&o) else ex.admitReply(&o, allowed)) catch {};
             s.close();
             if (!allowed) {
                 conn.deinit(pair_cmd.close_not_paired);
                 e.lock();
                 defer e.unlock();
-                e.push(peerEvent(c.TELECONS_EVENT_REFUSED, &peer_id, "", if (busy) 1 else 0));
+                e.push(peerEvent(c.TELECONS_EVENT_REFUSED, &peer_id, "", if (may and busy) 1 else 0));
                 return;
             }
             if (back) {
@@ -2162,6 +2168,9 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
                 e.net.admitting -= 1;
                 e.unlock();
             }
+            // After a takeover, give the old session a moment to say bye and let go of
+            // its capture and input before the new one opens them.
+            if (takeover) waitReplaced(e);
             // It owns `conn` from here, also when it fails (the backend did not
             // open): the client's session then ends with the connection.
             startIrohSession(e, conn, if (nm.len > 0) nm else "client", peer_id, null) catch {};
@@ -2170,6 +2179,26 @@ fn handleConn(e: *Endpoint, conn: iroh.Conn) !void {
             s.close();
             return error.Protocol;
         },
+    }
+}
+
+/// A one-client host's takeover: end every live session with a `replaced` bye. Under the
+/// endpoint lock.
+fn replaceSessions(e: *Endpoint) void {
+    for (e.sessions.items) |x| if (!x.ended()) {
+        if (x.hostSession()) |hs| hs.closeFor(x.clock.now(), .replaced, "another device took over");
+    };
+}
+
+/// Waits (up to 2 s) for the sessions `replaceSessions` closed to end.
+fn waitReplaced(e: *Endpoint) void {
+    var waited_ms: u32 = 0;
+    while (waited_ms < 2000) : (waited_ms += 10) {
+        e.lock();
+        const live = e.activeSessions();
+        e.unlock();
+        if (live == 0) return;
+        io().sleep(.fromMilliseconds(10), .awake) catch {};
     }
 }
 
@@ -2318,7 +2347,11 @@ fn newRun(e: *Endpoint) !*MultiRun {
         be.input = api.bind(api.InputInjector, AppInjector, &r.injector);
     }
     const codec = pickCodec(be.encoder.caps(), cfg.codec) orelse return error.Unsupported;
-    r.app = multi_host.MultiHostApp.init(gpa, be, hostOptions(cfg, codec, null, null), .{}) catch |err| return switch (err) {
+    const roster: core.multi.roster.Config = .{
+        .policy = if (cfg.flags & c.TELECONS_HOST_INPUT_EVERYONE != 0) .everyone else .owner,
+        .max_members = @intCast(@min(@max(cfg.max_clients, 1), core.multi.max_members)),
+    };
+    r.app = multi_host.MultiHostApp.init(gpa, be, hostOptions(cfg, codec, null, null), .{ .roster = roster }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Unsupported => error.Unsupported,
         else => error.Backend,

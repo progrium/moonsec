@@ -86,6 +86,8 @@ pub const Reason = enum(u8) {
     host_proof = 8,
     /// (admission) this client is not on the host's allowlist.
     not_paired = 9,
+    /// (admission) paired, but the host has as many clients as it takes.
+    busy = 10,
     _,
 };
 
@@ -547,6 +549,11 @@ pub fn admitReply(out: *Out, allowed: bool) []const u8 {
     return out.end();
 }
 
+/// The host's answer to `admit` from a client it would admit but has no room for.
+pub fn admitBusy(out: *Out) []const u8 {
+    return out.reject(.busy, 0);
+}
+
 /// The client reads the host's answer: null if admitted, else why not.
 pub fn admitResult(msg: []const u8) ?Reason {
     if (msg.len == 1 and msg[0] == @backingInt(Kind.admitted)) return null;
@@ -832,5 +839,6 @@ test "admission: admit, admitted, not paired" {
     try testing.expectEqual(Admission.invalid, classify(&.{}));
     try testing.expectEqual(@as(?Reason, null), admitResult(admitReply(&o, true)[2..]));
     try testing.expectEqual(@as(?Reason, .not_paired), admitResult(admitReply(&o, false)[2..]));
+    try testing.expectEqual(@as(?Reason, .busy), admitResult(admitBusy(&o)[2..]));
     try testing.expectEqual(@as(?Reason, .protocol), admitResult(&.{9}));
 }

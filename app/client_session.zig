@@ -613,6 +613,7 @@ pub const ClientSession = struct {
                         s.bye_reason = if (o.payload.len > 0) @fromBackingInt(o.payload[0]) else .done;
                         s.finish(.host_bye, switch (s.bye_reason) {
                             .source_closed => "host left: the shared window closed",
+                            .replaced => "host left: another device took over",
                             .quit => "host quit",
                             .err => "host left after an error",
                             else => "host left",

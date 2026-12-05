@@ -114,7 +114,7 @@ valid during the call.
 | Event | Who | Fields |
 | --- | --- | --- |
 | `SESSION_STARTED` | both | `session`, `format`, `width`, `height` |
-| `SESSION_ENDED` | both | `session`, `code` = `TELECONS_END_*`, `end_detail` = `TELECONS_BYE_*` (after 1.0: why the bye, the peer's with `PEER_CLOSED` or this side's with `CLOSED`; `SOURCE_CLOSED` when a host sharing one window ended the session because the window closed) |
+| `SESSION_ENDED` | both | `session`, `code` = `TELECONS_END_*`, `end_detail` = `TELECONS_BYE_*` (after 1.0: why the bye, the peer's with `PEER_CLOSED` or this side's with `CLOSED`; `SOURCE_CLOSED` when a host sharing one window ended the session because the window closed; `REPLACED` when another device took over a one-client host) |
 | `FORMAT_CHANGED` | both | `session`, `format`, `width`, `height` |
 | `INPUT` | host with `TELECONS_HOST_APP_INPUT` | `session`, `input` |
 | `CLIPBOARD` | both, `TELECONS_CLIPBOARD_APP` | `session` (text via `telecons_session_clipboard_get`) |
@@ -247,6 +247,14 @@ new ticket once.
   60 s with no connection (`TIMEOUT`), or when the host refuses the client on a redial
   (the client's session then times out). A close still sends a bye, so the peer ends
   at once. The timeouts are fixed in this draft.
+- **Takeover** (iroh): a one-client host (`max_clients` 0 or 1) admits a new client
+  (a paired device, or any with `TELECONS_HOST_INSECURE_NO_PAIRING`) while it has a
+  session: the old session ends (`SESSION_ENDED`, `CLOSED` on the host and `PEER_CLOSED`
+  on the old client, both with `end_detail` `TELECONS_BYE_REPLACED`), and the new client's
+  session starts once the old one has said bye (up to 2 s). The last device to connect
+  wins, so moving from one device to another needs no disconnect first, and a session
+  whose device went away (waiting out its 60 s reconnect window) never blocks a new one.
+  A multi-user host at its cap refuses instead (below).
 
 ## Telemetry
 
@@ -266,7 +274,8 @@ A host with `max_clients` above 1 (up to 32) streams to that many clients at onc
 iroh ([multi-user-v0.md](multi-user-v0.md), [app/multi_host.zig](../app/multi_host.zig)):
 one capture and one encode, sent to every member, in the best codec and format all of
 them decode. Each member is its own `telecons_session` on the host, with its own events,
-telemetry and clipboard; a client past the cap is refused as busy (`REFUSED`, `code` 1).
+telemetry and clipboard; a client past the cap is refused as busy (`REFUSED`, `code` 1; the client's error says
+the host is busy).
 The stream starts with the first member and stops when the last one leaves; the next
 client starts it again. Loopback sessions are always one client.
 
