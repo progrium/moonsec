@@ -467,18 +467,25 @@ test "ScreenCaptureKit: display frames with timestamps" {
     cap.stop();
 }
 
-test "capture damage: dirty rects in points become frame pixels; a window's are unknown" {
+test "capture damage: dirty rects count in points and in pixels; a window's are unknown" {
     var f = std.mem.zeroes(c.mh_frame);
     f.width = 2880;
     f.height = 1800;
-    var buf: [c.MH_DIRTY_MAX]api.Rect = undefined;
+    var buf: [3 * c.MH_DIRTY_MAX]api.Rect = undefined;
     try testing.expect(host.frameDamage(&f, &buf) == null);
     const dirty = [_]c.mh_rectf{ .{ .x = 10, .y = 20, .w = 30.5, .h = 40 }, .{ .x = 1430, .y = 890, .w = 10.5, .h = 10.5 } };
     f.dirty = &dirty;
     f.n_dirty = dirty.len;
     f.src_w = 1440;
     f.src_h = 900;
-    try testing.expectEqualSlices(api.Rect, &.{ .{ .x = 20, .y = 40, .w = 61, .h = 80 }, .{ .x = 2860, .y = 1780, .w = 20, .h = 20 } }, host.frameDamage(&f, &buf).?);
+    f.src_scale = 2;
+    // Each rect as points (scaled by 2) and as pixels (the display's, here the frame's).
+    try testing.expectEqualSlices(api.Rect, &.{
+        .{ .x = 20, .y = 40, .w = 61, .h = 80 },
+        .{ .x = 10, .y = 20, .w = 31, .h = 40 },
+        .{ .x = 2860, .y = 1780, .w = 20, .h = 20 },
+        .{ .x = 1430, .y = 890, .w = 11, .h = 11 },
+    }, host.frameDamage(&f, &buf).?);
     f.src_w = 0;
     f.src_h = 0;
     try testing.expect(host.frameDamage(&f, &buf) == null);
