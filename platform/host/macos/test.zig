@@ -229,8 +229,12 @@ test "VideoToolbox: bitrate changes without a keyframe; IDR on request" {
             .bitrate_bps = if (i == 45) 1_000_000 else 0,
             .force = if (i == 89) .idr else .none,
         };
+        const coarse_before = e.info().coarse_frames;
         const out = (try e.encode(&f, p)) orelse continue;
         if (i == 0) continue;
+        // A frame the rate control dropped and the backend coded again coarser (a QP of
+        // its own, not the rate's): not what this measures.
+        if (i != 89 and e.info().coarse_frames != coarse_before) continue;
         if (i == 89) {
             try testing.expect(out.keyframe);
             continue;
@@ -286,6 +290,30 @@ test "VideoToolbox: idle refinement re-codes a still frame finer, without a keyf
     }
     std.debug.print("still repeats: {d} B plain, {d} B refined at QP 18\n", .{ plain, refined });
     if (!host.inVm()) try testing.expect(refined > plain * 2);
+}
+
+test "VideoToolbox: a big change the rate control would drop goes out at once, coarser" {
+    var e = try openEncoder();
+    defer e.deinit();
+    if (e.mode != .low_latency or e.refine != c.MH_REFINE_BASE_QP) return skip("coarse", "needs a low-latency session that takes BaseFrameQP");
+    try e.configure(.{ .codec = .h264, .width = 640, .height = 360, .fps = 60, .bitrate_bps = 4_000_000 });
+    var calm = try Source.init(640, 360, c.MH_FMT_NV12, false);
+    defer calm.deinit();
+    var noise = try Source.init(640, 360, c.MH_FMT_NV12, true);
+    defer noise.deinit();
+    var calm_out: u32 = 0;
+    for (0..30) |_| {
+        const f = try calm.next();
+        if (try e.encode(&f, .{})) |o| calm_out += @intFromBool(!o.keyframe);
+    }
+    if (calm_out == 0) return skip("coarse", "the rate control dropped every frame after the keyframe");
+    // A whole new picture (a window switch) at 300 kbit/s: the rate control drops it.
+    const before = e.info().coarse_frames;
+    noise.start_us = host.nowUs() - @as(i64, noise.n) * 16_667;
+    const f = try noise.next();
+    const out = (try e.encode(&f, .{ .bitrate_bps = 300_000 })) orelse return error.Dropped;
+    try testing.expect(!out.keyframe);
+    std.debug.print("new picture at 300 kbit/s: {d} B, coarse re-codes {d}\n", .{ out.slices[0].len, e.info().coarse_frames - before });
 }
 
 test "VideoToolbox: long-term reference refresh recovers a loss without an IDR" {
