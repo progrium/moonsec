@@ -160,6 +160,7 @@ pub fn reasonText(r: ex.Reason) []const u8 {
         .protocol => "the pairing exchange broke off",
         .host_proof => "the host could not prove it holds the secret",
         .not_paired => "this device is not paired with the host; run `telecons pair client`",
+        .busy => "the host is busy: it has as many devices connected as its max_clients allows",
         _ => "unknown reason",
     };
 }

@@ -2,7 +2,9 @@
  * admits only paired clients turns an unpaired client away; pairing with a wrong PIN
  * fails and with the QR ticket succeeds; the paired client connects, streams, sends
  * input and clipboard text, and closes; both devices keep their keys and lists in their
- * state directories, so a second run of each pairs nothing and still connects. */
+ * state directories, so a second run of each pairs nothing and still connects. A
+ * one-client host lets a second device take over: the first device's session ends with a
+ * REPLACED bye and the second streams. */
 #define _POSIX_C_SOURCE 200809L
 #include <telecons.h>
 
@@ -279,6 +281,51 @@ int main(void) {
     CHECK(n_hosts == 0);
     telecons_client_destroy(c);
     telecons_host_destroy(h);
+
+    /* Takeover: a one-client host (max_clients 0 = 1) busy with one device admits a
+     * second; the first's session ends with a REPLACED bye, the second streams. */
+    {
+        telecons_host_config hc;
+        memset(&hc, 0, sizeof hc);
+        hc.struct_size = sizeof hc;
+        hc.state_dir = "";
+        hc.name = "abi takeover host";
+        hc.flags = TELECONS_HOST_INSECURE_NO_PAIRING;
+        hc.width = 320;
+        hc.height = 180;
+        hc.relay_mode = TELECONS_RELAY_DISABLED;
+        h = NULL;
+        OK(telecons_host_create(&hc, &h));
+        telecons_client *c1 = new_client("", TELECONS_CLIENT_INSECURE_NO_PAIRING);
+        telecons_client *c2 = new_client("", TELECONS_CLIENT_INSECURE_NO_PAIRING);
+        if (!h || !c1 || !c2) return 1;
+        OK(telecons_host_listen(h));
+        OK(telecons_host_ticket(h, ticket, sizeof ticket, &len));
+        telecons_session *s1 = NULL, *s2 = NULL;
+        OK(telecons_client_connect(c1, ticket, 10000, &s1));
+        CHECK(wait_client(c1, TELECONS_EVENT_SESSION_STARTED, 10000, NULL));
+        CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 5000, &ev));
+        telecons_session *h1 = ev.session;
+        OK(telecons_client_connect(c2, ticket, 10000, &s2));
+        CHECK(s2 != NULL);
+        CHECK(wait_client(c1, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+        CHECK(ev.session == s1 && ev.code == TELECONS_END_PEER_CLOSED && ev.end_detail == TELECONS_BYE_REPLACED);
+        CHECK(wait_host(h, TELECONS_EVENT_SESSION_ENDED, 5000, &ev));
+        CHECK(ev.session == h1 && ev.code == TELECONS_END_CLOSED && ev.end_detail == TELECONS_BYE_REPLACED);
+        CHECK(wait_client(c2, TELECONS_EVENT_SESSION_STARTED, 10000, NULL));
+        CHECK(wait_host(h, TELECONS_EVENT_SESSION_STARTED, 5000, &ev));
+        CHECK(ev.session != NULL && ev.session != h1);
+        sleep_ms(500);
+        memset(&t, 0, sizeof t);
+        t.struct_size = sizeof t;
+        OK(telecons_session_telemetry(s2, &t));
+        CHECK(t.state == TELECONS_STATE_STREAMING && t.frames > 0);
+        telecons_session_release(s1);
+        telecons_session_release(s2);
+        telecons_client_destroy(c1);
+        telecons_client_destroy(c2);
+        telecons_host_destroy(h);
+    }
 
     if (failures) {
         fprintf(stderr, "abi iroh test: %d failures (state in %s and %s)\n", failures, host_dir, client_dir);

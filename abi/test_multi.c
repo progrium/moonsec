@@ -173,8 +173,14 @@ int main(void) {
     telecons_session *hb = ev.session;
     CHECK(ha && hb && ha != hb);
 
-    /* Full: the third is refused as busy. */
+    /* Full: the third is refused as busy, and told so (not "not paired"). */
     CHECK(telecons_client_connect(c.c, ticket, 10000, &c.s) == TELECONS_ERR_REFUSED);
+    {
+        char err[512];
+        size_t n = 0;
+        telecons_last_error(err, sizeof err, &n);
+        CHECK(strstr(err, "busy") != NULL);
+    }
     CHECK(wait_host(h, TELECONS_EVENT_REFUSED, 5000, &ev));
     CHECK(ev.code == 1);
 

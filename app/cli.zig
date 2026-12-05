@@ -73,7 +73,9 @@ pub const help_text =
     \\  --no-adapt                fixed bitrate and loss handling instead of adapting to the link
     \\  --game                    latency first: ~30% less bitrate for ~40% less frame delay
     \\  --no-audio  --no-clipboard
-    \\  --max-clients N           clients at once (default: 1; up to 32)
+    \\  --max-clients N           clients at once (default: 1, where a new device takes over; up to 32)
+    \\  --input everyone|owner    with --max-clients above 1: every device's input applies (default),
+    \\                            or only one device's at a time (the first to join)
     \\  --stats                   print each session's telemetry every 2 s
     \\  --seconds N               stop after N seconds (default: until Ctrl-C)
     \\
@@ -131,6 +133,8 @@ const Opts = struct {
     audio: bool = true,
     clipboard: bool = true,
     max_clients: u32 = 1,
+    /// Multi-user hosts: every member's input applies (`everyone`), or only the owner's.
+    input_everyone: bool = true,
     stats: bool = false,
     seconds: ?u32 = null,
     // pair
@@ -240,7 +244,9 @@ fn apply(o: *Opts, raw_key: []const u8, value: ?[]const u8) !void {
         o.allow = v;
     } else if (eq(u8, key, "verbose")) {
         o.verbose = std.fmt.parseInt(u8, v, 10) catch @intFromBool(try boolValue(v));
-    } else if (eq(u8, key, "ticket-file")) o.ticket_file = v else if (eq(u8, key, "qr-svg")) o.qr_svg = v else if (eq(u8, key, "pin")) o.pin = v else if (eq(u8, key, "timeout")) o.timeout_s = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "gamepad")) {
+    } else if (eq(u8, key, "ticket-file")) o.ticket_file = v else if (eq(u8, key, "qr-svg")) o.qr_svg = v else if (eq(u8, key, "pin")) o.pin = v else if (eq(u8, key, "timeout")) o.timeout_s = try std.fmt.parseInt(u32, v, 10) else if (eq(u8, key, "input")) {
+        o.input_everyone = if (eq(u8, v, "everyone")) true else if (eq(u8, v, "owner")) false else return usageError("--input is everyone or owner", .{});
+    } else if (eq(u8, key, "gamepad")) {
         o.gamepad_mouse = if (eq(u8, v, "mouse")) true else if (eq(u8, v, "pad")) false else return usageError("--gamepad is pad or mouse", .{});
     } else return usageError("unknown option --{s}", .{key});
 }
@@ -664,6 +670,7 @@ fn share(ctx: *Ctx, mode: HostMode) !bool {
     if (o.sharp_text) flags |= c.TELECONS_HOST_TILES;
     if (o.focus) flags |= c.TELECONS_HOST_FOCUS_WINDOW;
     if (o.game) flags |= c.TELECONS_HOST_GAME;
+    if (o.input_everyone) flags |= c.TELECONS_HOST_INPUT_EVERYONE;
     // pair: no session streams (a paired client that connects is closed again), so the
     // test pattern serves when this build has no OS backends.
     const backend: u32 = if (mode == .pair_only and abi.telecons_features() & c.TELECONS_FEATURE_SYSTEM_BACKEND == 0) c.TELECONS_BACKEND_SYNTHETIC else ctx.backend();
@@ -1084,6 +1091,10 @@ fn endReason(code: i32, detail: i32) []const u8 {
     if (detail == c.TELECONS_BYE_SOURCE_CLOSED) return switch (code) {
         c.TELECONS_END_PEER_CLOSED => "the host's shared window closed",
         else => "the shared window closed",
+    };
+    if (detail == c.TELECONS_BYE_REPLACED) return switch (code) {
+        c.TELECONS_END_PEER_CLOSED => "another device took over the host",
+        else => "another device took over",
     };
     return switch (code) {
         c.TELECONS_END_CLOSED => "closed here",
@@ -1687,4 +1698,8 @@ test "options: flags, negations and values" {
     try apply(&o, "no-gamepad-chord", null);
     try std.testing.expect(o.gamepad_mouse and !o.gamepad_chord);
     try std.testing.expectError(error.Usage, apply(&o, "gamepad", "joystick"));
+    try std.testing.expect(o.input_everyone);
+    try apply(&o, "input", "owner");
+    try std.testing.expect(!o.input_everyone);
+    try std.testing.expectError(error.Usage, apply(&o, "input", "nobody"));
 }

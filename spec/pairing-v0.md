@@ -147,13 +147,15 @@ end before closing, so the last message is delivered.
 
 Reject reasons: `1` no window, `2` method not offered, `3` bad proof, `4` locked,
 `5` expired, `6` unsupported version, `7` protocol (malformed or unexpected message),
-`8` host proof failed, `9` not paired.
+`8` host proof failed, `9` not paired, `10` busy (admission: paired, but the host has as
+many clients as it takes).
 
 ## Admission
 
 A client that wants a session opens its first stream and sends `admit`. The host answers
 `admitted` if the connection's remote ID is on its allowlist and `reject(not_paired)`
-otherwise, then closes the connection (application error `0x5050`). Media datagrams start
+otherwise (`reject(busy)` for a paired client that a multi-user host at its cap has no room
+for; a one-client host admits it and the new client takes over), then closes the connection (application error `0x5050`). Media datagrams start
 only after `admitted`. A client first checks that the host's ID is on its own list of
 paired hosts and refuses to connect otherwise.
 

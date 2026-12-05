@@ -170,12 +170,14 @@ pub const Config = struct {
 };
 
 /// Why a side left (`bye`). `source_closed`: the host's source went away (the shared
-/// window closed), so there is nothing left to stream.
+/// window closed), so there is nothing left to stream. `replaced`: a one-client host
+/// ended the session because another device connected and took over.
 pub const ByeReason = enum(u8) {
     done = 0,
     quit = 1,
     err = 2,
     source_closed = 3,
+    replaced = 4,
     _,
 };
 

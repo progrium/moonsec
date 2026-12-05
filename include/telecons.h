@@ -179,6 +179,7 @@ typedef struct telecons_input {
 #define TELECONS_HOST_FOCUS_WINDOW 0x0200u  /* with `window`: bring that window to the front when a session starts (macOS) */
 #define TELECONS_HOST_TILES 0x0400u         /* send lossless tiles of still screen areas (sharp text) to clients that ask, in spare bandwidth */
 #define TELECONS_HOST_GAME 0x0800u          /* latency first: with RATE_CONTROL the encoder sends 70% of the rate target, for ~40% less frame delay */
+#define TELECONS_HOST_INPUT_EVERYONE 0x1000u /* max_clients > 1: every member's input applies (the `everyone` policy), not only the input owner's */
 
 typedef struct telecons_host_config {
     uint32_t struct_size; /* sizeof(telecons_host_config) */
@@ -475,6 +476,7 @@ TELECONS_API telecons_status telecons_client_connect_loopback(telecons_client *c
 #define TELECONS_BYE_QUIT 1          /* its user quit */
 #define TELECONS_BYE_ERROR 2         /* it failed */
 #define TELECONS_BYE_SOURCE_CLOSED 3 /* host: the window it shared closed, so the session ended */
+#define TELECONS_BYE_REPLACED 4      /* host: another device connected and took over (one-client host) */
 
 TELECONS_API int32_t telecons_session_state(telecons_session *session); /* TELECONS_STATE_*, or <0 */
 /* Close: say bye and end. The handle stays valid until released. */
