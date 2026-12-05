@@ -357,7 +357,9 @@ final class StreamViewController: UIViewController {
 
 /// The video (VideoView), and every input that lands on it.
 final class StreamView: VideoView, UIKeyInput, UIGestureRecognizerDelegate {
-    private var softKeyboard = false
+    private var softKeyboard = false {
+        didSet { if !softKeyboard { releaseLocked() } } // no key left held down on the host
+    }
     /// The full keyboard (FullKeyboardView) in place of the system one.
     private(set) var fullKeyboard = false
     /// The control menu's items (StreamViewController), asked for each time it opens.
@@ -635,13 +637,20 @@ final class StreamView: VideoView, UIKeyInput, UIGestureRecognizerDelegate {
     /// Modifiers (HID usages) latched on the key bar or the full keyboard: held down for the
     /// next key, from either or the system keyboard, then let go.
     private var latched: Set<UInt32> = []
+    /// Modifiers locked down by a double tap: held on the host until tapped again, so keys
+    /// can be pressed under them (Cmd locked, then Tab, Tab: the host's app switcher, which
+    /// iPadOS keeps for itself from a hardware keyboard).
+    private var locked: Set<UInt32> = []
+    /// The last modifier tap that latched one, for telling a double tap.
+    private var lastLatch: (usage: UInt32, at: TimeInterval)?
     private var barModifierButtons: [(UInt32, UIButton)] = []
 
     static func isModifier(_ usage: UInt32) -> Bool { (0xE0 ... 0xE7).contains(usage) }
 
-    /// A key's look: gray, or filled while its modifier is latched.
-    static func keyStyle(_ title: String?, latched: Bool) -> UIButton.Configuration {
-        var cfg = latched ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+    /// A key's look: gray, filled while its modifier is latched, orange while locked.
+    static func keyStyle(_ title: String?, latched: Bool, locked: Bool = false) -> UIButton.Configuration {
+        var cfg = latched || locked ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+        if locked { cfg.baseBackgroundColor = .systemOrange }
         cfg.title = title
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
         cfg.titleLineBreakMode = .byClipping
@@ -679,14 +688,37 @@ final class StreamView: VideoView, UIKeyInput, UIGestureRecognizerDelegate {
         return bar
     }()
 
+    /// A tap on a modifier: latch it for the next key, or unlatch it. A second tap soon
+    /// after the one that latched it locks it down instead, until it is tapped again.
     func toggleModifier(_ usage: UInt32) {
-        if latched.contains(usage) { latched.remove(usage) } else { latched.insert(usage) }
+        let now = ProcessInfo.processInfo.systemUptime
+        if locked.contains(usage) {
+            locked.remove(usage)
+            sendKey(usage, false)
+        } else if latched.contains(usage), let last = lastLatch, last.usage == usage, now - last.at < 0.4 {
+            latched.remove(usage)
+            locked.insert(usage)
+            sendKey(usage, true)
+        } else if latched.contains(usage) {
+            latched.remove(usage)
+        } else {
+            latched.insert(usage)
+            lastLatch = (usage, now)
+        }
+        updateModifierButtons()
+    }
+
+    /// Let go of the locked modifiers on the host.
+    func releaseLocked() {
+        guard !locked.isEmpty else { return }
+        for m in locked { sendKey(m, false) }
+        locked.removeAll()
         updateModifierButtons()
     }
 
     private func updateModifierButtons() {
         for (usage, b) in barModifierButtons + (fullKeysView?.modifierButtons ?? []) {
-            b.configuration = Self.keyStyle(b.configuration?.title, latched: latched.contains(usage))
+            b.configuration = Self.keyStyle(b.configuration?.title, latched: latched.contains(usage), locked: locked.contains(usage))
         }
     }
 
