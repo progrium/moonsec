@@ -102,7 +102,9 @@ custom renderer). An iOS system backend can still come later for lower present l
   Keyboard > Hardware Keyboard > Modifier Keys. The software keyboard (`UIKeyInput`) maps
   characters back to US-layout key presses with Shift, and has a bar above it with the
   keys it lacks: Esc, Tab, the arrows, and Ctrl, Alt, Cmd and Shift, which latch for the
-  next key from the bar or the keyboard (Ctrl, then c, is Ctrl-C).
+  next key from the bar or the keyboard (Ctrl, then c, is Ctrl-C). A double tap locks a
+  modifier down (orange) until it is tapped again, so keys can go under it: Cmd double
+  tapped, then Tab, Tab, then Cmd again is Cmd-Tab through the host's app switcher.
 - **Control menu**: the first button on that bar (the "…" circle) opens a menu with
   **Full keyboard**, **Gamepad controls mouse**, **On-screen gamepad** and **Disconnect**.
   The full keyboard (`FullKeyboardView`, TeleconsControls.swift) replaces the system one
@@ -345,5 +347,6 @@ multicast entitlement (`com.apple.developer.networking.multicast`).
   Caches (tvOS, where apps can't write Application Support on a real device; the files
   are mirrored into UserDefaults so a cache purge doesn't lose the pairing). The Keychain
   store from spec/pairing-v0.md is still to come.
-- **Keyboard edge cases**: iPadOS keeps Cmd-Tab and similar shortcuts. The on-screen
+- **Keyboard edge cases**: iPadOS keeps Cmd-Tab and similar shortcuts from a hardware
+  keyboard; the bar's locked Cmd (double tap) sends them instead. The on-screen
   keyboard's mapping is US layout only.
