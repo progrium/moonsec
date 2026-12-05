@@ -167,7 +167,7 @@ struct mh_capture {
     int acc_known;
     // The acquired frame's copy (until the next acquire).
     mh_rectf out_dirty[MH_DIRTY_MAX];
-    double src_w, src_h;
+    double src_w, src_h, src_scale;
     uint64_t seq;
     mh_capture_stats stats;
     int hdr;         // the stream captures in HDR (P010, PQ BT.2020)
@@ -362,12 +362,15 @@ int mh_capture_start(mh_capture *c, const mh_capture_config *cfg, uint32_t *widt
         c->last_display_us = INT64_MIN;
         c->acc_known = 0;
         c->acc_n = 0;
-        c->src_w = c->src_h = 0;
+        c->src_w = c->src_h = c->src_scale = 0;
         if (!cfg->window) {
-            // Dirty rects are in the display's points.
+            // The spaces the dirty rects may be in (damage.zig's fromSck): the display's
+            // points, its pixels, or the frame's.
             CGRect b = CGDisplayBounds(mh_display_id(cfg->display));
             c->src_w = b.size.width;
             c->src_h = b.size.height;
+            uint32_t pw = 0, ph = 0;
+            if (b.size.width > 0 && mh_display_pixels(cfg->display, &pw, &ph) == MH_OK) c->src_scale = pw / b.size.width;
         }
         memset(&c->stats, 0, sizeof c->stats);
         pthread_mutex_unlock(&c->mu);
@@ -434,6 +437,7 @@ int mh_capture_acquire(mh_capture *c, int64_t timeout_us, mh_frame *out) {
     }
     out->src_w = c->src_w;
     out->src_h = c->src_h;
+    out->src_scale = c->src_scale;
     c->acc_known = 1;
     c->acc_n = 0;
     pthread_mutex_unlock(&c->mu);

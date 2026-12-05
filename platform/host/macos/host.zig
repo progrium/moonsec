@@ -7,7 +7,7 @@
 //!                  the frame's CVPixelBufferRef (IOSurface-backed), NV12 by default.
 //!                  captured_us is SCK's display time, never later than arrival. A
 //!                  window captured at its own size is followed when it is resized.
-//!                  Damage: SCK's dirty rects (points) scaled to frame pixels
+//!                  Damage: SCK's dirty rects scaled to frame pixels
 //!                  (damage.zig), for display captures; null for a window. `readRect`
 //!                  copies a rectangle of a BGRA frame (NV12: error.Unsupported).
 //!   Encoder        VideoToolbox. Default: the low-latency encoder with long-term
@@ -30,7 +30,7 @@ const api = @import("platform");
 const core = @import("core");
 pub const c = @import("mh_c");
 pub const keymap = @import("keymap.zig");
-/// SCK's dirty rects in points as frame pixels (portable, tested by `zig build test`).
+/// SCK's dirty rects as frame pixels (portable, tested by `zig build test`).
 pub const damage = @import("damage.zig");
 
 const log = std.log.scoped(.mac_host);
@@ -103,7 +103,8 @@ pub const Capture = struct {
     /// A window captured at its own size: when to look at its size next.
     next_window_check_us: api.Micros = 0,
     /// The damage of the frame that is out.
-    damage_buf: [c.MH_DIRTY_MAX]api.Rect = undefined,
+    /// Each dirty rect can land in three spaces (damage.fromSck).
+    damage_buf: [3 * c.MH_DIRTY_MAX]api.Rect = undefined,
 
     pub fn create(format: api.PixelFormat) api.Error!Capture {
         _ = try fmtToC(format);
@@ -288,7 +289,7 @@ pub fn frameDamage(f: *const c.mh_frame, buf: []api.Rect) ?[]const api.Rect {
     const n = @min(f.n_dirty, c.MH_DIRTY_MAX);
     var pts: [c.MH_DIRTY_MAX]damage.PointRect = undefined;
     for (d[0..n], pts[0..n]) |r, *p| p.* = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
-    return damage.fromPoints(pts[0..n], f.src_w, f.src_h, f.width, f.height, buf);
+    return damage.fromSck(pts[0..n], f.src_w, f.src_h, f.src_scale, f.width, f.height, buf);
 }
 
 /// The displays ScreenCaptureKit can capture, main display first. Ids are indexes in

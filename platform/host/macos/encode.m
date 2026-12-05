@@ -60,6 +60,9 @@ struct mh_enc {
     uint64_t current_bps;
     mh_enc_info info;
     uint32_t refine; // MH_REFINE_* of the current session
+    // A frame VideoToolbox took failed or timed out: what it made of it (maybe a reference
+    // for the next) never went out, so the next frame is a keyframe.
+    int need_idr;
 };
 
 // VideoToolbox keys that may be missing from the SDK or the OS: NULL when absent.
@@ -424,9 +427,9 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
             cap_key = vt_key("kVTCompressionPropertyKey_MaxAllowedFrameQP");
             if (!cap_key || VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(p->refine_qp)) != noErr) cap_key = NULL;
         }
-        if (p->force != MH_FORCE_NONE || p->acked_ltr_count) {
+        if (p->force != MH_FORCE_NONE || p->acked_ltr_count || e->need_idr) {
             if (!opts) opts = [NSMutableDictionary dictionary];
-            if (p->force == MH_FORCE_IDR) opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] = @YES;
+            if (p->force == MH_FORCE_IDR || e->need_idr) opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] = @YES;
             if (p->force == MH_FORCE_LTR_REFRESH) {
                 if (e->cfg.ltr)
                     opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceLTRRefresh] = @YES;
@@ -462,12 +465,19 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
         // The cap is for the refine frame only (it is out, or given up on).
         if (cap_key) VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(qp_cap_off(&e->cfg)));
         if (st != noErr) return mh_fail(MH_ERR_CODEC, "VTCompressionSessionEncodeFrame: %d", (int)st);
-        if (!waited) return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
-        if (e->status != noErr) return mh_fail(MH_ERR_CODEC, "encode callback status %d", (int)e->status);
+        if (!waited) {
+            e->need_idr = 1;
+            return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
+        }
+        if (e->status != noErr) {
+            e->need_idr = 1;
+            return mh_fail(MH_ERR_CODEC, "encode callback status %d", (int)e->status);
+        }
         if (e->dropped || e->len == 0) {
             out->dropped = 1;
             return MH_OK;
         }
+        if (e->keyframe) e->need_idr = 0;
         out->data = e->buf;
         out->len = e->len;
         out->keyframe = e->keyframe;

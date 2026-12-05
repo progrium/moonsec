@@ -132,16 +132,17 @@ typedef struct {
     int64_t captured_us;
     /* When the sample handler got it. */
     int64_t arrived_us;
-    /* What changed since the previous frame acquired: SCStreamFrameInfoDirtyRects in
-     * points of the display, united over the frames the mailbox replaced. NULL when
+    /* What changed since the previous frame acquired: SCStreamFrameInfoDirtyRects as SCK
+     * gives them (undocumented space: damage.zig's fromSck), united over the frames the
+     * mailbox replaced. NULL when
      * unknown (no attachment, the first frame, a stale or blank frame in between); n_dirty
      * 0 with dirty set: nothing changed. Owned by the capture, valid until the next
      * acquire. */
     const mh_rectf *dirty;
     uint32_t n_dirty;
-    /* The captured display's size in points (what the dirty rects are relative to); 0
+    /* The captured display's size in points, and its pixels per point (0: unknown); 0
      * for a window capture (its dirty rects are not used). */
-    double src_w, src_h;
+    double src_w, src_h, src_scale;
 } mh_frame;
 
 typedef struct {
