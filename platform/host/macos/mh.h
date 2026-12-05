@@ -170,6 +170,17 @@ void mh_capture_get_stats(mh_capture *c, mh_capture_stats *out);
  * as B, G, R, A rows `out_stride` bytes apart, locking it read-only.
  * MH_ERR_UNSUPPORTED for NV12 frames. */
 int mh_frame_read_rect(void *pixel_buffer, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t *out, uint32_t out_stride);
+/* One plane of a locked pixel buffer: width x height samples, rows `stride` bytes apart. */
+typedef struct {
+    const uint8_t *data;
+    size_t stride;
+    uint32_t width, height;
+} mh_plane;
+/* Locks a frame's pixel buffer read-only and gives up to `max` of its planes in `planes`
+ * (a packed BGRA buffer is one plane, NV12 and P010 two). MH_OK with *count set: call
+ * mh_frame_unlock when done reading. An error: nothing is locked. */
+int mh_frame_lock(void *pixel_buffer, mh_plane *planes, uint32_t max, uint32_t *count);
+void mh_frame_unlock(void *pixel_buffer);
 void mh_capture_stop(mh_capture *c);
 void mh_capture_destroy(mh_capture *c);
 
