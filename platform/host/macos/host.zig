@@ -7,8 +7,10 @@
 //!                  the frame's CVPixelBufferRef (IOSurface-backed), NV12 by default.
 //!                  captured_us is SCK's display time, never later than arrival. A
 //!                  window captured at its own size is followed when it is resized.
-//!                  Damage: SCK's dirty rects scaled to frame pixels
-//!                  (damage.zig), for display captures; null for a window. `readRect`
+//!                  Damage: from the frame's pixels, a hash per 64x64 cell against
+//!                  the last frame (damage.zig `CellHasher`; SCK's dirty rects missed
+//!                  changes); SCK's rects (`fromSck`) only if the frame can't be read,
+//!                  and null for a window then. `readRect`
 //!                  copies a rectangle of a BGRA frame (NV12: error.Unsupported).
 //!   Encoder        VideoToolbox. Default: the low-latency encoder with long-term
 //!                  references, RealTime on, ExpectedFrameRate 1000 (S7b). Falls back to
@@ -30,7 +32,7 @@ const api = @import("platform");
 const core = @import("core");
 pub const c = @import("mh_c");
 pub const keymap = @import("keymap.zig");
-/// SCK's dirty rects as frame pixels (portable, tested by `zig build test`).
+/// Frame damage from pixels (CellHasher) or SCK's dirty rects (portable, tested by `zig build test`).
 pub const damage = @import("damage.zig");
 
 const log = std.log.scoped(.mac_host);
@@ -102,9 +104,12 @@ pub const Capture = struct {
     input: ?*c.mh_input = null,
     /// A window captured at its own size: when to look at its size next.
     next_window_check_us: api.Micros = 0,
-    /// The damage of the frame that is out.
-    /// Each dirty rect can land in three spaces (damage.fromSck).
+    /// The damage of the frame that is out, when it comes from SCK's dirty rects: each
+    /// can land in three spaces (damage.fromSck).
     damage_buf: [3 * c.MH_DIRTY_MAX]api.Rect = undefined,
+    /// The damage of each frame from its pixels (the last frame's cell hashes).
+    hasher: ?damage.CellHasher = null,
+    gpa: std.mem.Allocator = std.heap.page_allocator,
 
     pub fn create(format: api.PixelFormat) api.Error!Capture {
         _ = try fmtToC(format);
@@ -115,6 +120,8 @@ pub const Capture = struct {
 
     pub fn destroy(self: *Capture) void {
         self.stop();
+        if (self.hasher) |*h| h.deinit();
+        self.hasher = null;
         c.mh_capture_destroy(self.cap);
     }
 
@@ -222,10 +229,42 @@ pub const Capture = struct {
             .seq = f.seq,
             .capture_start_us = @min(start_us, f.arrived_us),
             .captured_us = f.captured_us,
-            .damage = frameDamage(&f, &self.damage_buf),
+            .damage = self.hashDamage(&f) orelse frameDamage(&f, &self.damage_buf),
         };
         self.setLast(frame);
         return frame;
+    }
+
+    /// What changed since the last frame acquired, from the pixels (`damage.CellHasher`).
+    /// Null when the frame can't be read; the next one is then compared with nothing (all
+    /// changed), since this one was not hashed.
+    pub fn hashDamage(self: *Capture, f: *const c.mh_frame) ?[]const api.Rect {
+        const bytes: []const u32 = switch (fmtFromC(f.format)) {
+            .nv12 => &.{ 1, 2 },
+            .p010 => &.{ 2, 4 },
+            .bgra8 => &.{4},
+            else => return null,
+        };
+        if (self.hasher) |*h| if (h.width != f.width or h.height != f.height) {
+            h.deinit();
+            self.hasher = null;
+        };
+        if (self.hasher == null) self.hasher = damage.CellHasher.init(self.gpa, f.width, f.height, core.refine.wire.cell_size) catch return null;
+        const h = &self.hasher.?;
+        var cp: [2]c.mh_plane = undefined;
+        var n: u32 = 0;
+        if (c.mh_frame_lock(f.pixel_buffer, &cp, cp.len, &n) != c.MH_OK) {
+            h.reset();
+            return null;
+        }
+        defer c.mh_frame_unlock(f.pixel_buffer);
+        if (n != bytes.len) {
+            h.reset();
+            return null;
+        }
+        var planes: [2]damage.Plane = undefined;
+        for (cp[0..n], bytes, planes[0..n]) |p, b, *o| o.* = .{ .data = @ptrCast(p.data), .stride = p.stride, .width = p.width, .height = p.height, .bpp = b };
+        return h.diff(planes[0..n]);
     }
 
     fn setLast(self: *Capture, f: api.CapturedFrame) void {
@@ -718,6 +757,7 @@ pub fn openHost(allocator: std.mem.Allocator, opts: Options) api.Error!api.HostB
     errdefer allocator.destroy(self);
     var capture = try Capture.create(opts.pixel_format);
     errdefer capture.destroy();
+    capture.gpa = allocator;
     var encoder = try Encoder.create(opts.encoder);
     errdefer encoder.deinit();
     self.* = .{ .allocator = allocator, .capture = capture, .encoder = encoder };

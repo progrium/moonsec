@@ -491,6 +491,27 @@ test "capture damage: dirty rects count in points and in pixels; a window's are 
     try testing.expect(host.frameDamage(&f, &buf) == null);
 }
 
+test "capture damage from pixels: an NV12 frame's cells against the last one" {
+    var cap = try host.Capture.create(.nv12);
+    defer cap.destroy();
+    cap.gpa = testing.allocator;
+    const pb = c.mh_pixel_buffer_create(128, 64, c.MH_FMT_NV12) orelse return error.MacHost;
+    defer c.mh_cf_release(pb);
+    try testing.expectEqual(@as(c_int, c.MH_OK), c.mh_pixel_buffer_fill(pb, 1, 1));
+    var f = std.mem.zeroes(c.mh_frame);
+    f.pixel_buffer = pb;
+    f.width = 128;
+    f.height = 64;
+    f.format = c.MH_FMT_NV12;
+    // The first frame: everything (two cells in a row, one rect).
+    try testing.expectEqualSlices(api.Rect, &.{.{ .x = 0, .y = 0, .w = 128, .h = 64 }}, cap.hashDamage(&f).?);
+    // The same pixels: nothing.
+    try testing.expectEqual(@as(usize, 0), cap.hashDamage(&f).?.len);
+    // New pixels: everything again.
+    try testing.expectEqual(@as(c_int, c.MH_OK), c.mh_pixel_buffer_fill(pb, 2, 1));
+    try testing.expectEqual(@as(usize, 1), cap.hashDamage(&f).?.len);
+}
+
 test "capture readRect: a rectangle of a BGRA pixel buffer; NV12 is unsupported" {
     var cap = try host.Capture.create(.bgra8);
     defer cap.destroy();

@@ -460,6 +460,37 @@ int mh_frame_read_rect(void *pixel_buffer, uint32_t x, uint32_t y, uint32_t w, u
     return base ? MH_OK : mh_fail(MH_ERR, "read_rect: no base address");
 }
 
+int mh_frame_lock(void *pixel_buffer, mh_plane *planes, uint32_t max, uint32_t *count) {
+    CVPixelBufferRef pb = (CVPixelBufferRef)pixel_buffer;
+    *count = 0;
+    if (!pb || max == 0) return mh_fail(MH_ERR, "frame_lock: no pixel buffer");
+    if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return mh_fail(MH_ERR, "frame_lock: lock failed");
+    uint32_t n = 0;
+    if (CVPixelBufferIsPlanar(pb)) {
+        size_t np = CVPixelBufferGetPlaneCount(pb);
+        for (size_t i = 0; i < np && n < max; i++) {
+            const uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(pb, i);
+            if (!base) break;
+            planes[n++] = (mh_plane){base, CVPixelBufferGetBytesPerRowOfPlane(pb, i), (uint32_t)CVPixelBufferGetWidthOfPlane(pb, i),
+                                     (uint32_t)CVPixelBufferGetHeightOfPlane(pb, i)};
+        }
+    } else {
+        const uint8_t *base = CVPixelBufferGetBaseAddress(pb);
+        if (base)
+            planes[n++] = (mh_plane){base, CVPixelBufferGetBytesPerRow(pb), (uint32_t)CVPixelBufferGetWidth(pb), (uint32_t)CVPixelBufferGetHeight(pb)};
+    }
+    if (n == 0) {
+        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+        return mh_fail(MH_ERR, "frame_lock: no base address");
+    }
+    *count = n;
+    return MH_OK;
+}
+
+void mh_frame_unlock(void *pixel_buffer) {
+    if (pixel_buffer) CVPixelBufferUnlockBaseAddress((CVPixelBufferRef)pixel_buffer, kCVPixelBufferLock_ReadOnly);
+}
+
 int mh_capture_hdr(mh_capture *c) { return c->hdr; }
 
 int mh_capture_update(mh_capture *c, uint32_t width, uint32_t height, uint32_t fps) {
