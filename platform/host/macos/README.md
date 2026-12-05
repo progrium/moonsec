@@ -62,7 +62,22 @@ where it runs on the hardware encoder.
 use no frame reordering, no periodic keyframes, and `PrioritizeEncodingSpeedOverQuality`.
 VideoToolbox emits length-prefixed NAL units; the backend converts to Annex B and puts the
 parameter sets in front of every keyframe. One slice per frame (VideoToolbox has no slice
-count). A frame the low-latency rate control drops (S7b finding 6) comes back as null.
+count). A frame the low-latency rate control drops (S7b finding 6) comes back as null,
+unless it can be coded again coarser (below).
+
+Big changes: the low-latency rate control judges a frame after coding it, and a whole new
+picture (a window switch, a page of dense text) can come out at several hundred KB. It
+then drops that picture and every repeat of it until its budget has room, which froze the
+screen for 100 to 550 ms per window switch at 10 Mbit/s and 2218x1440 (the mac harness on
+an M3 Max, macOS 15.8; real Cmd-Tab between two dense windows: up to ~700 ms). So where
+the session takes `BaseFrameQP`, a dropped frame is coded again at once at a coarse QP
+(`coarse_qp`, adapted so the frame is about 100 ms of the bitrate) and goes out; the rate
+control's next frames and idle refinement sharpen it. Not for a frame asking for a
+keyframe, nor before the first frame out, nor (with LTR) before the client acked an LTR,
+where the encoder fails the re-code. A byte allowance (half the bitrate, up to half a
+second of it) bounds the overshoot under sustained motion, where drops are the rate
+control doing its job. `mh_enc_output.coarse` marks such a frame and
+`mh_enc_info.coarse_frames` counts them.
 
 LTR: each output frame's `RequireLTRAcknowledgementToken` is `EncodedFrame.ltr_token`;
 `EncodeParams.acked_ltr_tokens` go in as `AcknowledgedLTRTokens`; `Force.ltr_refresh` is

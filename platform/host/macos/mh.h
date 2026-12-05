@@ -271,6 +271,7 @@ typedef struct {
     uint32_t ltr_refresh;
     uint64_t ltr_token;
     uint32_t refine; /* refine_qp was applied */
+    uint32_t coarse; /* the rate control dropped the frame and it was coded again at a coarse QP */
 } mh_enc_output;
 
 typedef struct {
@@ -280,6 +281,7 @@ typedef struct {
     uint32_t ltr;         /* EnableLTR accepted */
     uint32_t sessions;    /* sessions created so far (reconfigures that needed a new one) */
     uint32_t refine;      /* MH_REFINE_*: how a refine frame's QP is set (0: it can't be) */
+    uint32_t coarse_frames; /* dropped frames coded again at a coarse QP (encode.m, "Big changes") */
 } mh_enc_info;
 
 /* How the session takes a per-frame QP for idle refinement (probed per session). */

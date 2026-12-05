@@ -13,6 +13,18 @@
 // Output is Annex B. VideoToolbox emits length-prefixed NAL units (AVCC/HVCC) with the
 // parameter sets in the format description, so keyframes get them prepended.
 //
+// Big changes (a window switch, a page of new text). The low-latency rate control keeps
+// to its budget by dropping frames, and it judges a frame after coding it at the QP it
+// picked, which for a full-screen change can be several hundred KB. It then drops that
+// picture, and every repeat of it, until the budget has room: 100-550 ms of a frozen
+// screen at 10 Mbit/s for a window switch at 2218x1440 (the mac harness on an M3 Max).
+// So when a session takes BaseFrameQP and the rate control drops a frame, the same frame
+// is coded again at once at a coarse QP (`coarse_qp`, adapted so the frame comes out near
+// `coarse_target_s` of the bitrate). The rate control's next frames sharpen it, as do
+// idle refinement's. A byte allowance (`coarse_share` of the bitrate, up to
+// `coarse_burst_s` of it) bounds how far over the bitrate these frames can take the stream
+// under sustained motion, where drops are the rate control doing its job.
+//
 // Reconfigure (the rate ladder in core/rate): `mh_enc_configure` keeps the session when
 // only bitrate or frame rate change (AverageBitRate is set live, no keyframe), and makes
 // a new one for a new codec, size or LTR setting. Frames that arrive at another size than
@@ -63,7 +75,26 @@ struct mh_enc {
     // A frame VideoToolbox took failed or timed out: what it made of it (maybe a reference
     // for the next) never went out, so the next frame is a keyframe.
     int need_idr;
+    // Coarse re-codes of frames the rate control dropped (see the top of the file).
+    int coarse_qp;
+    uint64_t coded_p; // P frames this session put out (see coarse_allowed)
+    // The newest frame out carried this long-term reference token and the client hasn't
+    // acked it yet (see coarse_allowed).
+    int64_t unacked_token;
+    int has_unacked;
+    double coarse_credit; // bytes
+    int64_t coarse_credit_us;
 };
+
+// A coarse frame aims for this much of a second of the bitrate (100 ms: at 10 Mbit/s,
+// 125 KB) ...
+static const double coarse_target_s = 0.1;
+// ... and the stream may spend up to this share of the bitrate on them, saved up to this
+// much of a second of it.
+static const double coarse_share = 0.5;
+static const double coarse_burst_s = 0.5;
+// QPs on the 8-bit scale (BaseFrameQP takes it for Main10 too, as the refine steps do).
+static const int coarse_qp_start = 36, coarse_qp_min = 26, coarse_qp_max = 48;
 
 // VideoToolbox keys that may be missing from the SDK or the OS: NULL when absent.
 static CFStringRef vt_key(const char *name) {
@@ -367,6 +398,11 @@ int mh_enc_configure(mh_enc *e, const mh_enc_config *cfg) {
     e->cfg = *cfg;
     e->current_bps = cfg->bitrate_bps;
     e->info.sessions++;
+    e->coarse_qp = coarse_qp_start;
+    e->coded_p = 0;
+    e->has_unacked = 0;
+    e->coarse_credit = (double)cfg->bitrate_bps / 8 * coarse_burst_s;
+    e->coarse_credit_us = mh_now_us();
     return MH_OK;
 }
 
@@ -395,6 +431,75 @@ static CVPixelBufferRef scaled(struct mh_enc *e, CVPixelBufferRef pb, int *rc) {
         return NULL;
     }
     return dst;
+}
+
+// Submits one frame and waits for its output (into e->buf, or e->dropped). `cap_key`: a
+// refine frame's QP cap, lifted once the frame is out.
+static int submit(struct mh_enc *e, CVPixelBufferRef pb, int64_t pts_us, NSDictionary *opts, CFStringRef cap_key) {
+    e->last_pts_us = pts_us;
+    uint32_t fps = e->cfg.fps ? e->cfg.fps : 60;
+    e->len = 0;
+    e->status = noErr;
+    e->dropped = e->keyframe = e->has_token = 0;
+    e->token = 0;
+    dispatch_semaphore_t done = (__bridge dispatch_semaphore_t)e->done;
+    VTEncodeInfoFlags flags = 0;
+    CMTime pts = CMTimeMake(pts_us, 1000000);
+    OSStatus st = VTCompressionSessionEncodeFrame(e->session, pb, pts, CMTimeMake(1, (int32_t)fps), (__bridge CFDictionaryRef)opts,
+                                                  (void *)++e->frame_no, &flags);
+    int waited = st == noErr;
+    if (waited && MH_WAIT(done, 100) != 0) {
+        // Not out yet: ask for everything up to this frame, then wait longer.
+        VTCompressionSessionCompleteFrames(e->session, pts);
+        waited = MH_WAIT(done, 2000) == 0;
+    }
+    // The cap is for the refine frame only (it is out, or given up on).
+    if (cap_key) VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(qp_cap_off(&e->cfg)));
+    if (st != noErr) return mh_fail(MH_ERR_CODEC, "VTCompressionSessionEncodeFrame: %d", (int)st);
+    if (!waited) {
+        e->need_idr = 1;
+        return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
+    }
+    if (e->status != noErr) {
+        e->need_idr = 1;
+        return mh_fail(MH_ERR_CODEC, "encode callback status %d", (int)e->status);
+    }
+    return MH_OK;
+}
+
+// The frame asks for a keyframe: a dropped one is not coded again (a keyframe is a fresh
+// start the rate control should size; the next frame asks again).
+static int keyframe_due(struct mh_enc *e, NSDictionary *opts) {
+    return e->need_idr || [opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] boolValue];
+}
+
+// A dropped frame may be coded again coarser: the session takes BaseFrameQP and the
+// allowance has bytes left (it refills at `coarse_share` of the bitrate).
+// Two cases where the low-latency encoder fails the re-code (kVTVideoEncoderMalfunctionErr,
+// then an IDR) in the macOS host tests (macOS 15.8, M3 Max), so none is tried there: before
+// the session's first P frame is out, and with LTR on while the newest frame out carries a
+// long-term reference token the client hasn't acked (after which it also marks no more).
+static int coarse_allowed(struct mh_enc *e) {
+    if (e->refine != MH_REFINE_BASE_QP || e->opts.mode == MH_ENC_REGULAR || !vt_key("kVTEncodeFrameOptionKey_BaseFrameQP")) return 0;
+    if (!e->coded_p || (e->cfg.ltr && e->has_unacked)) return 0;
+    const int64_t now = mh_now_us();
+    const double rate = (double)e->current_bps / 8; // bytes per second
+    e->coarse_credit += rate * coarse_share * (double)(now - e->coarse_credit_us) / 1e6;
+    if (e->coarse_credit > rate * coarse_burst_s) e->coarse_credit = rate * coarse_burst_s;
+    e->coarse_credit_us = now;
+    return e->coarse_credit > 0;
+}
+
+// After a coarse frame of `bytes`: charge the allowance, and move the QP so the next one
+// comes out nearer the target.
+static void coarse_spent(struct mh_enc *e, size_t bytes) {
+    e->coarse_credit -= (double)bytes;
+    e->info.coarse_frames++;
+    const double target = (double)e->current_bps / 8 * coarse_target_s;
+    if (bytes > target * 1.25) e->coarse_qp += bytes > target * 2 ? 4 : 2;
+    else if (bytes < target / 2) e->coarse_qp -= 1;
+    if (e->coarse_qp < coarse_qp_min) e->coarse_qp = coarse_qp_min;
+    if (e->coarse_qp > coarse_qp_max) e->coarse_qp = coarse_qp_max;
 }
 
 int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_params *p, mh_enc_output *out) {
@@ -427,6 +532,8 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
             cap_key = vt_key("kVTCompressionPropertyKey_MaxAllowedFrameQP");
             if (!cap_key || VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(p->refine_qp)) != noErr) cap_key = NULL;
         }
+        for (uint32_t i = 0; i < p->acked_ltr_count && e->has_unacked; i++)
+            if ((int64_t)p->acked_ltr_tokens[i] == e->unacked_token) e->has_unacked = 0;
         if (p->force != MH_FORCE_NONE || p->acked_ltr_count || e->need_idr) {
             if (!opts) opts = [NSMutableDictionary dictionary];
             if (p->force == MH_FORCE_IDR || e->need_idr) opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] = @YES;
@@ -444,40 +551,32 @@ int mh_enc_encode(mh_enc *e, void *pixel_buffer, int64_t pts_us, const mh_enc_pa
         }
         // Presentation times must increase; repeats of a frame carry its old capture time.
         if (pts_us <= e->last_pts_us) pts_us = e->last_pts_us + 1;
-        e->last_pts_us = pts_us;
-        uint32_t fps = e->cfg.fps ? e->cfg.fps : 60;
-        e->len = 0;
-        e->status = noErr;
-        e->dropped = e->keyframe = e->has_token = 0;
-        e->token = 0;
-        dispatch_semaphore_t done = (__bridge dispatch_semaphore_t)e->done;
-        VTEncodeInfoFlags flags = 0;
-        CMTime pts = CMTimeMake(pts_us, 1000000);
-        OSStatus st = VTCompressionSessionEncodeFrame(e->session, pb, pts, CMTimeMake(1, (int32_t)fps), (__bridge CFDictionaryRef)opts,
-                                                      (void *)++e->frame_no, &flags);
+        int rc = submit(e, pb, pts_us, opts, cap_key);
+        if (rc == MH_OK && (e->dropped || e->len == 0) && !refine && !keyframe_due(e, opts) && coarse_allowed(e)) {
+            // Dropped by the rate control: the same picture again now, coarser.
+            NSMutableDictionary *again = opts ? [opts mutableCopy] : [NSMutableDictionary dictionary];
+            again[(__bridge NSString *)vt_key("kVTEncodeFrameOptionKey_BaseFrameQP")] = @(e->coarse_qp);
+            rc = submit(e, pb, e->last_pts_us + 1, again, NULL);
+            if (rc != MH_OK) {
+                // Still nothing out (need_idr is set): the frame stays dropped.
+                mh_clear_error();
+                rc = MH_OK;
+                e->dropped = 1;
+            } else if (!e->dropped && e->len > 0) {
+                coarse_spent(e, e->len);
+                out->coarse = 1;
+            }
+        }
         if (owned) CVPixelBufferRelease(owned);
-        int waited = st == noErr;
-        if (waited && MH_WAIT(done, 100) != 0) {
-            // Not out yet: ask for everything up to this frame, then wait longer.
-            VTCompressionSessionCompleteFrames(e->session, pts);
-            waited = MH_WAIT(done, 2000) == 0;
-        }
-        // The cap is for the refine frame only (it is out, or given up on).
-        if (cap_key) VTSessionSetProperty(e->session, cap_key, (__bridge CFTypeRef) @(qp_cap_off(&e->cfg)));
-        if (st != noErr) return mh_fail(MH_ERR_CODEC, "VTCompressionSessionEncodeFrame: %d", (int)st);
-        if (!waited) {
-            e->need_idr = 1;
-            return mh_fail(MH_ERR_CODEC, "encoder produced no output for the frame");
-        }
-        if (e->status != noErr) {
-            e->need_idr = 1;
-            return mh_fail(MH_ERR_CODEC, "encode callback status %d", (int)e->status);
-        }
+        if (rc != MH_OK) return rc;
         if (e->dropped || e->len == 0) {
             out->dropped = 1;
             return MH_OK;
         }
         if (e->keyframe) e->need_idr = 0;
+        if (!e->keyframe) e->coded_p++;
+        e->has_unacked = e->has_token != 0;
+        e->unacked_token = e->token;
         out->data = e->buf;
         out->len = e->len;
         out->keyframe = e->keyframe;
